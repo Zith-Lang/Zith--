@@ -617,6 +617,16 @@ if(BUILD_TESTING AND NOT ZITH_IS_WASM)
                 ZITH_EXAMPLES_WORKDIR="${CMAKE_CURRENT_BINARY_DIR}/examples-run")
             add_dependencies(test-examples zithc)
 
+            # Default-allocator convenience overloads (ADR 0067): the std io free
+            # functions gain an allocator-less form backed by `HeapAllocator {}`.
+            # Each case runs through the real CLI and is compared against the
+            # explicit allocator form. Skips (exit 77) when the CLI is absent.
+            add_zith_test(test-allocator-default tests/test-allocator-default.cpp)
+            target_compile_definitions(test-allocator-default PRIVATE
+                ZITHC_BINARY="$<TARGET_FILE:zithc>")
+            add_dependencies(test-allocator-default zithc)
+            set_tests_properties(test-allocator-default PROPERTIES SKIP_RETURN_CODE 77)
+
             # Stdlib WASM-vs-native parity (#72): the same stdlib programs run
             # through `zithc` and through the VM v2 path, then stdout and exit
             # code are compared. Skips (exit 77) when the VM slice is absent.
