@@ -659,6 +659,10 @@ _Avoid_: raw allocation, memory chunk, buffer memory
 The stdlib trait for raw storage: `alloc`, `free`, and `realloc`. It knows size and alignment, not object layout or construction.
 _Avoid_: memory manager, heap wrapper, object allocator
 
+**Default-allocator overload**:
+A convenience overload of a free stdlib function that takes no allocator and injects `HeapAllocator {}` at the call site, delegating to the explicit-allocator form. It covers only the free functions `print`, `println`, `input` (`std/io/console`) and `format` (`std/io/format`); memory-owning constructors always take the allocator. See [ADR-0067](docs/adr/0067-default-allocator-for-io-convenience-facades.md).
+_Avoid_: implicit allocator, global allocator, ambient allocator
+
 **InPlace**:
 The stdlib construction/cleanup trait used with an allocator-provided block: `inplace` builds the object into reserved storage and `clean` releases object-owned resources without freeing the block. It deliberately does not name `Allocator`, so the memory module graph stays a DAG.
 _Avoid_: allocator-aware constructor, placement new, lifecycle trait
