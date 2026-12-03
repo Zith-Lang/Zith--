@@ -560,6 +560,11 @@ private:
     TypeId inferMethodCall(const frontend::Expression &call, const frontend::Expression &callee,
                            TypeId expected_result = kInvalidTypeId);
     TypeId inferBlock(frontend::ExprId id);
+    /// Types one `let` binding statement: annotation/initializer inference,
+    /// the annotation coercion check, local typing, and the
+    /// uninitialized/escaping-pointer ledgers. Shared by the normal and the
+    /// `inStateBody_` statement dispatches in `inferBlock`.
+    void inferBindingStatement(const frontend::Statement &stmt);
     /// Validates a named block (`setup: { }` or `render: marker(a) { }`):
     /// position (direct fn/state body or a pipeline stage), per-body name
     /// uniqueness against loop labels, and for the marker form the macro's

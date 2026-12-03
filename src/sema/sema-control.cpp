@@ -489,6 +489,46 @@ bool PerModuleSema::exprAlwaysTerminates(frontend::ExprId id) const noexcept {
         return false;
     }
 }
+void PerModuleSema::inferBindingStatement(const frontend::Statement &stmt) {
+    TypeId ann_type  = lowerTypeExpr(stmt.binding.type);
+    TypeId init_type = stmt.binding.initializer
+                           ? inferExprExpected(stmt.binding.initializer, ann_type)
+                           : invalid_type;
+    if (ann_type && stmt.binding.initializer &&
+        !coerceValue(stmt.binding.initializer, ann_type, init_type)) {
+        reportCoercionFailure(stmt.span, ann_type, init_type,
+                              "binding initializer type does not match annotation");
+    }
+    if (!ann_type && stmt.binding.initializer) {
+        if (resolve(init_type) == null_type) {
+            report(stmt.span, "null requires an optional type annotation",
+                   diagnostics::err::TypeMismatch);
+            init_type = error_type;
+        }
+    }
+    const TypeId existing_type = typeOfLocal(stmt.binding.id);
+    // A for-in element binding is typed by the loop before the body is lowered;
+    // keep that type rather than marking the synthetic binding untyped.
+    if (ann_type || stmt.binding.initializer)
+        setLocalType(stmt.binding.id, ann_type ? ann_type : init_type);
+    else if (!existing_type)
+        setLocalType(stmt.binding.id, invalid_type);
+    if (stmt.binding.initializer || preinitializedLocals_.contains(stmt.binding.id.value))
+        uninitializedLocals_.erase(stmt.binding.id.value);
+    else
+        uninitializedLocals_.insert(stmt.binding.id.value);
+    if (stmt.binding.initializer && pointerAliasEscapesScope(stmt.binding.initializer)) {
+        const TypeId local_type =
+            stmt.binding.type ? lowerTypeExpr(stmt.binding.type) : invalid_type;
+        const TypeId binding_type = local_type ? local_type : typeOfLocal(stmt.binding.id);
+        const TypeId stripped     = type_table.stripQualifiers(binding_type);
+        if (!isPointerStorageType(stripped)) {
+            report(stmt.span, "pointer to local storage cannot escape the current scope",
+                   diagnostics::err::PointerEscapesScope);
+        }
+        escapingPointerLocals_.insert(stmt.binding.id.value);
+    }
+}
 TypeId PerModuleSema::inferBlock(frontend::ExprId id) {
     const auto &expr = snapshot.expressions()[id.value - 1U];
     // While the body of a named block is inferred, diagnostics name it so a
@@ -565,46 +605,7 @@ TypeId PerModuleSema::inferBlock(frontend::ExprId id) {
                 pending_defers.push_back(stmt_id);
                 last = void_type;
             } else if (stmt.kind == frontend::StmtKind::Binding) {
-                TypeId ann_type  = lowerTypeExpr(stmt.binding.type);
-                TypeId init_type = stmt.binding.initializer
-                                       ? inferExprExpected(stmt.binding.initializer, ann_type)
-                                       : invalid_type;
-                if (ann_type && stmt.binding.initializer &&
-                    !coerceValue(stmt.binding.initializer, ann_type, init_type)) {
-                    reportCoercionFailure(stmt.span, ann_type, init_type,
-                                          "binding initializer type does not match annotation");
-                }
-                if (!ann_type && stmt.binding.initializer) {
-                    if (resolve(init_type) == null_type) {
-                        report(stmt.span, "null requires an optional type annotation",
-                               diagnostics::err::TypeMismatch);
-                        init_type = error_type;
-                    }
-                }
-                const TypeId existing_type = typeOfLocal(stmt.binding.id);
-                if (ann_type || stmt.binding.initializer)
-                    setLocalType(stmt.binding.id, ann_type ? ann_type : init_type);
-                else if (!existing_type)
-                    setLocalType(stmt.binding.id, invalid_type);
-                if (stmt.binding.initializer ||
-                    preinitializedLocals_.contains(stmt.binding.id.value))
-                    uninitializedLocals_.erase(stmt.binding.id.value);
-                else
-                    uninitializedLocals_.insert(stmt.binding.id.value);
-                if (stmt.binding.initializer &&
-                    pointerAliasEscapesScope(stmt.binding.initializer)) {
-                    const TypeId local_type =
-                        stmt.binding.type ? lowerTypeExpr(stmt.binding.type) : invalid_type;
-                    const TypeId binding_type =
-                        local_type ? local_type : typeOfLocal(stmt.binding.id);
-                    const TypeId stripped = type_table.stripQualifiers(binding_type);
-                    if (!isPointerStorageType(stripped)) {
-                        report(stmt.span,
-                               "pointer to local storage cannot escape the current scope",
-                               diagnostics::err::PointerEscapesScope);
-                    }
-                    escapingPointerLocals_.insert(stmt.binding.id.value);
-                }
+                inferBindingStatement(stmt);
                 last = void_type;
             } else if (stmt.kind == frontend::StmtKind::Return) {
                 checkReturnStatement(stmt);
@@ -683,45 +684,7 @@ TypeId PerModuleSema::inferBlock(frontend::ExprId id) {
             pending_defers.push_back(stmt_id);
             last = void_type;
         } else if (stmt.kind == frontend::StmtKind::Binding) {
-            TypeId ann_type  = lowerTypeExpr(stmt.binding.type);
-            TypeId init_type = stmt.binding.initializer
-                                   ? inferExprExpected(stmt.binding.initializer, ann_type)
-                                   : invalid_type;
-            if (ann_type && stmt.binding.initializer &&
-                !coerceValue(stmt.binding.initializer, ann_type, init_type)) {
-                reportCoercionFailure(stmt.span, ann_type, init_type,
-                                      "binding initializer type does not match annotation");
-            }
-            if (!ann_type && stmt.binding.initializer) {
-                if (resolve(init_type) == null_type) {
-                    report(stmt.span, "null requires an optional type annotation",
-                           diagnostics::err::TypeMismatch);
-                    init_type = error_type;
-                }
-            }
-            const TypeId existing_type = typeOfLocal(stmt.binding.id);
-            // A for-in element binding is typed by the loop before the body is
-            // lowered; keep that type rather than marking the synthetic
-            // binding untyped.
-            if (ann_type || stmt.binding.initializer)
-                setLocalType(stmt.binding.id, ann_type ? ann_type : init_type);
-            else if (!existing_type)
-                setLocalType(stmt.binding.id, invalid_type);
-            if (stmt.binding.initializer || preinitializedLocals_.contains(stmt.binding.id.value))
-                uninitializedLocals_.erase(stmt.binding.id.value);
-            else
-                uninitializedLocals_.insert(stmt.binding.id.value);
-            if (stmt.binding.initializer && pointerAliasEscapesScope(stmt.binding.initializer)) {
-                const TypeId local_type =
-                    stmt.binding.type ? lowerTypeExpr(stmt.binding.type) : invalid_type;
-                const TypeId binding_type = local_type ? local_type : typeOfLocal(stmt.binding.id);
-                const TypeId stripped     = type_table.stripQualifiers(binding_type);
-                if (!isPointerStorageType(stripped)) {
-                    report(stmt.span, "pointer to local storage cannot escape the current scope",
-                           diagnostics::err::PointerEscapesScope);
-                }
-                escapingPointerLocals_.insert(stmt.binding.id.value);
-            }
+            inferBindingStatement(stmt);
             last = void_type;
         } else if (stmt.kind == frontend::StmtKind::Return) {
             checkReturnStatement(stmt);
