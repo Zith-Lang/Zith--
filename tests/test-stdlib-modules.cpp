@@ -23,17 +23,15 @@ using namespace zith;
 
 namespace {
 
-#ifndef ZITH_STDLIB_DIR
-int main() {
-    std::printf("stdlib module tests skipped: ZITH_STDLIB_DIR is not defined\n");
-    return 0;
-}
-#else
-
 namespace fs = std::filesystem;
 
 std::vector<fs::path> stdlibModules(const fs::path &root) {
     std::vector<fs::path> modules;
+    // `recursive_directory_iterator` throws when the root is missing. Guard
+    // with `exists()` so a bad `ZITH_STDLIB`/`ZITH_STDLIB_DIR` reports a clean
+    // failure instead of an uncaught `std::filesystem` exception.
+    if (!fs::exists(root))
+        return modules;
     for (const auto &entry : fs::recursive_directory_iterator(root)) {
         if (!entry.is_regular_file())
             continue;
@@ -80,9 +78,18 @@ CheckResult checkModule(const fs::path &module, const std::string &stdlibDir) {
 }
 
 void test_all_stdlib_modules_type_check() {
-    const fs::path root{ZITH_STDLIB_DIR};
+    // `ZITH_STDLIB` overrides the compiled-in `ZITH_STDLIB_DIR`.
+    const std::string stdlib = stdlibDir();
+    if (stdlib.empty()) {
+        std::printf("stdlib module tests skipped: no stdlib directory configured\n");
+        return;
+    }
+    const fs::path root{stdlib};
     const auto modules = stdlibModules(root);
+    CHECK(fs::exists(root), ("the configured stdlib directory exists: " + stdlib).c_str());
     CHECK(!modules.empty(), "the stdlib tree contains .zithm modules");
+    if (!fs::exists(root) || modules.empty())
+        return;
 
     for (const auto &module : modules) {
         const auto relative = fs::relative(module, root).generic_string();
@@ -91,11 +98,8 @@ void test_all_stdlib_modules_type_check() {
     }
 }
 
-#endif
-
 } // namespace
 
-#ifdef ZITH_STDLIB_DIR
 int main() {
     std::printf("stdlib module tests\n");
     std::printf("===================\n\n");
@@ -105,4 +109,3 @@ int main() {
     std::printf("\nResults: %d passed, %d failed\n", g_test_passed, g_test_failed);
     return g_test_failed > 0 ? 1 : 0;
 }
-#endif

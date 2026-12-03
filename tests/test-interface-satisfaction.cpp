@@ -89,9 +89,9 @@ SessionRunner::Result runProjectWithStdlib(const std::filesystem::path &root,
     memory::Arena arena;
     Options opts(arena);
     opts.targetStage = session::Stage::TypeChecked;
-#ifdef ZITH_STDLIB_DIR
-    opts.includeDirs.push(ZITH_STDLIB_DIR);
-#endif
+    const std::string stdlib = stdlibDir();
+    if (!stdlib.empty())
+        opts.includeDirs.push(stdlib);
 
     std::filesystem::create_directories((root / entry).parent_path());
     std::ofstream output(root / entry, std::ios::binary | std::ios::trunc);

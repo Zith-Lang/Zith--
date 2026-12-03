@@ -27,10 +27,11 @@ struct SessionRunner {
         std::filesystem::remove_all(root);
         std::filesystem::create_directories(root);
         opts.targetStage = session::Stage::TypeChecked;
-#ifdef ZITH_STDLIB_DIR
-        // Mirror `zithc --include stdlib` so tests can import soon/memory and friends.
-        opts.includeDirs.push(ZITH_STDLIB_DIR);
-#endif
+        // Mirror `zithc --include stdlib` so tests can import soon/memory and
+        // friends. `ZITH_STDLIB` overrides the compiled-in path.
+        const std::string stdlib = stdlibDir();
+        if (!stdlib.empty())
+            opts.includeDirs.push(stdlib);
     }
 
     ~SessionRunner() {

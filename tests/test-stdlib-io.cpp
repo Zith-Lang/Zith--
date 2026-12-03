@@ -25,9 +25,9 @@ struct SessionRunner {
         std::filesystem::remove_all(root);
         std::filesystem::create_directories(root);
         opts.targetStage = session::Stage::HirLowered;
-#ifdef ZITH_STDLIB_DIR
-        opts.includeDirs.push(ZITH_STDLIB_DIR);
-#endif
+        const std::string stdlib = stdlibDir();
+        if (!stdlib.empty())
+            opts.includeDirs.push(stdlib);
     }
 
     ~SessionRunner() {

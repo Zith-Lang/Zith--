@@ -1,5 +1,23 @@
 #pragma once
 #include <cstdio>
+#include <cstdlib>
+#include <string>
+
+// Standard-library include directory used by in-process tests. `ZITH_STDLIB`
+// overrides the compiled-in `ZITH_STDLIB_DIR`, so tests can point at a
+// different stdlib checkout without reconfiguring the build. Returns an empty
+// string when neither is available.
+inline std::string stdlibDir() {
+    if (const char *override_dir = std::getenv("ZITH_STDLIB")) {
+        if (*override_dir != '\0')
+            return std::string(override_dir);
+    }
+#ifdef ZITH_STDLIB_DIR
+    return std::string(ZITH_STDLIB_DIR);
+#else
+    return std::string();
+#endif
+}
 
 inline int g_test_passed = 0;
 inline int g_test_failed = 0;

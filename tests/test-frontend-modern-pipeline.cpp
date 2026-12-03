@@ -280,9 +280,9 @@ void test_imported_console_void_main_discardable() {
     config.workspaceRoot      = workspace.root.string();
     config.maxFrontendWorkers = 1;
     config.compilerVersion    = "test";
-#ifdef ZITH_STDLIB_DIR
-    config.includeRoots.push_back(ZITH_STDLIB_DIR);
-#endif
+    const std::string stdlib = stdlibDir();
+    if (!stdlib.empty())
+        config.includeRoots.push_back(stdlib);
     auto context = std::make_shared<session::FrontendContext>(config);
 
     memory::Arena arena;

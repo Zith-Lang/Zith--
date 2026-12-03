@@ -31,11 +31,12 @@ struct CodegenTest {
     Options opts;
 
     CodegenTest() : opts(arena) {
-#ifdef ZITH_STDLIB_DIR
         // Mirror `zithc --include stdlib`: give every codegen test access to the
         // language standard library (stdlib/std/io/console and friends).
-        opts.includeDirs.push(ZITH_STDLIB_DIR);
-#endif
+        // `ZITH_STDLIB` overrides the compiled-in path.
+        const std::string stdlib = stdlibDir();
+        if (!stdlib.empty())
+            opts.includeDirs.push(stdlib);
     }
 
     struct Result {
@@ -94,9 +95,9 @@ struct ModernFileCodegenTest {
         : opts(arena), root(std::filesystem::temp_directory_path() / "zith-codegen-modern-tests") {
         std::filesystem::remove_all(root);
         std::filesystem::create_directories(root);
-#ifdef ZITH_STDLIB_DIR
-        opts.includeDirs.push(ZITH_STDLIB_DIR);
-#endif
+        const std::string stdlib = stdlibDir();
+        if (!stdlib.empty())
+            opts.includeDirs.push(stdlib);
     }
 
     ~ModernFileCodegenTest() {
