@@ -63,6 +63,33 @@ bool looksChar(std::string_view text) {
     return CastKind::Invalid;
 }
 
+SliceSpreadInfo analyzeSliceSpreads(const std::vector<ExpandedCallArgument> &args,
+                                    size_t marker_count) {
+    SliceSpreadInfo info;
+    info.marks.assign(marker_count, false);
+    for (const auto &arg : args) {
+        if (!arg.isSliceForwarding)
+            continue;
+        ++info.count;
+        info.index = arg.sourceArgument;
+        if (arg.sourceArgument < info.marks.size())
+            info.marks[arg.sourceArgument] = true;
+    }
+    return info;
+}
+
+bool sliceSpreadIsValid(const SliceSpreadInfo &info, size_t last_written_arg,
+                        bool target_is_slice) noexcept {
+    return info.count <= 1U &&
+           (info.count == 0U || (info.index + 1U == last_written_arg && target_is_slice));
+}
+
+std::string_view baseTypeName(std::string_view name) noexcept {
+    if (const size_t angle = name.find('<'); angle != std::string_view::npos)
+        name = name.substr(0, angle);
+    return name;
+}
+
 const frontend::Declaration *findDeclarationForResolved(const PerModuleSema &sema,
                                                         const session::ResolvedName &resolved) {
     const session::ModuleKey target_module =

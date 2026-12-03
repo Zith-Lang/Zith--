@@ -79,28 +79,16 @@ void PerModuleSema::inferDockCall(frontend::ExprId id) {
                     resolved != nullptr && resolved->isVariadicSlice && !fn->params.empty();
                 const size_t slice_index =
                     target_is_slice ? fn->params.size() - 1U : fn->params.size();
-                std::vector<bool> slice_spreads(expr.argIsSpread.size(), false);
-                size_t slice_spread_count = 0U;
-                size_t slice_spread_index = ~size_t{0};
-                for (const auto &arg : expanded.values) {
-                    if (!arg.isSliceForwarding)
-                        continue;
-                    ++slice_spread_count;
-                    slice_spread_index = arg.sourceArgument;
-                    if (arg.sourceArgument < slice_spreads.size())
-                        slice_spreads[arg.sourceArgument] = true;
-                }
-                if (slice_spread_count > 1U ||
-                    (slice_spread_count != 0U &&
-                     (slice_spread_index + 1U != expr.operands.size() - 1U ||
-                      !target_is_slice))) {
+                const SliceSpreadInfo slice_info =
+                    analyzeSliceSpreads(expanded.values, expr.argIsSpread.size());
+                if (!sliceSpreadIsValid(slice_info, expr.operands.size() - 1U, target_is_slice)) {
                     report(expr.span, "slice forwarding requires the final variadic slice argument",
                            diagnostics::err::NoMatchingFn);
                     setExprType(id, result);
                     return;
                 }
                 const size_t provided_args = expanded.values.size();
-                const bool explicit_slice = slice_spread_count != 0U;
+                const bool explicit_slice = slice_info.count != 0U;
                 const size_t fixed_provided = explicit_slice ? provided_args - 1U : provided_args;
                 const bool defaults_cover =
                     target != nullptr && fixed_provided < (target_is_slice ? slice_index
@@ -112,7 +100,7 @@ void PerModuleSema::inferDockCall(frontend::ExprId id) {
                 }
                 const VariadicCallPlan plan = makeVariadicCallPlan(expr.span, expr.operands, fn,
                                                                    target_is_slice, slice_index,
-                                                                   slice_spreads);
+                                                                   slice_info.marks);
                 const bool auto_collected   = plan.autoCollectTail;
                 typed_map.variadicCallPlans.insert(expr.id.value, plan);
                 typed_map.expandedCallArguments.insert(id.value, expanded.values);
@@ -216,26 +204,15 @@ void PerModuleSema::inferJump(const frontend::Statement &stmt) {
                diagnostics::err::NoMatchingFn);
         return;
     }
-    std::vector<bool> slice_spreads(stmt.argumentIsSpread.size(), false);
-    size_t slice_spread_count = 0U;
-    size_t slice_spread_index = ~size_t{0};
-    for (const auto &arg : expanded.values) {
-        if (!arg.isSliceForwarding)
-            continue;
-        ++slice_spread_count;
-        slice_spread_index = arg.sourceArgument;
-        if (arg.sourceArgument < slice_spreads.size())
-            slice_spreads[arg.sourceArgument] = true;
-    }
-    if (slice_spread_count > 1U ||
-        (slice_spread_count != 0U &&
-         (slice_spread_index + 1U != stmt.arguments.size() || !target_is_slice))) {
+    const SliceSpreadInfo slice_info =
+        analyzeSliceSpreads(expanded.values, stmt.argumentIsSpread.size());
+    if (!sliceSpreadIsValid(slice_info, stmt.arguments.size(), target_is_slice)) {
         report(stmt.span, "slice forwarding requires the final variadic slice argument",
                diagnostics::err::NoMatchingFn);
         return;
     }
     const size_t provided_args = expanded.values.size();
-    const bool explicit_slice = slice_spread_count != 0U;
+    const bool explicit_slice = slice_info.count != 0U;
     const size_t fixed_provided = explicit_slice ? provided_args - 1U : provided_args;
     const bool defaults_cover =
         fixed_provided < (target_is_slice ? slice_index : fn->params.size()) &&
@@ -246,7 +223,7 @@ void PerModuleSema::inferJump(const frontend::Statement &stmt) {
     }
     const VariadicCallPlan plan =
         makeVariadicCallPlan(stmt.span, stmt.arguments, fn, target_is_slice, slice_index,
-                             slice_spreads, false);
+                             slice_info.marks, false);
     const bool auto_collected = plan.autoCollectTail;
     typed_map.variadicStmtPlans.insert(stmt.id.value, plan);
     typed_map.expandedStmtArguments.insert(stmt.id.value, expanded.values);

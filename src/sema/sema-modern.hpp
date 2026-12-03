@@ -149,6 +149,30 @@ struct TypedMap {
           traitQualifiedReceiverBase(), opaqueSourceTypes(), dynSourceTypes(), provenNonNullExprs(),
           provenNonNullOptionalExprs(), optionalPayloadReads(), variadicCallPlans(),
           expandedCallArguments(), expandedStmtArguments(), variadicStmtPlans() {}
+
+    /// Clears the maps that hold *provisional* inference state (the probe pass),
+    /// so they cannot leak into the definitive checkExpressions pass. The
+    /// persistent maps (declTypes, localTypes, expandedCall/StmtArguments) are
+    /// kept. Keeping the field list here, next to the members, means a new
+    /// provisional map is added in one obvious place.
+    void clearProvisional() {
+        exprTypes.clear();
+        forInRangeLiteral.clear();
+        forInNext.clear();
+        containsCall.clear();
+        forInElementIndex.clear();
+        forInEndIndex.clear();
+        forInUnionType.clear();
+        forInOptionalType.clear();
+        traitQualifiedReceiverBase.clear();
+        opaqueSourceTypes.clear();
+        dynSourceTypes.clear();
+        provenNonNullExprs.clear();
+        provenNonNullOptionalExprs.clear();
+        optionalPayloadReads.clear();
+        variadicCallPlans.clear();
+        variadicStmtPlans.clear();
+    }
 };
 
 class SemaPipeline;

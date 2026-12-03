@@ -498,13 +498,8 @@ bool PerModuleSema::coercesTo(TypeId target, TypeId source) const noexcept {
             type_table.kindOf(resolved_source) == TypeKind::Enum) {
             const auto *target_enum = type_table.enum_type(resolved_target);
             const auto *source_enum = type_table.enum_type(resolved_source);
-            const auto baseName     = [](std::string_view name) {
-                if (const size_t angle = name.find('<'); angle != std::string_view::npos)
-                    return std::string_view(name.data(), angle);
-                return name;
-            };
             result = target_enum != nullptr && source_enum != nullptr &&
-                     baseName(target_enum->name) == baseName(source_enum->name);
+                     baseTypeName(target_enum->name) == baseTypeName(source_enum->name);
         } else if (type_table.kindOf(resolved_target) == TypeKind::Dyn) {
             const auto *dyn = type_table.dyn_type(resolved_target);
             if (dyn != nullptr) {
@@ -688,12 +683,7 @@ bool PerModuleSema::sameType(TypeId a, TypeId b) const noexcept {
         const auto *sb = type_table.struct_type(resolved_b);
         if (sa == nullptr || sb == nullptr)
             return false;
-        const auto base = [](std::string_view name) {
-            if (const size_t angle = name.find('<'); angle != std::string_view::npos)
-                return name.substr(0, angle);
-            return name;
-        };
-        if (base(sa->name) != base(sb->name))
+        if (baseTypeName(sa->name) != baseTypeName(sb->name))
             return false;
         if (!sa->args.empty() && sa->args.size() == sb->args.size()) {
             for (size_t index = 0; index < sa->args.size(); ++index) {

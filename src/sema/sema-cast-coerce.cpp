@@ -1005,9 +1005,7 @@ void PerModuleSema::primeDynImplementations(TypeId target, TypeId source) {
     const frontend::DeclKind owner_kind =
         enum_data != nullptr ? frontend::DeclKind::Enum : frontend::DeclKind::Union;
     const std::string_view source_name = enum_data != nullptr ? enum_data->name : union_data->name;
-    const std::string_view base_name   = source_name.find('<') != std::string_view::npos
-                                             ? source_name.substr(0, source_name.find('<'))
-                                             : source_name;
+    const std::string_view base_name   = baseTypeName(source_name);
     const frontend::Declaration *template_decl = nullptr;
     for (const auto &decl : snapshot.declarations()) {
         if (decl.kind == owner_kind && decl.name == base_name && !decl.genericParams.empty()) {
@@ -1071,14 +1069,10 @@ void PerModuleSema::primeDynImplementations(TypeId target, TypeId source) {
     const auto *trait_data    = type_table.trait(trait_target);
     if (trait_data == nullptr)
         return;
-    const auto baseOf = [](std::string_view name) {
-        if (const size_t angle = name.find('<'); angle != std::string_view::npos)
-            return name.substr(0, angle);
-        return name;
-    };
     for (const auto &candidate : snapshot.declarations()) {
         if (candidate.kind != frontend::DeclKind::Function || candidate.ownerName.empty() ||
-            candidate.traitName != trait_data->name || baseOf(candidate.ownerName) != base_name)
+            candidate.traitName != trait_data->name ||
+            baseTypeName(candidate.ownerName) != base_name)
             continue;
         if (type_table.function(typeOfDecl(candidate.id)) == nullptr)
             continue;

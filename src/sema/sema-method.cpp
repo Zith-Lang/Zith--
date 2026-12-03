@@ -12,13 +12,8 @@ PerModuleSema::findMethodsForOwner(std::string_view owner_name,
     const auto ownerMatches = [owner_name](std::string_view candidate) {
         if (candidate == owner_name)
             return true;
-        const auto baseName = [](std::string_view name) {
-            if (const size_t angle = name.find('<'); angle != std::string_view::npos)
-                return name.substr(0, angle);
-            return name;
-        };
-        const std::string_view want = baseName(owner_name);
-        return !want.empty() && want == baseName(candidate);
+        const std::string_view want = baseTypeName(owner_name);
+        return !want.empty() && want == baseTypeName(candidate);
     };
     const auto matches = [&](const frontend::Declaration &decl) {
         return decl.kind == frontend::DeclKind::Function && ownerMatches(decl.ownerName) &&
@@ -368,27 +363,16 @@ TypeId PerModuleSema::inferMethodCall(const frontend::Expression &call,
                                                : sub_fn->params.size() - (has_receiver ? 1U : 0U);
         const size_t checked_explicit_args =
             explicit_receiver_arg ? provided_args - 1U : provided_args;
-        std::vector<bool> slice_spreads(call.argIsSpread.size(), false);
-        size_t slice_spread_count = 0U;
-        size_t slice_spread_index = ~size_t{0};
-        for (const auto &argument : generic_expanded.values) {
-            if (!argument.isSliceForwarding)
-                continue;
-            ++slice_spread_count;
-            slice_spread_index = argument.sourceArgument;
-            if (argument.sourceArgument < slice_spreads.size())
-                slice_spreads[argument.sourceArgument] = true;
-        }
-        if (slice_spread_count > 1U ||
-            (slice_spread_count != 0U &&
-             (slice_spread_index + 1U != call.operands.size() - 1U || !target_is_slice))) {
+        const SliceSpreadInfo slice_info =
+            analyzeSliceSpreads(generic_expanded.values, call.argIsSpread.size());
+        if (!sliceSpreadIsValid(slice_info, call.operands.size() - 1U, target_is_slice)) {
             report(call.span, "slice forwarding requires the final variadic slice argument",
                    diagnostics::err::NoMatchingFn);
             return error_type;
         }
         const VariadicCallPlan plan    = makeVariadicCallPlan(call.span, call.operands, sub_fn,
                                                               target_is_slice, fixed_explicit_args,
-                                                              slice_spreads);
+                                                              slice_info.marks);
         const bool explicit_slice_arg  = plan.explicitSliceArg;
         const bool auto_collected_tail = plan.autoCollectTail;
         typed_map.variadicCallPlans.insert(call.id.value, plan);
@@ -496,12 +480,7 @@ TypeId PerModuleSema::inferMethodCall(const frontend::Expression &call,
     // is the callable target; an explicit impl method has the trait name and
     // must be resolved through the trait too.
     const std::string owner_name = ownerNameOf(pointee);
-    const std::string trait_name = [&]() {
-        std::string name = qualifying_trait;
-        if (const size_t angle = name.find('<'); angle != std::string::npos)
-            name.resize(angle);
-        return name;
-    }();
+    const std::string trait_name = std::string(baseTypeName(qualifying_trait));
     const TypeId trait_type     = resolvedTraitType(trait_name);
     const bool interface_target = trait_type && isInterfaceType(trait_type);
     std::vector<ResolvedMethod> qualified;
@@ -611,27 +590,16 @@ TypeId PerModuleSema::inferDynMethodCall(const frontend::Expression &call,
     const size_t fixed_explicit_args = target_is_slice
                                            ? slice_param_index - (has_receiver ? 1U : 0U)
                                            : fn->params.size() - (has_receiver ? 1U : 0U);
-    std::vector<bool> slice_spreads(call.argIsSpread.size(), false);
-    size_t slice_spread_count = 0U;
-    size_t slice_spread_index = ~size_t{0};
-    for (const auto &arg : expanded.values) {
-        if (!arg.isSliceForwarding)
-            continue;
-        ++slice_spread_count;
-        slice_spread_index = arg.sourceArgument;
-        if (arg.sourceArgument < slice_spreads.size())
-            slice_spreads[arg.sourceArgument] = true;
-    }
-    if (slice_spread_count > 1U ||
-        (slice_spread_count != 0U &&
-         (slice_spread_index + 1U != call.operands.size() - 1U || !target_is_slice))) {
+    const SliceSpreadInfo slice_info =
+        analyzeSliceSpreads(expanded.values, call.argIsSpread.size());
+    if (!sliceSpreadIsValid(slice_info, call.operands.size() - 1U, target_is_slice)) {
         report(call.span, "slice forwarding requires the final variadic slice argument",
                diagnostics::err::NoMatchingFn);
         return error_type;
     }
     const VariadicCallPlan plan =
         makeVariadicCallPlan(call.span, call.operands, fn, target_is_slice, fixed_explicit_args,
-                             slice_spreads);
+                             slice_info.marks);
     const bool explicit_slice_arg  = plan.explicitSliceArg;
     const bool auto_collected_tail = plan.autoCollectTail;
     typed_map.variadicCallPlans.insert(call.id.value, plan);
@@ -863,9 +831,7 @@ std::string PerModuleSema::ownerNameOf(TypeId pointee) const {
         owner_name = et->name;
     else if (ut != nullptr)
         owner_name = ut->name;
-    if (const size_t angle = owner_name.find('<'); angle != std::string::npos)
-        owner_name.resize(angle);
-    return owner_name;
+    return std::string(baseTypeName(owner_name));
 }
 TypeId PerModuleSema::genericParamTypeByName(std::string_view name) const {
     if (currentDeclId_ == 0U)
@@ -1000,28 +966,17 @@ TypeId PerModuleSema::resolveStructMethodCall(const frontend::Expression &call,
                                                 : method_decl->parameters.size());
         const size_t generic_fixed_explicit =
             generic_slice_param_index - (has_receiver_entry ? 1U : 0U);
-        std::vector<bool> generic_slice_spreads(call.argIsSpread.size(), false);
-        size_t generic_slice_spread_count = 0U;
-        size_t generic_slice_spread_index = ~size_t{0};
-        for (const auto &argument : generic_expanded.values) {
-            if (!argument.isSliceForwarding)
-                continue;
-            ++generic_slice_spread_count;
-            generic_slice_spread_index = argument.sourceArgument;
-            if (argument.sourceArgument < generic_slice_spreads.size())
-                generic_slice_spreads[argument.sourceArgument] = true;
-        }
-        if (generic_slice_spread_count > 1U ||
-            (generic_slice_spread_count != 0U &&
-             (generic_slice_spread_index + 1U != call.operands.size() - 1U ||
-              !generic_decl_is_slice))) {
+        const SliceSpreadInfo generic_slice_info =
+            analyzeSliceSpreads(generic_expanded.values, call.argIsSpread.size());
+        if (!sliceSpreadIsValid(generic_slice_info, call.operands.size() - 1U,
+                                generic_decl_is_slice)) {
             report(call.span, "slice forwarding requires the final variadic slice argument",
                    diagnostics::err::NoMatchingFn);
             return error_type;
         }
         const VariadicCallPlan generic_plan =
             makeVariadicCallPlan(call.span, call.operands, generic_method_fn, generic_decl_is_slice,
-                                 generic_fixed_explicit, generic_slice_spreads);
+                                 generic_fixed_explicit, generic_slice_info.marks);
         const bool generic_explicit_slice = generic_plan.explicitSliceArg;
         const bool generic_auto_collect   = generic_plan.autoCollectTail;
         typed_map.expandedCallArguments.insert(call.id.value, generic_expanded.values);
@@ -1276,7 +1231,7 @@ TypeId PerModuleSema::resolveStructMethodCall(const frontend::Expression &call,
             const VariadicCallPlan instance_plan =
                 makeVariadicCallPlan(call.span, call.operands, instance_fn_for_plan,
                                      generic_decl_is_slice, generic_fixed_explicit,
-                                     generic_slice_spreads);
+                                     generic_slice_info.marks);
             typed_map.variadicCallPlans.insert(call.id.value, instance_plan);
             std::vector<std::pair<frontend::ExprId, types::OwnershipKind>> seen_roots;
             const auto *instance_fn = type_table.function(instance_type);
@@ -1435,21 +1390,9 @@ TypeId PerModuleSema::resolveStructMethodCall(const frontend::Expression &call,
     const size_t method_fixed_explicit = method_is_vslice
                                              ? method_slice_param_index - (has_receiver ? 1U : 0U)
                                              : method_slice_param_index - (has_receiver ? 1U : 0U);
-    std::vector<bool> method_slice_spreads(call.argIsSpread.size(), false);
-    size_t method_slice_spread_count = 0U;
-    size_t method_slice_spread_index = ~size_t{0};
-    for (const auto &argument : expanded.values) {
-        if (!argument.isSliceForwarding)
-            continue;
-        ++method_slice_spread_count;
-        method_slice_spread_index = argument.sourceArgument;
-        if (argument.sourceArgument < method_slice_spreads.size())
-            method_slice_spreads[argument.sourceArgument] = true;
-    }
-    if (method_slice_spread_count > 1U ||
-        (method_slice_spread_count != 0U &&
-         (method_slice_spread_index + 1U != call.operands.size() - 1U ||
-          !method_is_vslice))) {
+    const SliceSpreadInfo method_slice_info =
+        analyzeSliceSpreads(expanded.values, call.argIsSpread.size());
+    if (!sliceSpreadIsValid(method_slice_info, call.operands.size() - 1U, method_is_vslice)) {
         report(call.span, "slice forwarding requires the final variadic slice argument",
                diagnostics::err::NoMatchingFn);
         currentDeclId_       = saved_decl_id;
@@ -1461,7 +1404,7 @@ TypeId PerModuleSema::resolveStructMethodCall(const frontend::Expression &call,
             ? selected_overload_plan
             : makeVariadicCallPlan(call.span, call.operands, method_fn_for_slice,
                                    method_is_vslice, method_fixed_explicit,
-                                   method_slice_spreads);
+                                   method_slice_info.marks);
     const bool method_explicit_slice = plan.explicitSliceArg;
     const bool method_auto_collect   = plan.autoCollectTail;
     typed_map.variadicCallPlans.insert(call.id.value, plan);

@@ -1,5 +1,7 @@
 #include "sema/modern-types.hpp"
 
+#include "sema/sema-modern-utils.hpp"
+
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
@@ -657,9 +659,7 @@ bool TypeTable::ConformanceTable::satisfies(TypeId type, TypeId trait_or_interfa
 }
 
 std::string TypeTable::ConformanceTable::baseName(std::string_view name) noexcept {
-    if (const size_t angle = name.find('<'); angle != std::string_view::npos)
-        name = name.substr(0, angle);
-    return std::string(name);
+    return std::string(baseTypeName(name));
 }
 
 TypeId TypeTable::lookupNamed(std::string_view name) const noexcept {

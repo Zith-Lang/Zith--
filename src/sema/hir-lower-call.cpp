@@ -2,6 +2,7 @@
 
 #include "common/overloaded.hpp"
 #include "sema/hir-lower-utils.hpp"
+#include "sema/sema-modern-utils.hpp"
 #include "types/type-kind.hpp"
 
 namespace zith::sema {
@@ -50,8 +51,7 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
         const auto *st = sema_.typeTable().struct_type(pointee);
         if (st != nullptr) {
             std::string owner_name(st->name);
-            if (const size_t angle = owner_name.find('<'); angle != std::string::npos)
-                owner_name.resize(angle);
+            owner_name = std::string(baseTypeName(owner_name));
             // Search the calling module first (same behavior as sema), then
             // fall back to the declaring module when the owner was imported.
             const auto findIn = [&](const session::ModuleArtifact &module,
@@ -142,10 +142,8 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
                     base_kind == sema::modern::TypeKind::Bool ||
                     base_kind == sema::modern::TypeKind::Char ||
                     base_kind == sema::modern::TypeKind::String) {
-                    concrete_owner = sema_.typeTable().typeToString(
-                        sema_.typeTable().stripQualifiers(base_sema));
-                    if (const size_t angle = concrete_owner.find('<'); angle != std::string::npos)
-                        concrete_owner.resize(angle);
+                    concrete_owner = std::string(baseTypeName(sema_.typeTable().typeToString(
+                        sema_.typeTable().stripQualifiers(base_sema))));
                 }
             }
         }
@@ -247,8 +245,7 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
             const auto *st = sema_.typeTable().struct_type(pointee);
             if (st != nullptr) {
                 std::string owner_name(st->name);
-                if (const size_t angle = owner_name.find('<'); angle != std::string::npos)
-                    owner_name.resize(angle);
+                owner_name = std::string(baseTypeName(owner_name));
                 const auto findConcrete = [&](const session::ModuleArtifact &module,
                                               const frontend::Declaration **out) {
                     for (const auto &candidate : module.frontend->declarations()) {

@@ -59,28 +59,13 @@ bool PerModuleSema::checkExpressions() {
 }
 
 void PerModuleSema::resetProvisionalInferenceResults() {
-    typed_map.exprTypes.clear();
     // The first-assignment ledger is provisional inference state: it is filled
     // by probeFunctionCallTargets and by a function's own return inference. It
     // must not leak into the definitive checkExpressions pass, where an empty
     // ledger is what makes the first write to a `let` legal. Without this, a
     // typed `let q: i32; q = 42;` is reported as a second write (E2010).
     typeInferredByAssignment_.clear();
-    typed_map.forInRangeLiteral.clear();
-    typed_map.forInNext.clear();
-    typed_map.containsCall.clear();
-    typed_map.forInElementIndex.clear();
-    typed_map.forInEndIndex.clear();
-    typed_map.forInUnionType.clear();
-    typed_map.forInOptionalType.clear();
-    typed_map.traitQualifiedReceiverBase.clear();
-    typed_map.opaqueSourceTypes.clear();
-    typed_map.dynSourceTypes.clear();
-    typed_map.provenNonNullExprs.clear();
-    typed_map.provenNonNullOptionalExprs.clear();
-    typed_map.optionalPayloadReads.clear();
-    typed_map.variadicCallPlans.clear();
-    typed_map.variadicStmtPlans.clear();
+    typed_map.clearProvisional();
     call_targets_.clear();
 }
 

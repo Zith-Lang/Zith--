@@ -4,6 +4,7 @@
 #include "diagnostics/error-codes.hpp"
 #include "sema/hir-lower-utils.hpp"
 #include "sema/op-mapping.hpp"
+#include "sema/sema-modern-utils.hpp"
 #include "support/int-literal.hpp"
 #include "types/type-kind.hpp"
 
@@ -417,8 +418,7 @@ HirLowerModern::lowerFieldDefault(std::string_view struct_name, size_t field_ind
     std::string_view name = struct_name;
     if (const size_t dot = name.rfind('.'); dot != std::string_view::npos)
         name = name.substr(dot + 1U);
-    if (const size_t angle = name.find('<'); angle != std::string_view::npos)
-        name = name.substr(0, angle);
+    name = baseTypeName(name);
     const auto search = [&](const session::ModuleArtifact *module) -> frontend::ExprId {
         if (module == nullptr || module->frontend == nullptr)
             return {};

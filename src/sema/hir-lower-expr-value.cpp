@@ -4,6 +4,7 @@
 #include "diagnostics/error-codes.hpp"
 #include "sema/hir-lower-utils.hpp"
 #include "sema/op-mapping.hpp"
+#include "sema/sema-modern-utils.hpp"
 #include "support/int-literal.hpp"
 #include "types/type-kind.hpp"
 
@@ -1451,9 +1452,10 @@ hir::HirExprId HirLowerModern::lowerCoerceToDyn(sema::modern::TypeId target,
 
     const auto concreteArgs = [&]() -> std::vector<sema::modern::TypeId> {
         std::vector<sema::modern::TypeId> args;
-        if (concrete_enum != nullptr && concrete_enum->name.find('<') != std::string_view::npos) {
+        if (concrete_enum != nullptr &&
+            concrete_enum->name.find('<') != std::string_view::npos) {
             const auto *template_decl =
-                findDeclAcrossModules(concrete_enum->name.substr(0, concrete_enum->name.find('<')),
+                findDeclAcrossModules(baseTypeName(concrete_enum->name),
                                       frontend::DeclKind::Enum);
             if (template_decl == nullptr)
                 return args;
@@ -1536,9 +1538,8 @@ hir::HirExprId HirLowerModern::lowerCoerceToDyn(sema::modern::TypeId target,
         struct_name = concrete_enum->name;
     else if (concrete_union != nullptr)
         struct_name = concrete_union->name;
-    if (const size_t angle = struct_name.find('<');
-        angle != std::string::npos && concrete_slice == nullptr)
-        struct_name.resize(angle);
+    if (concrete_slice == nullptr)
+        struct_name = std::string(baseTypeName(struct_name));
 
     const auto findMethod = [&](const session::ModuleArtifact &artifact, std::string_view name,
                                 const frontend::Declaration **out, session::ModuleKey *out_module) {

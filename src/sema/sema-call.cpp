@@ -109,17 +109,9 @@ PerModuleSema::selectOverload(const frontend::Expression &call,
         return nullptr;
     }
     const size_t written_args = expanded.values.size();
-    std::vector<bool> slice_spreads(call.argIsSpread.size(), false);
-    size_t slice_spread_count = 0U;
-    size_t slice_spread_index = ~static_cast<size_t>(0);
-    for (const auto &arg : expanded.values) {
-        if (!arg.isSliceForwarding)
-            continue;
-        ++slice_spread_count;
-        slice_spread_index = arg.sourceArgument;
-        if (arg.sourceArgument < slice_spreads.size())
-            slice_spreads[arg.sourceArgument] = true;
-    }
+    const SliceSpreadInfo slice_info =
+        analyzeSliceSpreads(expanded.values, call.argIsSpread.size());
+    const std::vector<bool> &slice_spreads = slice_info.marks;
     std::vector<const OverloadCandidate *> viable;
     std::vector<const OverloadCandidate *> exact_matches;
     bool widened_pointer = false;
@@ -148,16 +140,16 @@ PerModuleSema::selectOverload(const frontend::Expression &call,
         if (fixed_params < implicit_args)
             continue;
         const size_t fixed_explicit_args = fixed_params - implicit_args;
-        if ((slice_spread_count != 0U &&
-             (!slice_candidate || slice_spread_count != 1U ||
-              slice_spread_index + 1U != call.operands.size() - 1U)) ||
-            (!slice_candidate && slice_spread_count != 0U))
+        if ((slice_info.count != 0U &&
+             (!slice_candidate || slice_info.count != 1U ||
+              slice_info.index + 1U != call.operands.size() - 1U)) ||
+            (!slice_candidate && slice_info.count != 0U))
             continue;
         candidate.variadicPlan = makeVariadicCallPlan(
             call.span, call.operands, candidate.fn, slice_candidate, fixed_explicit_args,
             slice_spreads);
-        const size_t provided_fixed = slice_spread_count != 0U ? written_args - 1U : written_args;
-        if (slice_spread_count != 0U && provided_fixed != fixed_explicit_args)
+        const size_t provided_fixed = slice_info.count != 0U ? written_args - 1U : written_args;
+        if (slice_info.count != 0U && provided_fixed != fixed_explicit_args)
             continue;
         const bool defaults_cover =
             provided_fixed < fixed_explicit_args && candidate_decl != nullptr &&
@@ -462,27 +454,16 @@ TypeId PerModuleSema::inferCall(frontend::ExprId id, TypeId expected_result) {
     size_t fixed_arg_count = is_variadic ? fn->params.size() : 0;
     size_t slice_index =
         is_variadic_slice ? variadicSliceParam(resolved_callee, fn) : fn->params.size();
-    std::vector<bool> slice_spreads(expr.argIsSpread.size(), false);
-    size_t slice_spread_count = 0U;
-    size_t slice_spread_index = ~size_t{0};
-    for (const auto &arg : expanded.values) {
-        if (!arg.isSliceForwarding)
-            continue;
-        ++slice_spread_count;
-        slice_spread_index = arg.sourceArgument;
-        if (arg.sourceArgument < slice_spreads.size())
-            slice_spreads[arg.sourceArgument] = true;
-    }
-    if (slice_spread_count > 1U ||
-        (slice_spread_count != 0U &&
-         (slice_spread_index + 1U != expr.operands.size() - 1U || !is_variadic_slice))) {
+    const SliceSpreadInfo slice_info =
+        analyzeSliceSpreads(expanded.values, expr.argIsSpread.size());
+    if (!sliceSpreadIsValid(slice_info, expr.operands.size() - 1U, is_variadic_slice)) {
         report(expr.span, "slice forwarding requires the final variadic slice argument",
                diagnostics::err::NoMatchingFn);
         return fn->result;
     }
     const VariadicCallPlan plan =
         makeVariadicCallPlan(expr.span, expr.operands, fn, is_variadic_slice, slice_index,
-                             slice_spreads);
+                             slice_info.marks);
     const bool explicit_slice_arg  = plan.explicitSliceArg;
     const bool auto_collected_tail = plan.autoCollectTail;
     typed_map.variadicCallPlans.insert(expr.id.value, plan);
@@ -644,7 +625,7 @@ TypeId PerModuleSema::inferCall(frontend::ExprId id, TypeId expected_result) {
         const auto *instance_fn              = type_table.function(instance_type);
         const VariadicCallPlan instance_plan = makeVariadicCallPlan(
             expr.span, expr.operands, instance_fn, is_variadic_slice, slice_index,
-            slice_spreads);
+            slice_info.marks);
         typed_map.variadicCallPlans.insert(expr.id.value, instance_plan);
         std::vector<std::pair<frontend::ExprId, types::OwnershipKind>> seen_roots;
         const size_t checked_params = is_variadic_slice ? slice_index : fn->params.size();
