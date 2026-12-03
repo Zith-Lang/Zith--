@@ -85,6 +85,13 @@ ExprId MacroExpander::addExpression(Expression expr) {
 StmtId MacroExpander::addStatement(Statement stmt) {
     const auto index = static_cast<uint32_t>(snapshot_.statements_.size());
     stmt.id          = StmtId{index + 1U};
+    // Record the statement's expression for contextIsValue: a statement of kind
+    // Expression makes its whole expression a statement-context node.
+    if (stmt.kind == StmtKind::Expression && stmt.expression) {
+        if (stmt.expression.value >= standaloneStmtExprs_.size())
+            standaloneStmtExprs_.resize(stmt.expression.value + 1U, false);
+        standaloneStmtExprs_[stmt.expression.value] = true;
+    }
     snapshot_.statements_.push_back(std::move(stmt));
     return stmt.id;
 }
@@ -106,11 +113,7 @@ TypeExprId MacroExpander::addTypeExpression(TypeExpression te) {
 LocalId MacroExpander::cloneLocal(const LocalId src, LocalMap &map) {
     if (!src)
         return {};
-    if (src.value >= map.size())
-        map.resize(src.value + 1U);
-    if (!map[src.value])
-        map[src.value] = LocalId{nextLocalId_++};
-    return map[src.value];
+    return map.getOrInsert(src.value, [this] { return LocalId{nextLocalId_++}; });
 }
 
 static void prependTrace(std::string &msg, const std::vector<std::string> &stack) {
@@ -281,6 +284,15 @@ void MacroExpander::run(const std::vector<ImportedMacroRecord> &imported) {
     }
 
     std::vector<std::string> stack;
+    // Statement-context expression ids. Seeded from the parser's statements and
+    // kept current by addStatement, which is the only source of new statements.
+    standaloneStmtExprs_.assign(snapshot_.expressions_.size() + 1U, false);
+    for (const auto &statement : snapshot_.statements_) {
+        if (statement.kind == StmtKind::Expression && statement.expression &&
+            statement.expression.value <= snapshot_.expressions_.size()) {
+            standaloneStmtExprs_[statement.expression.value] = true;
+        }
+    }
     for (const auto &decl : snapshot_.declarations_) {
         if (decl.kind == DeclKind::Macro)
             continue;
@@ -451,8 +463,8 @@ void MacroExpander::expandExpr(ExprId id, const std::vector<MacroInfo> &macros,
         callSpanForAttrs_          = call.span;
         const size_t origExprCount = snapshot_.expressions_.size();
         const size_t origStmtCount = snapshot_.statements_.size();
-        ExprMap exprMap(source->expressions().size() + 1U);
-        StmtMap stmtMap(source->statements().size() + 1U);
+        ExprMap exprMap;
+        StmtMap stmtMap;
         LocalMap localMap;
         MacroInfo invocation = *macro;
         std::vector<ExprId> args(macro->paramNames.size());
@@ -576,22 +588,11 @@ void MacroExpander::expandExpr(ExprId id, const std::vector<MacroInfo> &macros,
 // Check whether this expression is used as a value (i.e. not in a standalone
 // StmtKind::Expression statement).
 bool MacroExpander::contextIsValue(ExprId eid) {
-    // Walk all statements in all expressions to find the parent statement.
-    for (const auto &ex : snapshot_.expressions_) {
-        for (size_t si = 0; si < ex.statements.size(); ++si) {
-            const auto sid = ex.statements[si];
-            if (!sid || sid.value > snapshot_.statements_.size())
-                continue;
-            const auto &stmt = snapshot_.statements_[sid.value - 1U];
-            if (stmt.kind == StmtKind::Expression && stmt.expression == eid) {
-                // This expression IS the statement itself — not a value.
-                return false;
-            }
-        }
-    }
-    // Not found as a standalone statement — it's in a value position (e.g.,
-    // `let x = @macro();` or `@macro() + 1`).
-    return true;
+    // A standalone `StmtKind::Expression` statement is statement context, not a
+    // value position. The set is seeded before expansion and kept current by
+    // addStatement, so every call-site and cloned id is answered in O(1) instead
+    // of rescanning every expression's statements (the old O(exprs x stmts)).
+    return !(eid.value < standaloneStmtExprs_.size() && standaloneStmtExprs_[eid.value]);
 }
 
 ExprId MacroExpander::cloneExpr(ExprId src, const std::vector<ExprId> &args, TextSpan callSpan,
@@ -600,17 +601,15 @@ ExprId MacroExpander::cloneExpr(ExprId src, const std::vector<ExprId> &args, Tex
                                 const FrontendSnapshot &source) {
     if (!src || src.value > source.expressions().size())
         return {};
-    if (src.value < map.size() && map[src.value])
-        return map[src.value];
+    if (const ExprId cached = map.get(src.value))
+        return cached;
 
     const auto orig = source.expressions()[src.value - 1U];
 
     if (orig.kind == ExprKind::Field && macro && macro->hasAttributes) {
         ExprId attrClone;
         if (substituteAttribute(src, macro, &attrClone, source)) {
-            if (src.value >= map.size())
-                map.resize(src.value + 1U);
-            map[src.value] = attrClone;
+            map.set(src.value, attrClone);
             return attrClone;
         }
     }
@@ -618,8 +617,8 @@ ExprId MacroExpander::cloneExpr(ExprId src, const std::vector<ExprId> &args, Tex
     if (orig.kind == ExprKind::Name && macro) {
         for (size_t i = 0; i < macro->paramNames.size(); ++i) {
             if (orig.text == macro->paramNames[i]) {
-                ExprMap dummy(snapshot_.expressions_.size() + 1U);
-                StmtMap argStmtMap(snapshot_.statements_.size() + 1U);
+                ExprMap dummy;
+                StmtMap argStmtMap;
                 LocalMap argLocalMap;
                 // Everything cloned from a call-site argument belongs to the
                 // caller, so hygiene must leave those names alone.
@@ -628,9 +627,7 @@ ExprId MacroExpander::cloneExpr(ExprId src, const std::vector<ExprId> &args, Tex
                 ExprId result          = cloneExpr(args[i], {}, callSpan, callScope, nullptr, dummy,
                                                    argStmtMap, argLocalMap, snapshot_);
                 markNonHygienic(firstExpr, firstStmt);
-                if (src.value >= map.size())
-                    map.resize(src.value + 1U);
-                map[src.value] = result;
+                map.set(src.value, result);
                 return result;
             }
         }
@@ -676,11 +673,11 @@ ExprId MacroExpander::cloneExpr(ExprId src, const std::vector<ExprId> &args, Tex
                 continue;
             }
             const auto scopeMapBase = scopeMap_;
+            std::vector<ExprId> repeatedArgs = args;
             for (const ExprId repeatedArg : macro->variadicArgs) {
-                auto repeatedArgs                       = args;
                 repeatedArgs[macro->variadicParamIndex] = repeatedArg;
-                ExprMap repeatedExprMap(source.expressions().size() + 1U);
-                StmtMap repeatedStmtMap(source.statements().size() + 1U);
+                ExprMap repeatedExprMap;
+                StmtMap repeatedStmtMap;
                 LocalMap repeatedLocalMap;
                 scopeMap_ = scopeMapBase;
                 const StmtId repeatedStatement =
@@ -704,9 +701,10 @@ ExprId MacroExpander::cloneExpr(ExprId src, const std::vector<ExprId> &args, Tex
 
     if (macro != nullptr && copy.forInBinding)
         copy.forInBinding = cloneLocal(copy.forInBinding, localMap);
-    if (copy.forInBindingStmt && copy.forInBindingStmt.value < stmtMap.size() &&
-        stmtMap[copy.forInBindingStmt.value])
-        copy.forInBindingStmt = stmtMap[copy.forInBindingStmt.value];
+    if (copy.forInBindingStmt) {
+        if (const StmtId mapped = stmtMap.get(copy.forInBindingStmt.value))
+            copy.forInBindingStmt = mapped;
+    }
 
     if (copy.cast_type)
         copy.cast_type = cloneTypeExpr(copy.cast_type, source);
@@ -717,9 +715,7 @@ ExprId MacroExpander::cloneExpr(ExprId src, const std::vector<ExprId> &args, Tex
     copy.whenIslandOps = orig.whenIslandOps;
 
     ExprId result = addExpression(std::move(copy));
-    if (src.value >= map.size())
-        map.resize(src.value + 1U);
-    map[src.value] = result;
+    map.set(src.value, result);
     return result;
 }
 
@@ -728,8 +724,8 @@ StmtId MacroExpander::cloneStmt(StmtId src, const std::vector<ExprId> &args, Tex
                                 LocalMap &localMap, const FrontendSnapshot &source) {
     if (!src || src.value > source.statements().size())
         return {};
-    if (src.value < stmtMap.size() && stmtMap[src.value])
-        return stmtMap[src.value];
+    if (const StmtId cached = stmtMap.get(src.value))
+        return cached;
 
     const auto orig = source.statements()[src.value - 1U];
     if (macro != nullptr && macro->variadicArgs.empty() && orig.kind == StmtKind::Defer &&
@@ -785,9 +781,7 @@ StmtId MacroExpander::cloneStmt(StmtId src, const std::vector<ExprId> &args, Tex
                       macro, map, stmtMap, localMap, source);
 
     const StmtId result = addStatement(std::move(copy));
-    if (src.value >= stmtMap.size())
-        stmtMap.resize(src.value + 1U);
-    stmtMap[src.value] = result;
+    stmtMap.set(src.value, result);
     return result;
 }
 
@@ -871,8 +865,8 @@ void MacroExpander::desugarNamedBlocks(const std::vector<std::string> &scope_mac
                 "__scope$" + std::to_string(nextLocalId_);
             const LocalId guard_local = LocalId{nextLocalId_++};
 
-            ExprMap arg_expr_map(snapshot_.expressions_.size() + 1U);
-            StmtMap arg_stmt_map(snapshot_.statements_.size() + 1U);
+            ExprMap arg_expr_map;
+            StmtMap arg_stmt_map;
             LocalMap arg_local_map;
             const ExprId arg_clone = cloneExpr(argument, {}, block_span, {}, nullptr, arg_expr_map,
                                                arg_stmt_map, arg_local_map, snapshot_);
@@ -965,8 +959,8 @@ ExprId MacroExpander::substituteAttribute(ExprId src, const MacroInfo *macro, Ex
                 continue;
             // Clone the call-site expression: it belongs to the caller, so it
             // is exempt from hygiene renaming.
-            ExprMap dummy(snapshot_.expressions_.size() + 1U);
-            StmtMap stmtMap(snapshot_.statements_.size() + 1U);
+            ExprMap dummy;
+            StmtMap stmtMap;
             LocalMap localMap;
             const size_t firstExpr = snapshot_.expressions_.size();
             const size_t firstStmt = snapshot_.statements_.size();

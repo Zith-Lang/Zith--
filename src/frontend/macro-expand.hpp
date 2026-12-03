@@ -1,6 +1,7 @@
 #pragma once
 
 #include "frontend/frontend.hpp"
+#include "frontend/id-map.hpp"
 #include "memory/flat-map.hpp"
 
 #include <string>
@@ -32,9 +33,9 @@ private:
         const FrontendSnapshot *source = nullptr;
     };
 
-    using ExprMap  = std::vector<ExprId>;
-    using StmtMap  = std::vector<StmtId>;
-    using LocalMap = std::vector<LocalId>;
+    using ExprMap  = IdMap<ExprId>;
+    using StmtMap  = IdMap<StmtId>;
+    using LocalMap = IdMap<LocalId>;
 
     /// Returns the first macro in `macros` whose name matches, or nullptr. The
     /// caller emits its own duplicate diagnostic (local and imported macros
@@ -79,6 +80,10 @@ private:
     void collectHygieneNames(ExprId body, std::vector<std::string> &names,
                              const FrontendSnapshot &source);
     bool contextIsValue(ExprId eid);
+    /// Expression ids that are the whole expression of a `StmtKind::Expression`
+    /// statement (statement context). Seeded before expansion and kept current
+    /// by addStatement, so contextIsValue is O(1) instead of a full rescan.
+    std::vector<bool> standaloneStmtExprs_;
     std::string hygieneName(const std::string &original);
 
     /// Rewrites a named block with a `#[scope]` marker (a marker call followed
