@@ -61,10 +61,32 @@ The current owned `format` overload accepts an allocator explicitly, and
 `FormatBuffer` retains it for growth and destruction. There is no implicit
 `HeapAllocator` overload in this surface.
 
+`console.zithm` also carries two console-contract amendments that do not change
+the module split. `InputLine.cast<T>` is renamed to `InputLine.parse<T>` so the
+method matches the `ParseInput` trait it delegates to; the trait signature is
+unchanged. A new `input` overload takes the allocator, a `[]char` message, and a
+`[...]dyn Formatable` tail, renders the prompt through the format contract, and
+returns `InputResult`:
+
+```zith
+pub struct InputResult {
+    line: InputLine,
+    status: IoError,
+}
+
+pub fn input(allocator: dyn Allocator, msg: []char,
+             values: [...]dyn Formatable): InputResult;
+```
+
+`InputResult` mirrors `FormatResult`. When the prompt write fails, `input`
+returns the failing `IoError` in `status` and does not read stdin. The bare
+`input(allocator): InputLine` overload keeps its current behavior.
+
 ## Consequences
 
 Current console examples and tests keep compiling with their old HIR names.
-`format` is available through `from std/io/format`; qualified facade access via
+The `cast<T>` → `parse<T>` rename and the prompt `input` overload are recorded
+here; the module split itself stays deferred. `format` is available through `from std/io/format`; qualified facade access via
 `std.io.console.*` remains a documented compiler debt. Generic `Ok`/`Err`
 helpers, mutable `dyn`/`lend` receivers, and variadic tail forwarding with an
 explicit `...slice` marker are now available. Migrating `Formatable` to

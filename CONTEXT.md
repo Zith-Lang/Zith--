@@ -730,8 +730,12 @@ The intended sink contract for formatting, with capacity, length, append and tex
 _Avoid_: output stream, writer, string builder
 
 **InputLine**:
-The wrapper returned by `input()`. It owns the read buffer, exposes the trimmed line through methods, and supports `cast<T>`.
+The wrapper returned by `input()`. It owns the read buffer, exposes the trimmed line through methods, and supports `parse<T>`.
 _Avoid_: input string, result line, readline result
+
+**InputResult**:
+The owned result of the prompt `input(allocator, msg, values)` overload. It carries the `InputLine` and the prompt's `IoError` status, mirroring `FormatResult`.
+_Avoid_: input status, prompt result, readline status
 
 **ParseInput**:
 The trait implemented by primitive input types that can be parsed from an `InputLine`; a failed parse returns `null`.

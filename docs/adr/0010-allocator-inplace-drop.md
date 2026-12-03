@@ -182,7 +182,7 @@ cleanup call is correct.
    `InPlace.clean` when the conventional `new`/`delete` surface is ready.
 7. Add focused tests for: `new`/`delete`, custom `make`/`release`, opaque pack
    dispatch, `DiscardedValue`, `DiscardedOwner`, and `InputLine` without
-   changing `cast<T>`.
+   changing `parse<T>`.
 
 ## Consequences
 
@@ -192,6 +192,6 @@ cleanup call is correct.
   the allocator releases the block via `release`/`delete`.
 - The first version is intentionally conservative: warnings, not automatic
   cleanup, and no attempt to verify allocator origin.
-- `cast<T>` keeps its current `view` semantics; `input().cast<i32>()` may warn
-  as a discarded owner because `InputLine` is discarded, not because `cast`
+- `parse<T>` keeps its current `view` semantics; `input().parse<i32>()` may warn
+  as a discarded owner because `InputLine` is discarded, not because `parse`
   consumes or leaks the line.
