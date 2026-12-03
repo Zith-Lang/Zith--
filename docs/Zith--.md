@@ -109,6 +109,19 @@ essa camada. As funções de saída que devolvem um status mas são normalmente
 usadas como statements são marcadas `#[discardable]`; a chamada continua a ser
 emitida e o ABI não muda.
 
+`print`, `println`, `input` e `format` têm duas formas: a forma explícita recebe
+um `dyn Allocator` e a forma sem allocator injeta `HeapAllocator {}` e delega na
+forma explícita. É a única exceção à regra de allocator explícito; contentores e
+tipos que possuem memória (`FormatBuffer`, `InputLine`, `HashMap`, `DynArray`)
+continuam a exigir o allocator. Ver
+[ADR-0067](adr/0067-default-allocator-for-io-convenience-facades.md).
+
+```zith
+_ = println("hello");        // HeapAllocator {}
+let heap = HeapAllocator {};
+_ = println(heap, "hello");  // allocator explícito
+```
+
 `input(allocator)` lê uma linha e devolve um `InputLine` próprio. O `InputLine`
 expõe `text`, `len`, `good`, `parse<T>` e `destroy`; o chamador destrói a linha
 depois de a usar. O parsing delega no trait `ParseInput`, cuja assinatura é

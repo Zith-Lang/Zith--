@@ -62,16 +62,34 @@ standard library.
 
 ### 20.2 Core Modules
 
+Resource-owning constructors receive an allocator explicitly. The one exception
+covers the free convenience functions `print`, `println`, `input`
+(`std/io/console`) and `format` (`std/io/format`): each has an allocator-less
+overload that injects `HeapAllocator {}` and delegates to the explicit form.
+`FormatBuffer`, `InputLine` (the type), `HashMap`, and `DynArray` always take
+the allocator. See
+[ADR-0067](adr/0067-default-allocator-for-io-convenience-facades.md) and
+[allocator-ownership.md](plans/stdlib/allocator-ownership.md).
+
 #### `std/io/console`
 ```zith
 fn println(allocator: dyn Allocator, msg: []char, values: [...]dyn Formatable): IoError;
+fn println(msg: []char, values: [...]dyn Formatable): IoError;
 fn print(allocator: dyn Allocator, msg: []char, values: [...]dyn Formatable): IoError;
+fn print(msg: []char, values: [...]dyn Formatable): IoError;
 ```
 
-`print`/`println` take the allocator and a `[...]dyn Formatable` value tail;
-they build the formatted line through `std/io/format` and return the plain
-`IoError` status. `println` appends the trailing newline. `#` in `msg` marks a
-value slot; `\x1f` is the literal-`#` escape.
+`print`/`println` take a `[...]dyn Formatable` value tail, build the formatted
+line through `std/io/format`, and return the plain `IoError` status. `println`
+appends the trailing newline. `#` in `msg` marks a value slot; `\x1f` is the
+literal-`#` escape.
+
+The console, and `format` below, are the only free functions that offer an
+allocator-less overload. The overload injects `HeapAllocator {}` and delegates
+to the explicit form. Resource-owning constructors keep the allocator
+explicit: `FormatBuffer`, `InputLine` (the type), `HashMap`, and `DynArray`
+always take an allocator, and there is no ambient allocator. See
+[ADR-0067](adr/0067-default-allocator-for-io-convenience-facades.md).
 
 The console module also provides `input()` as the owning line-input
 constructor. `InputLine` owns its buffer and exposes `text`, `len`, `good`,
@@ -113,10 +131,30 @@ pub fn input(allocator: dyn Allocator, msg: []char,
 `FormatResult` in `std/io/format`. If the prompt write fails, `input` returns
 the failing status and does not read stdin.
 
+Both `input` forms have an allocator-less overload that injects
+`HeapAllocator {}`:
+
 ```zith
-let heap = HeapAllocator {};
-println(heap, "hello");
+pub fn input(): InputLine;
+pub fn input(msg: []char, values: [...]dyn Formatable): InputResult;
 ```
+
+Use the default heap for a plain call, and pass an allocator when the caller
+owns one:
+
+```zith
+// default heap
+_ = println("hello");
+var line = input();
+
+// explicit allocator
+let heap = HeapAllocator {};
+_ = println(heap, "hello");
+var line = input(heap);
+```
+
+`FormatBuffer` and `InputLine` (the type) always take the allocator explicitly,
+so `emptyFormatBuffer(heap)` and `line.destroy()` keep the owner visible.
 
 #### `soon/memory` (allocator and heap)
 

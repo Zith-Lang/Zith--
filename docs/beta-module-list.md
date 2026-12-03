@@ -55,7 +55,7 @@ the safe `std/fs` wrapper remains deferred behind `c/fs`.
 
 | Module | Import path | Purpose | Cleanup | Evidence |
 |---|---|---|---|---|
-| Console I/O | `std/io/console` | `print`/`println` (allocator plus `[...]dyn Formatable`), `input()` (bare and prompt overloads), `InputLine` with `parse<T>`, `InputResult`, `ParseInput` | `InputLine` owns its buffer; call `destroy` after use | `tests/test-codegen.cpp::test_from_console_lowers_println_body`, `::test_console_alias_resolves_member_without_global_import`; `examples/styles-zith.zithm` runs to exit 0 |
+| Console I/O | `std/io/console` | `print`/`println` (`[...]dyn Formatable`, allocator-less overload plus explicit-allocator form), `input()` and `input(msg, values)` (both with allocator-less overloads), `InputLine` with `parse<T>`, `InputResult`, `ParseInput` | `InputLine` owns its buffer; call `destroy` after use | `tests/test-codegen.cpp::test_from_console_lowers_println_body`, `::test_console_alias_resolves_member_without_global_import`; `examples/styles-zith.zithm` runs to exit 0 |
 | Formatting | `std/io/format` | `FormatBuffer`, `format`, `appendRawBuffer`, `appendNumberBuffer`, `Formatable` implementations | `emptyFormatBuffer` allocates; call `destroyBuffer` after use | `tests/test-stdlib-io.cpp::test_io_format_returns_owned_result`, `::test_io_format_into_existing_buffer` |
 | Named-block scope | `std/scope` | `Scope`/`Guard` traits and the `@scoped` marker macro for managed enter/leave | `@scoped` registers `leave` via `defer`, so cleanup runs on every exit | `tests/lang/tests/named_blocks.zithm` (corpus) |
 | Test helpers | `std/test` | `assert*`/`check*` macros and the failure reporters behind `@assert`/`@check` | Reporter buffers allocate on failure and are freed inside the reporter | `tests/test-zith-test-suite.cpp`, `tests/lang/tests/stdlib_assertions.zithm` (corpus) |
@@ -71,6 +71,16 @@ from std/memory
 fn main(): i32 {
     let heap = HeapAllocator {}
     println(heap, "hello from console")
+    0
+}
+```
+
+```zith
+// std/io/console, default heap (no std/memory import)
+from std/io/console
+
+fn main(): i32 {
+    println("hello from console")
     0
 }
 ```
