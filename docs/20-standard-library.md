@@ -4,7 +4,8 @@
 > stable modules shipped under `std/` are `stdlib/std/io/console.zithm`,
 > `stdlib/std/io/format.zithm`, `stdlib/std/scope.zithm`, and `stdlib/std/test.zithm`, plus the
 > `std/memory` facade. The raw C bindings ship under `c/`: `stdlib/c/io.zithm`,
-> `stdlib/c/stdlib.zithm`, `stdlib/c/string.zithm`, `stdlib/c/fs.zithm`, and the Linux platform
+> `stdlib/c/stdlib.zithm`, `stdlib/c/string.zithm`, `stdlib/c/fs.zithm`,
+> `stdlib/c/math.zithm`, and the Linux platform
 > variant `stdlib/c/posix.linux.zithm`. The experimental modules ship under `soon/`: the memory
 > DAG (`soon/memory/in-place`, `soon/memory/allocators/allocator`, `soon/memory/allocators/heap`,
 > `soon/memory/new`, with the `soon/memory` and `std/memory` facades), the concrete
@@ -63,10 +64,14 @@ standard library.
 
 #### `std/io/console`
 ```zith
-fn println(msg: []char): void;
-fn print(msg: []char): void;
-fn eprint(msg: []char): void;
+fn println(allocator: dyn Allocator, msg: []char, values: [...]dyn Formatable): IoError;
+fn print(allocator: dyn Allocator, msg: []char, values: [...]dyn Formatable): IoError;
 ```
+
+`print`/`println` take the allocator and a `[...]dyn Formatable` value tail;
+they build the formatted line through `std/io/format` and return the plain
+`IoError` status. `println` appends the trailing newline. `#` in `msg` marks a
+value slot; `\x1f` is the literal-`#` escape.
 
 The console module also provides `input()` as the owning line-input
 constructor. `InputLine` owns its buffer and exposes `text`, `len`, `good`,
@@ -92,7 +97,8 @@ let n = line.cast<i32>();
 stdlib surface. `*char` parsing remains out of scope.
 
 ```zith
-@println("hello");
+let heap = HeapAllocator {};
+println(heap, "hello");
 ```
 
 #### `soon/memory` (allocator and heap)
