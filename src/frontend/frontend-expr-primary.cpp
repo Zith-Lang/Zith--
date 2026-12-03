@@ -33,6 +33,70 @@ ExprId AstLowerer::parseFunctionLiteral() {
     return parsePostfix(addExpression(std::move(literal)), start);
 }
 
+ExprId AstLowerer::parseStructFieldValue(bool generic_postfix, bool named_field) {
+    // The postfix `name<...>{...}` variant routes a named `_` field through
+    // `parsePrimary()`, which builds the node on the normal path; its
+    // positional fields always use `parseExpression()`. The other variants
+    // build the explicit placeholder for `_` in both positions.
+    if (generic_postfix) {
+        if (named_field && text(index_) == "_")
+            return parsePrimary();
+        return parseExpression();
+    }
+    if (index_ < token_count_ && text(index_) == "_" &&
+        snapshot_.tokens_[index_].kind == TokenKind::Identifier) {
+        Expression placeholder;
+        placeholder.kind  = ExprKind::Placeholder;
+        placeholder.text  = "_";
+        placeholder.scope = current_scope_;
+        placeholder.span  = tokenSpan(index_++);
+        return addExpression(std::move(placeholder));
+    }
+    return parseExpression();
+}
+
+void AstLowerer::parseStructLiteralFields(Expression &struct_lit, uint32_t start, bool diagnose_mix,
+                                          bool generic_postfix) {
+    bool saw_named      = false;
+    bool saw_positional = false;
+    while (index_ < token_count_ && !punctuation(index_, '}')) {
+        if (punctuation(index_, ',')) {
+            ++index_;
+            continue;
+        }
+        const bool is_named =
+            (snapshot_.tokens_[index_].kind == TokenKind::Identifier ||
+             snapshot_.tokens_[index_].kind == TokenKind::Keyword) &&
+            punctuation(index_ + 1U, ':');
+        if (is_named) {
+            if (diagnose_mix && saw_positional) {
+                snapshot_.diagnostics_.push_back(
+                    {range(start, index_),
+                     "cannot mix positional and named struct literal fields", false,
+                     diagnostics::err::TypeMismatch});
+            }
+            saw_named                    = true;
+            const std::string field_name = std::string(text(index_++));
+            ++index_; // ':'
+            struct_lit.field_names.push_back(field_name);
+            struct_lit.operands.push_back(parseStructFieldValue(generic_postfix, true));
+        } else {
+            if (diagnose_mix && saw_named) {
+                snapshot_.diagnostics_.push_back(
+                    {range(start, index_),
+                     "cannot mix positional and named struct literal fields", false,
+                     diagnostics::err::TypeMismatch});
+            }
+            saw_positional = true;
+            struct_lit.operands.push_back(parseStructFieldValue(generic_postfix, false));
+        }
+        if (punctuation(index_, ','))
+            ++index_;
+        else if (!punctuation(index_, '}'))
+            break;
+    }
+}
+
 ExprId AstLowerer::parsePrimary() {
     if (index_ >= token_count_)
         return {};
@@ -392,56 +456,7 @@ ExprId AstLowerer::parsePrimary() {
                     index_ = probe;
                 }
                 ++index_; // '{'
-                bool saw_named             = false;
-                bool saw_positional        = false;
-                const auto parseFieldValue = [&]() -> ExprId {
-                    if (index_ < token_count_ && text(index_) == "_" &&
-                        snapshot_.tokens_[index_].kind == TokenKind::Identifier) {
-                        Expression placeholder;
-                        placeholder.kind  = ExprKind::Placeholder;
-                        placeholder.text  = "_";
-                        placeholder.scope = current_scope_;
-                        placeholder.span  = tokenSpan(index_++);
-                        return addExpression(std::move(placeholder));
-                    }
-                    return parseExpression();
-                };
-                while (index_ < token_count_ && !punctuation(index_, '}')) {
-                    if (punctuation(index_, ',')) {
-                        ++index_;
-                        continue;
-                    }
-                    const bool is_named =
-                        (snapshot_.tokens_[index_].kind == TokenKind::Identifier ||
-                         snapshot_.tokens_[index_].kind == TokenKind::Keyword) &&
-                        punctuation(index_ + 1U, ':');
-                    if (is_named) {
-                        if (saw_positional) {
-                            snapshot_.diagnostics_.push_back(
-                                {range(start, index_),
-                                 "cannot mix positional and named struct literal fields", false,
-                                 diagnostics::err::TypeMismatch});
-                        }
-                        saw_named                    = true;
-                        const std::string field_name = std::string(text(index_++));
-                        ++index_; // ':'
-                        struct_lit.field_names.push_back(field_name);
-                        struct_lit.operands.push_back(parseFieldValue());
-                    } else {
-                        if (saw_named) {
-                            snapshot_.diagnostics_.push_back(
-                                {range(start, index_),
-                                 "cannot mix positional and named struct literal fields", false,
-                                 diagnostics::err::TypeMismatch});
-                        }
-                        saw_positional = true;
-                        struct_lit.operands.push_back(parseFieldValue());
-                    }
-                    if (punctuation(index_, ','))
-                        ++index_;
-                    else if (!punctuation(index_, '}'))
-                        break;
-                }
+                parseStructLiteralFields(struct_lit, start, true, false);
                 if (punctuation(index_, '}'))
                     ++index_;
                 else
@@ -460,57 +475,7 @@ ExprId AstLowerer::parsePrimary() {
             struct_lit.kind            = ExprKind::StructLiteral;
             struct_lit.scope           = current_scope_;
             struct_lit.text            = struct_name;
-            bool saw_named             = false;
-            bool saw_positional        = false;
-            const auto parseFieldValue = [&]() -> ExprId {
-                // `_` is the placeholder marker; it fills the field's default (or zero).
-                if (index_ < token_count_ && text(index_) == "_" &&
-                    snapshot_.tokens_[index_].kind == TokenKind::Identifier) {
-                    Expression placeholder;
-                    placeholder.kind  = ExprKind::Placeholder;
-                    placeholder.text  = "_";
-                    placeholder.scope = current_scope_;
-                    placeholder.span  = tokenSpan(index_++);
-                    return addExpression(std::move(placeholder));
-                }
-                return parseExpression();
-            };
-            while (index_ < token_count_ && !punctuation(index_, '}')) {
-                if (punctuation(index_, ',')) {
-                    ++index_;
-                    continue;
-                }
-                // `ident:` starts a named field; anything else is positional.
-                const bool is_named = (snapshot_.tokens_[index_].kind == TokenKind::Identifier ||
-                                       snapshot_.tokens_[index_].kind == TokenKind::Keyword) &&
-                                      punctuation(index_ + 1U, ':');
-                if (is_named) {
-                    if (saw_positional) {
-                        snapshot_.diagnostics_.push_back(
-                            {range(start, index_),
-                             "cannot mix positional and named struct literal fields", false,
-                             diagnostics::err::TypeMismatch});
-                    }
-                    saw_named                    = true;
-                    const std::string field_name = std::string(text(index_++));
-                    ++index_; // consume ':'
-                    struct_lit.field_names.push_back(field_name);
-                    struct_lit.operands.push_back(parseFieldValue());
-                } else {
-                    if (saw_named) {
-                        snapshot_.diagnostics_.push_back(
-                            {range(start, index_),
-                             "cannot mix positional and named struct literal fields", false,
-                             diagnostics::err::TypeMismatch});
-                    }
-                    saw_positional = true;
-                    struct_lit.operands.push_back(parseFieldValue());
-                }
-                if (punctuation(index_, ','))
-                    ++index_;
-                else if (!punctuation(index_, '}'))
-                    break;
-            }
+            parseStructLiteralFields(struct_lit, start, true, false);
             if (punctuation(index_, '}'))
                 ++index_;
             else
@@ -646,29 +611,7 @@ ExprId AstLowerer::parsePostfix(ExprId result, uint32_t start) {
                 struct_lit.genericArgs      = std::move(call.genericArgs);
                 const uint32_t struct_start = index_;
                 ++index_; // '{'
-                while (index_ < token_count_ && !punctuation(index_, '}')) {
-                    if (punctuation(index_, ',')) {
-                        ++index_;
-                        continue;
-                    }
-                    const bool is_named =
-                        (snapshot_.tokens_[index_].kind == TokenKind::Identifier ||
-                         snapshot_.tokens_[index_].kind == TokenKind::Keyword) &&
-                        punctuation(index_ + 1U, ':');
-                    if (is_named) {
-                        const std::string field_name = std::string(text(index_++));
-                        ++index_; // ':'
-                        struct_lit.field_names.push_back(field_name);
-                        struct_lit.operands.push_back(text(index_) == "_" ? parsePrimary()
-                                                                          : parseExpression());
-                    } else {
-                        struct_lit.operands.push_back(parseExpression());
-                    }
-                    if (punctuation(index_, ','))
-                        ++index_;
-                    else if (!punctuation(index_, '}'))
-                        break;
-                }
+                parseStructLiteralFields(struct_lit, struct_start, false, true);
                 if (punctuation(index_, '}'))
                     ++index_;
                 else

@@ -80,6 +80,16 @@ private:
 
     [[nodiscard]] TypeExprId parseType();
     [[nodiscard]] ExprId parseCallArgument(bool *is_spread = nullptr);
+    /// Parses one struct-literal field value. With `generic_postfix` false, a
+    /// `_` builds an explicit `ExprKind::Placeholder`; with it true and
+    /// `named_field` true, a `_` goes through `parsePrimary()` (the postfix
+    /// `name<...>{...}` rule). Anything else falls back to `parseExpression()`.
+    [[nodiscard]] ExprId parseStructFieldValue(bool generic_postfix, bool named_field);
+    /// Consumes a `Name { ... }` field list, filling `struct_lit.field_names`
+    /// and `struct_lit.operands`. `diagnose_mix` reports positional/named
+    /// mixing (false for the postfix `name<...>{...}` variant).
+    void parseStructLiteralFields(Expression &struct_lit, uint32_t start, bool diagnose_mix,
+                                  bool generic_postfix);
     [[nodiscard]] ExprId parsePrimary();
     /// Parses `fn (params): R { body }` / `fn (params) { body }` in expression
     /// position. The literal has no captures and lowers to a synthesized local
@@ -134,6 +144,13 @@ private:
     [[nodiscard]] ExprId parseWhen();
     void applyLoopLabel(ExprId id, std::string_view label);
     [[nodiscard]] ExprId parseFor();
+    /// Builds the synthetic `true` literal used when a `for` header omits its
+    /// condition. The caller passes the span it wants on the literal.
+    [[nodiscard]] ExprId syntheticTrueLiteral(TextSpan span);
+    /// Wraps a 3-clause `for` in the outer block that runs `init` first:
+    /// `{ init; for(cond){ body } step }`. `start` is the `for` keyword index.
+    [[nodiscard]] ExprId wrapForInOuterBlock(uint32_t start, Expression for_expr, ExprId cond_expr,
+                                             ExprId body, ExprId step_expr, StmtId init_stmt);
     [[nodiscard]] ExprId parseWhile();
     [[nodiscard]] ExprId parseConditionExpression();
     [[nodiscard]] ExprId parseUnparenthesizedCondition();
@@ -164,6 +181,10 @@ private:
 
     bool parseStructField(std::vector<Parameter> &out);
     bool parseInterfaceField(std::vector<Parameter> &out);
+    /// Collects the grouped `[a, b, c]` field names of a struct/interface
+    /// field. `context` selects the diagnostic wording; the visibility and
+    /// mod-depth are applied by the caller after the type is parsed.
+    void parseGroupedFieldNames(std::vector<Parameter> &out, std::string_view context);
     /// Appends a finished struct field and consumes the trailing `,` or the
     /// closing `}`; returns false when the field list cannot continue.
     bool finishStructFieldMember(std::vector<Parameter> &out, Parameter field);

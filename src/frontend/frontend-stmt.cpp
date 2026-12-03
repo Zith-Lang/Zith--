@@ -368,6 +368,37 @@ void AstLowerer::applyLoopLabel(ExprId id, std::string_view label) {
         }
     }
 }
+ExprId AstLowerer::syntheticTrueLiteral(TextSpan span) {
+    Expression always;
+    always.kind  = ExprKind::Literal;
+    always.text  = "true";
+    always.scope = current_scope_;
+    always.span  = span;
+    return addExpression(std::move(always));
+}
+
+ExprId AstLowerer::wrapForInOuterBlock(uint32_t start, Expression for_expr, ExprId cond_expr,
+                                       ExprId body, ExprId step_expr, StmtId init_stmt) {
+    // Outer `{ init; for(cond){ body } step }`.
+    Expression outer;
+    outer.kind      = ExprKind::Block;
+    outer.scope     = current_scope_;
+    outer.span      = range(start, index_);
+    for_expr.kind   = ExprKind::For;
+    for_expr.span   = range(start, index_);
+    for_expr.operands.push_back(cond_expr);
+    for_expr.operands.push_back(body);
+    for_expr.operands.push_back(step_expr);
+    const ExprId for_id = addExpression(std::move(for_expr));
+    if (bool(init_stmt))
+        outer.statements.push_back(init_stmt);
+    Statement loop_stmt;
+    loop_stmt.kind       = StmtKind::Expression;
+    loop_stmt.expression = for_id;
+    loop_stmt.span       = range(start, index_);
+    outer.statements.push_back(addStatement(std::move(loop_stmt)));
+    return addExpression(std::move(outer));
+}
 ExprId AstLowerer::parseFor() {
     const uint32_t start = index_++;
     Expression expression;
@@ -384,12 +415,7 @@ ExprId AstLowerer::parseFor() {
     if (punctuation(index_, '{')) {
         // `for { ... }` desugars to `while (true) { ... }`.
         expression.forNoCondition = true;
-        Expression always;
-        always.kind  = ExprKind::Literal;
-        always.text  = "true";
-        always.scope = current_scope_;
-        always.span  = tokenSpan(start);
-        expression.operands.push_back(addExpression(std::move(always)));
+        expression.operands.push_back(syntheticTrueLiteral(tokenSpan(start)));
     } else if (isKeywordToken("optional")) {
         expression.operands.push_back(parseUnparenthesizedCondition());
     } else if (punctuation(index_, '(')) {
@@ -501,34 +527,11 @@ ExprId AstLowerer::parseFor() {
                 punctuation(index_, '{')
                     ? parseBlock()
                     : missingControlBody("for", "for (init, condition, step) { ... }");
-            if (cond_omitted || !bool(cond_expr)) {
-                Expression always;
-                always.kind  = ExprKind::Literal;
-                always.text  = "true";
-                always.scope = current_scope_;
-                always.span  = range(start, index_);
-                cond_expr    = addExpression(std::move(always));
-            }
+            if (cond_omitted || !bool(cond_expr))
+                cond_expr = syntheticTrueLiteral(range(start, index_));
 
-            // Outer `{ init; for(cond){ body } step }`.
-            Expression outer;
-            outer.kind      = ExprKind::Block;
-            outer.scope     = current_scope_;
-            outer.span      = range(start, index_);
-            expression.kind = ExprKind::For;
-            expression.span = range(start, index_);
-            expression.operands.push_back(cond_expr);
-            expression.operands.push_back(body);
-            expression.operands.push_back(step_expr);
-            const ExprId for_id = addExpression(std::move(expression));
-            if (bool(init_stmt))
-                outer.statements.push_back(init_stmt);
-            Statement loop_stmt;
-            loop_stmt.kind       = StmtKind::Expression;
-            loop_stmt.expression = for_id;
-            loop_stmt.span       = range(start, index_);
-            outer.statements.push_back(addStatement(std::move(loop_stmt)));
-            return addExpression(std::move(outer));
+            return wrapForInOuterBlock(start, std::move(expression), cond_expr, body, step_expr,
+                                       init_stmt);
         }
 
         if (isKeywordToken("in")) {
@@ -625,14 +628,8 @@ ExprId AstLowerer::parseFor() {
                     punctuation(index_, '{')
                         ? parseBlock()
                         : missingControlBody("for", "for (init), (condition), (step) { ... }");
-                if (!bool(cond_expr)) {
-                    Expression always;
-                    always.kind  = ExprKind::Literal;
-                    always.text  = "true";
-                    always.scope = current_scope_;
-                    always.span  = range(start, index_);
-                    cond_expr    = addExpression(std::move(always));
-                }
+                if (!bool(cond_expr))
+                    cond_expr = syntheticTrueLiteral(range(start, index_));
                 if (init_expr) {
                     Statement stmt;
                     stmt.kind       = StmtKind::Expression;
@@ -640,24 +637,8 @@ ExprId AstLowerer::parseFor() {
                     stmt.span       = tokenSpan(clause_start);
                     init_stmt       = addStatement(std::move(stmt));
                 }
-                Expression outer;
-                outer.kind      = ExprKind::Block;
-                outer.scope     = current_scope_;
-                outer.span      = range(start, index_);
-                expression.kind = ExprKind::For;
-                expression.span = range(start, index_);
-                expression.operands.push_back(cond_expr);
-                expression.operands.push_back(body);
-                expression.operands.push_back(step_expr);
-                const ExprId for_id = addExpression(std::move(expression));
-                if (bool(init_stmt))
-                    outer.statements.push_back(init_stmt);
-                Statement loop_stmt;
-                loop_stmt.kind       = StmtKind::Expression;
-                loop_stmt.expression = for_id;
-                loop_stmt.span       = range(start, index_);
-                outer.statements.push_back(addStatement(std::move(loop_stmt)));
-                return addExpression(std::move(outer));
+                return wrapForInOuterBlock(start, std::move(expression), cond_expr, body, step_expr,
+                                           init_stmt);
             }
 
             // Conditional form: `for (cond) { }`.

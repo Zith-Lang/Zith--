@@ -1031,39 +1031,12 @@ bool AstLowerer::parseStructField(std::vector<Parameter> &out) {
     // list into one Parameter per name keeps sema, HIR and codegen on
     // the existing per-field path.
     if (punctuation(index_, '[')) {
-        const auto group_start = index_++;
+        const auto group_start = index_;
         std::vector<Parameter> grouped;
-        while (index_ < token_count_ && !punctuation(index_, '[') && !punctuation(index_, ']') &&
-               !punctuation(index_, '}')) {
-            if (punctuation(index_, ',')) {
-                ++index_;
-                continue;
-            }
-            if (snapshot_.tokens_[index_].kind != TokenKind::Identifier) {
-                snapshot_.diagnostics_.push_back(
-                    {tokenSpan(index_), "expected a field name in grouped field list"});
-                ++index_;
-                continue;
-            }
-            Parameter field;
-            field.id         = LocalId{statementCountLocals_++};
+        parseGroupedFieldNames(grouped, "grouped field");
+        for (auto &field : grouped) {
             field.visibility = field_visibility;
             field.modDepth   = field_mod_depth;
-            field.name       = std::string(text(index_));
-            field.span       = tokenSpan(index_++);
-            grouped.push_back(std::move(field));
-        }
-        if (!punctuation(index_, ']')) {
-            snapshot_.diagnostics_.push_back(
-                {range(group_start, index_), "expected ']' after grouped field names"});
-            while (index_ < token_count_ && !punctuation(index_, '}') &&
-                   !punctuation(index_, ',')) {
-                if (punctuation(index_, ']'))
-                    break;
-                ++index_;
-            }
-        } else {
-            ++index_; // consume ']'
         }
         if (!punctuation(index_, ':')) {
             snapshot_.diagnostics_.push_back({range(group_start, index_),
@@ -1133,37 +1106,7 @@ bool AstLowerer::parseInterfaceField(std::vector<Parameter> &out) {
     const uint32_t start  = index_;
     std::vector<Parameter> fields;
     if (is_grouped) {
-        ++index_;
-        while (index_ < token_count_ && !punctuation(index_, '[') && !punctuation(index_, ']') &&
-               !punctuation(index_, '}')) {
-            if (punctuation(index_, ',')) {
-                ++index_;
-                continue;
-            }
-            if (snapshot_.tokens_[index_].kind != TokenKind::Identifier) {
-                snapshot_.diagnostics_.push_back(
-                    {tokenSpan(index_), "expected a field name in grouped interface field list"});
-                ++index_;
-                continue;
-            }
-            Parameter field;
-            field.id   = LocalId{statementCountLocals_++};
-            field.name = std::string(text(index_));
-            field.span = tokenSpan(index_++);
-            fields.push_back(std::move(field));
-        }
-        if (!punctuation(index_, ']')) {
-            snapshot_.diagnostics_.push_back(
-                {range(start, index_), "expected ']' after grouped interface field names"});
-            while (index_ < token_count_ && !punctuation(index_, '}') &&
-                   !punctuation(index_, ',')) {
-                if (punctuation(index_, ']'))
-                    break;
-                ++index_;
-            }
-        } else {
-            ++index_;
-        }
+        parseGroupedFieldNames(fields, "grouped interface field");
     } else {
         if (snapshot_.tokens_[index_].kind != TokenKind::Identifier) {
             snapshot_.diagnostics_.push_back(
@@ -1204,6 +1147,41 @@ bool AstLowerer::finishStructFieldMember(std::vector<Parameter> &out, Parameter 
     else if (!punctuation(index_, '}'))
         return false;
     return true;
+}
+
+void AstLowerer::parseGroupedFieldNames(std::vector<Parameter> &out, std::string_view context) {
+    if (!punctuation(index_, '['))
+        return;
+    const uint32_t group_start = index_++;
+    while (index_ < token_count_ && !punctuation(index_, '[') && !punctuation(index_, ']') &&
+           !punctuation(index_, '}')) {
+        if (punctuation(index_, ',')) {
+            ++index_;
+            continue;
+        }
+        if (snapshot_.tokens_[index_].kind != TokenKind::Identifier) {
+            snapshot_.diagnostics_.push_back(
+                {tokenSpan(index_), "expected a field name in " + std::string(context) + " list"});
+            ++index_;
+            continue;
+        }
+        Parameter field;
+        field.id   = LocalId{statementCountLocals_++};
+        field.name = std::string(text(index_));
+        field.span = tokenSpan(index_++);
+        out.push_back(std::move(field));
+    }
+    if (!punctuation(index_, ']')) {
+        snapshot_.diagnostics_.push_back(
+            {range(group_start, index_), "expected ']' after " + std::string(context) + " names"});
+        while (index_ < token_count_ && !punctuation(index_, '}') && !punctuation(index_, ',')) {
+            if (punctuation(index_, ']'))
+                break;
+            ++index_;
+        }
+    } else {
+        ++index_; // consume ']'
+    }
 }
 
 void AstLowerer::skipDelimited(const char open, const char close) {
