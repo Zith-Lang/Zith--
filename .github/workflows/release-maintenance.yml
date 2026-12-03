@@ -260,7 +260,7 @@ jobs:
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           git clone --depth 1 --branch gh-pages \
-            "https://x-access-token:${RELEASE_PAT}@github.com/${GITHUB_REPOSITORY}.git" site
+            "https://x-access-token:${RELEASE_PAT}@github.com/Zith-Lang/Website.git" site
           cd site
           mkdir -p playground
           cp ../wasm-sync/zith-playground.mjs playground/zith-playground.mjs
