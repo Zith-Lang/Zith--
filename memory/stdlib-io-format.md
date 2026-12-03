@@ -30,13 +30,15 @@ pub fn format(dest: lend FormatBuffer, msg: []char,
               values: [...]dyn Formatable): IoError;
 pub fn format(allocator: dyn Allocator, msg: []char,
               values: [...]dyn Formatable): FormatResult;
+pub fn format(msg: []char, values: [...]dyn Formatable): FormatResult;
 ```
 
 Both buffer construction and the owned `format` overload receive an allocator
 explicitly. `FormatBuffer` retains it for growth and destruction. The owned
 result must be destroyed with `result.destroy()`. `text()` returns the view
-slice and `error()` returns the `IoError` status. The current module does not
-provide an implicit `HeapAllocator` overload.
+slice and `error()` returns the `IoError` status. The allocator-less `format`
+overload injects `HeapAllocator {}` and delegates to the explicit form; see
+[ADR-0067](../docs/adr/0067-default-allocator-for-io-convenience-facades.md).
 
 The placeholder grammar stays the same as `print`/`println`: `#` marks one
 positional value and `\#` is the literal escape. `FormatBuffer` can grow; there

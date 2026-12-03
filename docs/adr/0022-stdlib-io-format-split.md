@@ -57,9 +57,11 @@ pub fn format(allocator: dyn Allocator, msg: []char,
               values: [...]dyn Formatable): FormatResult;
 ```
 
-The current owned `format` overload accepts an allocator explicitly, and
-`FormatBuffer` retains it for growth and destruction. There is no implicit
-`HeapAllocator` overload in this surface.
+The owned `format` overload accepts an allocator explicitly, and `FormatBuffer`
+retains it for growth and destruction. A convenience overload without an
+allocator parameter was added later: `format(msg, values)` delegates to the
+explicit form with `HeapAllocator {}`, and the returned `FormatResult` still
+retains that allocator. See [ADR-0067](0067-default-allocator-for-io-convenience-facades.md).
 
 `console.zithm` also carries two console-contract amendments that do not change
 the module split. `InputLine.cast<T>` is renamed to `InputLine.parse<T>` so the
