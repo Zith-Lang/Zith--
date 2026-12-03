@@ -26,11 +26,36 @@ The `soon`-first promotion gate lives in
 only after it clears that gate. Do not promote a module to enlarge the beta
 feature list.
 
+## `std` / `soon` / `c` Boundary
+
+The three roots are disjoint on disk and in the default include path:
+
+- `stdlib/std/**` is the stable beta surface. It is `std/io/console`,
+  `std/io/format`, `std/scope`, `std/test`, and the `std/memory` facade. These
+  are the only modules the beta presents as stable.
+- `stdlib/c/**` is the raw C/runtime portability layer: `c/io`, `c/stdlib`,
+  `c/string`, `c/fs`, `c/math`, and the Linux platform variant
+  `c/posix.linux.zithm`. It is a thin, simple binding layer, not a safe
+  wrapper.
+- `stdlib/soon/**` is experimental and is not part of the advertised beta API.
+  A module ships here because it exists and type-checks, not because it is
+  stable.
+
+The `std/` re-export facades for `result`, `panic`, `alloc`, `new`, `counter`,
+`math`, and `collections/*` were deliberately deleted in commit `51bc0487`
+(2026-11-01). Those modules ship only under `soon/`. The `std/` root now holds
+exactly the five entries above; a `std/<other>` import fails with
+`E1006 could not find module`. Do not restore the deleted facades to enlarge
+the beta surface.
+
+`soon/json` is a stub and stays outside the beta API. `soon/fs/fs` is a stub;
+the safe `std/fs` wrapper remains deferred behind `c/fs`.
+
 ## Stable `std` Surface
 
 | Module | Import path | Purpose | Cleanup | Evidence |
 |---|---|---|---|---|
-| Console I/O | `std/io/console` | `print`/`println`/`eprint`, `input()`, `InputLine` with `cast<T>`, `Formatable`, `ParseInput` | `InputLine` owns its buffer; call `destroy` after use | `tests/test-codegen.cpp::test_from_console_lowers_println_body`, `::test_console_alias_resolves_member_without_global_import`; `examples/styles-zith.zithm` runs to exit 0 |
+| Console I/O | `std/io/console` | `print`/`println` (allocator plus `[...]dyn Formatable`), `input()`, `InputLine` with `cast<T>`, `ParseInput` | `InputLine` owns its buffer; call `destroy` after use | `tests/test-codegen.cpp::test_from_console_lowers_println_body`, `::test_console_alias_resolves_member_without_global_import`; `examples/styles-zith.zithm` runs to exit 0 |
 | Formatting | `std/io/format` | `FormatBuffer`, `format`, `appendRawBuffer`, `appendNumberBuffer`, `Formatable` implementations | `emptyFormatBuffer` allocates; call `destroyBuffer` after use | `tests/test-stdlib-io.cpp::test_io_format_returns_owned_result`, `::test_io_format_into_existing_buffer` |
 | Named-block scope | `std/scope` | `Scope`/`Guard` traits and the `@scoped` marker macro for managed enter/leave | `@scoped` registers `leave` via `defer`, so cleanup runs on every exit | `tests/lang/tests/named_blocks.zithm` (corpus) |
 | Test helpers | `std/test` | `assert*`/`check*` macros and the failure reporters behind `@assert`/`@check` | Reporter buffers allocate on failure and are freed inside the reporter | `tests/test-zith-test-suite.cpp`, `tests/lang/tests/stdlib_assertions.zithm` (corpus) |
@@ -120,10 +145,10 @@ memory, and dyn-array snippets also run to exit 0 on the native x86-64 target.
 
 | Module | Import path | Purpose | Cleanup | Evidence |
 |---|---|---|---|---|
-| Console C functions | `c/io` | `putchar`, `getchar`, `puts`, `fputs` and friends | None; these are raw calls | `tests/test-stdlib-io.cpp` (`c/fs` surface check imports it transitively) |
+| Console C functions | `c/io` | `putchar`, `getchar`, `puts`, `sscanf`, `snprintf` | None; these are raw calls | `tests/test-stdlib-io.cpp` (`c/fs` surface check imports it transitively) |
 | Allocation C functions | `c/stdlib` | `malloc`, `calloc`, `realloc`, `free`, `aligned_alloc` | Caller owns the returned storage and must `free` it | `tests/test-stdlib-io.cpp::test_c_fs_portable_surface_checks` |
-| String/byte C functions | `c/string` | `memcpy`, `memset`, `strlen`, `strncmp`, `strcpy`, `strcat` | None; these are raw calls | `tests/test-stdlib-modules.cpp` (isolated type check) |
-| File C functions | `c/fs` | `FILE`, `fopen`, `fclose`, `fread`, `fwrite`, `fseek`, `ftell`, `remove`, `rename`, `SEEK_*` | A `?*FILE` is null on failure and must be closed on every path | `tests/test-stdlib-io.cpp::test_c_fs_portable_surface_checks` |
+| String/byte C functions | `c/string` | `memcpy`, `memset`, `strlen`, `strncmp` | None; these are raw calls | `tests/test-stdlib-modules.cpp` (isolated type check) |
+| File C functions | `c/fs` | `FILE`, `fopen`, `fclose`, `fread`, `fwrite`, `fseek`, `ftell`, `fflush`, `feof`, `ferror`, `remove`, `rename`, `SEEK_*` | A `?*FILE` is null on failure and must be closed on every path | `tests/test-stdlib-io.cpp::test_c_fs_portable_surface_checks` |
 | Math C functions | `c/math` | `sin`, `cos`, `tan`, `fabs` and friends | None; these are raw calls | `tests/test-stdlib-modules.cpp` (isolated type check) |
 | POSIX (Linux) | `c/posix` | `open`, `close`, `read`, `write`, `lseek`, `stat`, `mmap`, `munmap`, `O_*`/`PROT_*`/`MAP_*` | Descriptors and mappings are caller-owned; close and unmap on every path | `tests/test-stdlib-io.cpp::test_c_posix_variant_resolves_on_linux` |
 
@@ -145,6 +170,7 @@ coverage, but they do not clear the `soon`-promotion gate.
 | Result fallback | `soon/result/fallback` | Checked `unwrapOr`/`unwrapErrOr` over `soon/result` | Native-tested; VM v2 pending |
 | Panic | `soon/panic` | Fatal `panic(message)` through `R10004` | Native-tested (`test_imported_panic_runtime`) |
 | Memory DAG | `soon/memory/in-place`, `soon/memory/allocators/allocator`, `soon/memory/allocators/heap`, `soon/memory/new` | `InPlace`, `Allocator`, `HeapAllocator`, `new`/`delete` | Native-tested; the `std/memory` and `soon/memory` facades re-export them |
+| Memory facade | `soon/memory` | Re-exports the `soon/memory` DAG under one import root | Experimental alias of the `std/memory` facade; same target modules |
 | DynArray | `soon/collections/dyn_array` | Generic `DynArray<T>` with explicit allocator | `examples/dyn-array.zithm` runs to exit 0 |
 | Hash map (concrete) | `soon/collections/hash_map_u64` | Concrete `u64 -> u64` open-addressed map | `examples/hash-map-u64.zithm` runs to exit 0 |
 | Hash map (generic) | `soon/collections/hash_map` | Checked generic `HashMap<K, V>` with `Hashable` | `examples/hash-map.zithm` runs to exit 0 |
@@ -166,3 +192,18 @@ coverage, but they do not clear the `soon`-promotion gate.
   4 of 4 passed on 2026-11-24.
 - `test-stdlib-modules` type-checks every `stdlib/**.zithm` in isolation.
 - `zithc --include stdlib check` passes on every snippet above.
+
+Recheck, 2026-12-03 (`Zith` HEAD `8f2752a6`, tree clean under `stdlib/`):
+
+- The `std/` root holds exactly the five stable entries above; no removed
+  `std/` facade reappeared under `stdlib/std/`.
+- Drift fixed against the sources: the `std/io/console` row listed an `eprint`
+  that the module does not export; the `c/io` row listed `fputs`; the `c/string`
+  row listed `strcpy`/`strcat`; the `c/fs` row omitted `fflush`/`feof`/`ferror`.
+  All corrected to the declared symbols.
+- `docs/20-standard-library.md` documented a non-existent
+  `fn println(msg: []char): void` / `print` / `eprint` signature and the invalid
+  `@println("hello")` example; both are corrected to the real allocator-plus-
+  `[...]dyn Formatable` form, and `c/math` was added to the `c/` list.
+- Every compiling example above was re-run with `build/zithc --include stdlib
+  check` and passes.
