@@ -59,31 +59,36 @@ ExprId AstLowerer::missingControlBody(std::string_view control, std::string_view
     error.span  = body_span;
     return addExpression(std::move(error));
 }
-void AstLowerer::parseArgumentList(std::vector<ExprId> &out,
-                                   std::vector<bool> &spread_arguments) {
-    if (!punctuation(index_, '(')) {
-        snapshot_.diagnostics_.push_back({tokenSpan(index_), "expected '(' with target arguments"});
-        return;
+void AstLowerer::parseArgumentList(std::vector<ExprId> &out, std::vector<bool> &spread_arguments,
+                                   std::string_view diagnostic, uint32_t code,
+                                   std::optional<uint32_t> diag_start, bool open_paren_consumed,
+                                   bool skip_stray_commas) {
+    if (!open_paren_consumed) {
+        if (!punctuation(index_, '(')) {
+            snapshot_.diagnostics_.push_back(
+                {tokenSpan(index_), "expected '(' with target arguments"});
+            return;
+        }
+        ++index_;
     }
-    ++index_;
     while (index_ < token_count_ && !punctuation(index_, ')')) {
-        if (punctuation(index_, ',')) {
+        if (skip_stray_commas && punctuation(index_, ',')) {
             ++index_;
             continue;
         }
         bool is_spread = false;
         out.push_back(parseCallArgument(&is_spread));
         spread_arguments.push_back(is_spread);
-        if (punctuation(index_, ','))
-            ++index_;
-        else if (!punctuation(index_, ')'))
+        if (!punctuation(index_, ','))
             break;
+        ++index_;
     }
     if (punctuation(index_, ')'))
         ++index_;
-    else
-        snapshot_.diagnostics_.push_back(
-            {range(index_ - 5, index_), "expected ')' after target arguments"});
+    else {
+        const TextSpan span = diag_start ? range(*diag_start, index_) : range(index_ - 5U, index_);
+        snapshot_.diagnostics_.push_back({span, std::string(diagnostic), false, code});
+    }
 }
 ExprId AstLowerer::parseElseTail(uint32_t start) {
     ParserDepthGuard depth_guard(*this);

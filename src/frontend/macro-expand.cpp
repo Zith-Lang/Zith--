@@ -128,6 +128,30 @@ MacroExpander::findMacroByName(const std::vector<MacroInfo> &macros, std::string
     return nullptr;
 }
 
+bool MacroExpander::appendMacroParamMeta(MacroInfo &info,
+                                         const std::vector<Parameter> &parameters,
+                                         const FrontendSnapshot *source) {
+    bool validVariadicDeclaration = true;
+    for (size_t i = 0; i < parameters.size(); ++i) {
+        const auto &parameter = parameters[i];
+        if (parameter.isVariadicMacro) {
+            if (info.variadicParamIndex != kNoVariadicParam || i + 1U != parameters.size()) {
+                validVariadicDeclaration = false;
+            } else {
+                info.variadicParamIndex = i;
+            }
+        }
+        if (parameter.type && source &&
+            parameter.type.value <= source->typeExpressions().size()) {
+            info.paramMetaTypes.push_back(source->typeExpressions()[parameter.type.value - 1U].name);
+        } else {
+            info.paramMetaTypes.push_back("expr");
+        }
+        info.paramNames.push_back(parameter.name);
+    }
+    return validVariadicDeclaration;
+}
+
 void MacroExpander::run(const std::vector<ImportedMacroRecord> &imported) {
     nextLocalId_            = 1U;
     const auto observeLocal = [this](const LocalId id) {
@@ -173,28 +197,7 @@ void MacroExpander::run(const std::vector<ImportedMacroRecord> &imported) {
                 break;
             }
         }
-        bool validVariadicDeclaration = true;
-        for (size_t i = 0; i < decl.parameters.size(); ++i) {
-            const auto &parameter = decl.parameters[i];
-            if (parameter.isVariadicMacro) {
-                if (info.variadicParamIndex != kNoVariadicParam ||
-                    i + 1U != decl.parameters.size()) {
-                    validVariadicDeclaration = false;
-                } else {
-                    info.variadicParamIndex = i;
-                }
-            }
-            if (parameter.type) {
-                const auto ti = parameter.type.value - 1U;
-                info.paramMetaTypes.push_back(ti < snapshot_.type_expressions_.size()
-                                                  ? snapshot_.type_expressions_[ti].name
-                                                  : std::string("expr"));
-            } else {
-                info.paramMetaTypes.push_back("expr");
-            }
-            info.paramNames.push_back(parameter.name);
-        }
-        if (!validVariadicDeclaration)
+        if (!appendMacroParamMeta(info, decl.parameters, &snapshot_))
             continue;
         info.body   = decl.body;
         info.span   = decl.span;
@@ -218,27 +221,7 @@ void MacroExpander::run(const std::vector<ImportedMacroRecord> &imported) {
         info.isScope                  = record.isScopeMacro;
         info.span                     = record.span;
         info.source                   = record.source;
-        bool validVariadicDeclaration = true;
-        for (size_t i = 0; i < record.parameters.size(); ++i) {
-            const auto &parameter = record.parameters[i];
-            if (parameter.isVariadicMacro) {
-                if (info.variadicParamIndex != kNoVariadicParam ||
-                    i + 1U != record.parameters.size()) {
-                    validVariadicDeclaration = false;
-                } else {
-                    info.variadicParamIndex = i;
-                }
-            }
-            if (parameter.type && record.source &&
-                parameter.type.value <= record.source->typeExpressions().size()) {
-                info.paramMetaTypes.push_back(
-                    record.source->typeExpressions()[parameter.type.value - 1U].name);
-            } else {
-                info.paramMetaTypes.push_back("expr");
-            }
-            info.paramNames.push_back(parameter.name);
-        }
-        if (!validVariadicDeclaration)
+        if (!appendMacroParamMeta(info, record.parameters, record.source))
             continue;
         info.body = record.body;
         macros.push_back(std::move(info));

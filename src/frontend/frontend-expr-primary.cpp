@@ -143,25 +143,8 @@ ExprId AstLowerer::parsePrimary() {
         }
         if (punctuation(index_, '(')) {
             ++index_;
-            while (index_ < token_count_ && !punctuation(index_, ')')) {
-                if (punctuation(index_, ',')) {
-                    ++index_;
-                    continue;
-                }
-                bool is_spread = false;
-                dock.operands.push_back(parseCallArgument(&is_spread));
-                dock.argIsSpread.push_back(is_spread);
-                if (punctuation(index_, ','))
-                    ++index_;
-                else if (!punctuation(index_, ')'))
-                    break;
-            }
-            if (punctuation(index_, ')'))
-                ++index_;
-            else
-                snapshot_.diagnostics_.push_back({range(dock_start, index_),
-                                                  "expected ')' after dock arguments", false,
-                                                  diagnostics::err::ExpectedExpr});
+            parseArgumentList(dock.operands, dock.argIsSpread, "expected ')' after dock arguments",
+                              diagnostics::err::ExpectedExpr, dock_start, true);
         } else if (!punctuation(index_, ';') && !punctuation(index_, '}')) {
             snapshot_.diagnostics_.push_back({range(dock_start, index_),
                                               "dock syntax is 'dock State(args)'", false,
@@ -535,19 +518,8 @@ ExprId AstLowerer::parsePostfix(ExprId result, uint32_t start) {
                                "expected '>' after generic arguments");
                 if (punctuation(index_, '(')) {
                     ++index_;
-                    while (index_ < token_count_ && !punctuation(index_, ')')) {
-                        bool is_spread = false;
-                        generic_call.operands.push_back(parseCallArgument(&is_spread));
-                        generic_call.argIsSpread.push_back(is_spread);
-                        if (!punctuation(index_, ','))
-                            break;
-                        ++index_;
-                    }
-                    if (punctuation(index_, ')'))
-                        ++index_;
-                    else
-                        snapshot_.diagnostics_.push_back(
-                            {range(gen_start, index_), "expected ')'"});
+                    parseArgumentList(generic_call.operands, generic_call.argIsSpread,
+                                      "expected ')'", 1, gen_start, true, false);
                 }
                 generic_call.span = range(start, index_);
                 result            = addExpression(std::move(generic_call));
@@ -623,18 +595,8 @@ ExprId AstLowerer::parsePostfix(ExprId result, uint32_t start) {
                 continue;
             } else if (punctuation(index_, '(')) {
                 ++index_;
-                while (index_ < token_count_ && !punctuation(index_, ')')) {
-                    bool is_spread = false;
-                    call.operands.push_back(parseCallArgument(&is_spread));
-                    call.argIsSpread.push_back(is_spread);
-                    if (!punctuation(index_, ','))
-                        break;
-                    ++index_;
-                }
-                if (punctuation(index_, ')'))
-                    ++index_;
-                else
-                    snapshot_.diagnostics_.push_back({range(gen_start, index_), "expected ')'"});
+                parseArgumentList(call.operands, call.argIsSpread, "expected ')'", 1, gen_start, true,
+                                  false);
             } else {
                 snapshot_.diagnostics_.push_back(
                     {range(gen_start, index_), "expected '(' after generic arguments"});
@@ -695,18 +657,8 @@ ExprId AstLowerer::parsePostfix(ExprId result, uint32_t start) {
         call.kind  = ExprKind::Call;
         call.scope = current_scope_;
         call.operands.push_back(result);
-        while (index_ < token_count_ && !punctuation(index_, ')')) {
-            bool is_spread = false;
-            call.operands.push_back(parseCallArgument(&is_spread));
-            call.argIsSpread.push_back(is_spread);
-            if (!punctuation(index_, ','))
-                break;
-            ++index_;
-        }
-        if (!punctuation(index_, ')'))
-            snapshot_.diagnostics_.push_back({range(call_start, index_), "expected ')'"});
-        else
-            ++index_;
+        parseArgumentList(call.operands, call.argIsSpread, "expected ')'", 1, call_start, true,
+                          false);
         call.span = range(call_start, index_);
         result    = addExpression(std::move(call));
     }

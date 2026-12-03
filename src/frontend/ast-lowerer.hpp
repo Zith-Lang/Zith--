@@ -138,7 +138,15 @@ private:
     [[nodiscard]] ExprId parseBlock();
     [[nodiscard]] ExprId missingControlBody(std::string_view control,
                                             std::string_view syntax_example);
-    void parseArgumentList(std::vector<ExprId> &out, std::vector<bool> &spread_arguments);
+    /// Parses a `(arg, ...)` list into `out`/`spread_arguments`. `diagnostic`
+    /// and `code` describe the missing-`)` report; `diag_start` overrides its
+    /// start (nullopt keeps the legacy trailing-token span). With
+    /// `open_paren_consumed` the caller already ate the `(`; with
+    /// `skip_stray_commas` a stray comma ends the list instead of the `)`.
+    void parseArgumentList(std::vector<ExprId> &out, std::vector<bool> &spread_arguments,
+                           std::string_view diagnostic = "expected ')' after target arguments",
+                           uint32_t code = 1, std::optional<uint32_t> diag_start = std::nullopt,
+                           bool open_paren_consumed = false, bool skip_stray_commas = true);
     [[nodiscard]] ExprId parseElseTail(uint32_t start);
     [[nodiscard]] ExprId parseIf();
     [[nodiscard]] ExprId parseWhen();

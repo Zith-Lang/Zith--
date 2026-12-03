@@ -41,6 +41,14 @@ private:
     /// carry different spans).
     [[nodiscard]] static const MacroInfo *findMacroByName(const std::vector<MacroInfo> &macros,
                                                           std::string_view name);
+    /// Appends each parameter's meta-type and name to `info`, recording a
+    /// variadic parameter's index. `source` resolves parameter type names
+    /// (the local snapshot for declarations, the defining snapshot for
+    /// imported macros). Returns false when the variadic parameter is
+    /// misplaced, so the caller can skip the macro.
+    [[nodiscard]] static bool appendMacroParamMeta(MacroInfo &info,
+                                                   const std::vector<Parameter> &parameters,
+                                                   const FrontendSnapshot *source);
 
     ExprId addExpression(Expression expr);
     StmtId addStatement(Statement stmt);

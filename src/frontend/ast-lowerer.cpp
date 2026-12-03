@@ -583,6 +583,15 @@ void AstLowerer::run() {
         bad_run_start = token_count_;
     };
 
+    // Common end-of-branch reset. `declaration_is_nominal_` is deliberately
+    // not part of it: several branches omit that reset on purpose (e.g. the
+    // `raw union` branch), so it stays explicit at each site.
+    const auto resetDeclarationState = [&]() {
+        pending_attributes.clear();
+        visibility = Visibility::Private;
+        is_extern  = false;
+    };
+
     while (index_ < token_count_) {
         const uint32_t start = index_;
         if (pending_attributes.empty())
@@ -636,9 +645,7 @@ void AstLowerer::run() {
             lowerDeclaration(start, DeclKind::Function, visibility, {}, {}, is_extern,
                              function_kind, {}, false, false, {}, {}, pending_attributes);
             declaration_is_nominal_ = false;
-            pending_attributes.clear();
-            visibility = Visibility::Private;
-            is_extern  = false;
+            resetDeclarationState();
             continue;
         }
 
@@ -647,9 +654,7 @@ void AstLowerer::run() {
             lowerDeclaration(start, DeclKind::Function, visibility, {}, {}, is_extern,
                              FunctionKind::State, {}, false, false, {}, {}, pending_attributes);
             declaration_is_nominal_ = false;
-            pending_attributes.clear();
-            visibility = Visibility::Private;
-            is_extern  = false;
+            resetDeclarationState();
             continue;
         }
 
@@ -662,9 +667,7 @@ void AstLowerer::run() {
             ++index_;
             lowerDeclaration(start, DeclKind::Function, visibility, {}, {}, is_extern,
                              FunctionKind::Standard, {}, false, false, {}, {}, pending_attributes);
-            visibility = Visibility::Private;
-            pending_attributes.clear();
-            is_extern = false;
+            resetDeclarationState();
             continue;
         }
 
@@ -681,9 +684,7 @@ void AstLowerer::run() {
             lowerDeclaration(start, DeclKind::Function, visibility, {}, {}, is_extern,
                              FunctionKind::Standard, {}, false, false, {}, {}, pending_attributes);
             declaration_is_nominal_ = false;
-            pending_attributes.clear();
-            visibility = Visibility::Private;
-            is_extern  = false;
+            resetDeclarationState();
             continue;
         }
 
@@ -706,9 +707,7 @@ void AstLowerer::run() {
             lowerDeclaration(start, *kind, visibility, {}, {}, is_extern, FunctionKind::Standard,
                              {}, false, false, {}, {}, pending_attributes);
             declaration_is_nominal_ = false;
-            pending_attributes.clear();
-            visibility = Visibility::Private;
-            is_extern  = false;
+            resetDeclarationState();
             continue;
         }
 
@@ -743,9 +742,7 @@ void AstLowerer::run() {
                  diagnostics::err::UnsupportedSyntax});
             lowerDeclaration(start, DeclKind::Variable, visibility, {}, {}, is_extern,
                              FunctionKind::Standard, {}, false, true, {}, {}, pending_attributes);
-            visibility = Visibility::Private;
-            pending_attributes.clear();
-            is_extern = false;
+            resetDeclarationState();
             continue;
         }
 
