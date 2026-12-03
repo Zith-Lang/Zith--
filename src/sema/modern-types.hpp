@@ -269,6 +269,11 @@ public:
     [[nodiscard]] const QualifiedType *qualified(TypeId id) const noexcept;
     /// Strips every qualifier and transparent alias/nominal layer from `id`.
     [[nodiscard]] TypeId stripQualifiers(TypeId id) const noexcept;
+
+    /// The "inner" type of a pointer or optional: `*T`/`?T` -> `stripQualifiers(T)`.
+    /// A non-pointer/optional type is returned as `stripQualifiers(id)`. This is
+    /// the shared one-level unwrap used to find the struct behind `*S`/`?S`.
+    [[nodiscard]] TypeId pointeeOrInner(TypeId id) const noexcept;
     [[nodiscard]] const IncompleteType *incomplete(TypeId id) const noexcept;
 
     [[nodiscard]] size_t size() const noexcept;

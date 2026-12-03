@@ -40,14 +40,7 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
         !callee_expr.operands.empty()) {
         const sema::modern::TypeId base_type =
             sema_.typeTable().stripQualifiers(semaTypeOfExpr(callee_expr.operands[0]));
-        sema::modern::TypeId pointee = base_type;
-        if (base_type && sema_.typeTable().kindOf(base_type) == TypeKind::Pointer) {
-            if (const auto *ptr = sema_.typeTable().pointer(base_type))
-                pointee = sema_.typeTable().stripQualifiers(ptr->pointee);
-        } else if (base_type && sema_.typeTable().kindOf(base_type) == TypeKind::Optional) {
-            if (const auto *opt = sema_.typeTable().optional(base_type))
-                pointee = sema_.typeTable().stripQualifiers(opt->inner);
-        }
+        const sema::modern::TypeId pointee = sema_.typeTable().pointeeOrInner(base_type);
         const auto *st = sema_.typeTable().struct_type(pointee);
         if (st != nullptr) {
             std::string owner_name(st->name);
@@ -234,14 +227,7 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
             // that satisfies the structural interface bound.
             const sema::modern::TypeId base_type =
                 sema_.typeTable().stripQualifiers(semaTypeOfExpr(callee_expr.operands[0]));
-            sema::modern::TypeId pointee = base_type;
-            if (base_type && sema_.typeTable().kindOf(base_type) == TypeKind::Pointer) {
-                if (const auto *ptr = sema_.typeTable().pointer(base_type))
-                    pointee = sema_.typeTable().stripQualifiers(ptr->pointee);
-            } else if (base_type && sema_.typeTable().kindOf(base_type) == TypeKind::Optional) {
-                if (const auto *opt = sema_.typeTable().optional(base_type))
-                    pointee = sema_.typeTable().stripQualifiers(opt->inner);
-            }
+            const sema::modern::TypeId pointee = sema_.typeTable().pointeeOrInner(base_type);
             const auto *st = sema_.typeTable().struct_type(pointee);
             if (st != nullptr) {
                 std::string owner_name(st->name);

@@ -823,16 +823,7 @@ TypeId PerModuleSema::inferContains(frontend::ExprId binary_id, frontend::ExprId
     if (!rhs_type || type_table.kindOf(resolve(rhs_type)) == TypeKind::Error)
         return error_type;
 
-    TypeId pointee = resolve(type_table.stripQualifiers(rhs_type));
-    if (type_table.kindOf(pointee) == TypeKind::Pointer) {
-        if (const auto *ptr = type_table.pointer(pointee))
-            pointee = resolve(type_table.stripQualifiers(ptr->pointee));
-    } else if (type_table.kindOf(pointee) == TypeKind::Optional) {
-        if (const auto *opt = type_table.optional(pointee)) {
-            pointee = resolve(type_table.stripQualifiers(opt->inner));
-        }
-    }
-
+    TypeId pointee = resolve(type_table.pointeeOrInner(rhs_type));
     const auto methods = findMethodsForOwner(ownerNameOf(pointee), "contains");
     const frontend::Declaration *contains_decl = nullptr;
     session::ModuleKey contains_module;

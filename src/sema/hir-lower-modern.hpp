@@ -99,6 +99,33 @@ private:
         bool opaquePayload = false;
     };
 
+    /// RAII switch of the "current module" lowering context: the module,
+    /// resolution, typed map, instantiation pass/instance, and the TypeIntern's
+    /// current-module key. It saves every field on construction and restores
+    /// them on destruction, so an early return between the switch and the old
+    /// manual restore cannot leave the lowering context dirty. The TypeIntern
+    /// key is restored from the *saved module key* (not the saved pointer):
+    /// `setCurrentModule` takes a key and a null saved module restores to empty.
+    class ScopedModuleSwitch {
+    public:
+        ScopedModuleSwitch(HirLowerModern &owner, const session::ModuleArtifact &module,
+                           const session::ModuleResolution *resolution, const TypedMap *types,
+                           const comptime::GenericInstantiationPass *instantiation,
+                           const comptime::InstantiationInstance *instance);
+        ScopedModuleSwitch(const ScopedModuleSwitch &)            = delete;
+        ScopedModuleSwitch &operator=(const ScopedModuleSwitch &) = delete;
+        ~ScopedModuleSwitch();
+
+    private:
+        HirLowerModern &owner_;
+        const session::ModuleArtifact *saved_module_;
+        const session::ModuleResolution *saved_resolution_;
+        const TypedMap *saved_types_;
+        const comptime::GenericInstantiationPass *saved_instantiation_;
+        const comptime::InstantiationInstance *saved_instance_;
+        session::ModuleKey saved_module_key_;
+    };
+
     memory::Arena &arena_;
     diagnostics::DiagnosticEngine &diags_;
     const session::CompilationSnapshot &snapshot_;

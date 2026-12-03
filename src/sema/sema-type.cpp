@@ -332,15 +332,7 @@ bool PerModuleSema::isBorrowParamType(TypeId type) const noexcept {
     // The ABI type is a pointer whose pointee is qualified. Iterating a
     // transparent alias or nominal preserves spelling while still recognizing
     // `*lend T` / `*view T` when a borrow type flows through one.
-    TypeId current = type;
-    for (unsigned guard = 0; guard < 8U; ++guard) {
-        current = type_table.canonical(current);
-        if (const auto *qualified = type_table.qualified(current); qualified != nullptr) {
-            current = qualified->inner;
-            continue;
-        }
-        break;
-    }
+    const TypeId current = type_table.stripQualifiers(type);
     const auto *pointer = type_table.pointer(current);
     if (pointer == nullptr)
         return false;
@@ -351,15 +343,7 @@ bool PerModuleSema::isBorrowParamType(TypeId type) const noexcept {
 bool PerModuleSema::isViewParamType(TypeId type) const noexcept {
     if (!type)
         return false;
-    TypeId current = type;
-    for (unsigned guard = 0; guard < 8U; ++guard) {
-        current = type_table.canonical(current);
-        if (const auto *qualified = type_table.qualified(current); qualified != nullptr) {
-            current = qualified->inner;
-            continue;
-        }
-        break;
-    }
+    const TypeId current = type_table.stripQualifiers(type);
     const auto *pointer = type_table.pointer(current);
     if (pointer == nullptr)
         return false;
@@ -392,15 +376,7 @@ bool PerModuleSema::checkOwnershipCoercion(
     if (!inner || inner.value > snapshot.expressions().size())
         return true;
 
-    TypeId target = param_type;
-    for (unsigned guard = 0; guard < 8U; ++guard) {
-        target = type_table.canonical(target);
-        if (const auto *qualified = type_table.qualified(target); qualified != nullptr) {
-            target = qualified->inner;
-            continue;
-        }
-        break;
-    }
+    const TypeId target = type_table.stripQualifiers(param_type);
     const auto *pointer = type_table.pointer(target);
     if (pointer == nullptr)
         return true;
@@ -419,15 +395,7 @@ bool PerModuleSema::checkOwnershipCoercion(
             initial_qualifier != nullptr &&
             initial_qualifier->ownership != types::OwnershipKind::Default)
             source_ownership = initial_qualifier->ownership;
-        TypeId source_cursor = type_table.canonical(source_type);
-        for (unsigned guard = 0; guard < 8U; ++guard) {
-            if (const auto *source_qualifier = type_table.qualified(source_cursor);
-                source_qualifier != nullptr) {
-                source_cursor = source_qualifier->inner;
-                continue;
-            }
-            break;
-        }
+        const TypeId source_cursor = type_table.stripQualifiers(source_type);
         if (const auto *source_ptr = type_table.pointer(source_cursor); source_ptr != nullptr) {
             const auto *source_qual =
                 type_table.qualified(type_table.canonical(source_ptr->pointee));

@@ -160,7 +160,7 @@ void PerModuleSema::lowerDeclarationTypes() {
             // parameter names. Reuse the owner's GenericParam TypeId so fields of
             // `Owner<T>` and the method's own `T` signatures unify before the
             // monomorphization pass substitutes the concrete arguments.
-            if (!decl.ownerName.empty()) {
+            const auto findOwnerDecl = [&]() -> const frontend::Declaration * {
                 for (const auto &owner_decl : snapshot.declarations()) {
                     if (owner_decl.name != decl.ownerName || owner_decl.genericParams.empty())
                         continue;
@@ -169,16 +169,22 @@ void PerModuleSema::lowerDeclarationTypes() {
                         owner_decl.kind != frontend::DeclKind::Enum &&
                         owner_decl.kind != frontend::DeclKind::Union)
                         continue;
-                    for (size_t index = 0; index < owner_decl.genericParams.size(); ++index) {
+                    return &owner_decl;
+                }
+                return nullptr;
+            };
+            if (!decl.ownerName.empty()) {
+                const auto *owner_decl = findOwnerDecl();
+                if (owner_decl != nullptr) {
+                    for (size_t index = 0; index < owner_decl->genericParams.size(); ++index) {
                         for (auto &binding : bindings) {
-                            if (binding.name == owner_decl.genericParams[index].name) {
+                            if (binding.name == owner_decl->genericParams[index].name) {
                                 binding.type = type_table.internGenericParam(
-                                    owner_decl.id.value, static_cast<uint32_t>(index));
+                                    owner_decl->id.value, static_cast<uint32_t>(index));
                                 binding.bounds.clear();
                             }
                         }
                     }
-                    break;
                 }
             }
             for (size_t i = 0; i < bindings.size(); ++i) {
@@ -188,25 +194,18 @@ void PerModuleSema::lowerDeclarationTypes() {
                         bindings[i].bounds.push_back(bound);
                 }
                 if (!decl.ownerName.empty()) {
-                    for (const auto &owner_decl : snapshot.declarations()) {
-                        if (owner_decl.name != decl.ownerName || owner_decl.genericParams.empty())
-                            continue;
-                        if (owner_decl.kind != frontend::DeclKind::Struct &&
-                            owner_decl.kind != frontend::DeclKind::TypeAlias &&
-                            owner_decl.kind != frontend::DeclKind::Enum &&
-                            owner_decl.kind != frontend::DeclKind::Union)
-                            continue;
-                        for (size_t index = 0; index < owner_decl.genericParams.size(); ++index) {
-                            if (bindings[i].name == owner_decl.genericParams[index].name) {
+                    const auto *owner_decl = findOwnerDecl();
+                    if (owner_decl != nullptr) {
+                        for (size_t index = 0; index < owner_decl->genericParams.size(); ++index) {
+                            if (bindings[i].name == owner_decl->genericParams[index].name) {
                                 for (const auto constraint :
-                                     owner_decl.genericParams[index].constraints) {
+                                     owner_decl->genericParams[index].constraints) {
                                     const TypeId bound = lowerTypeExpr(constraint);
                                     if (bound)
                                         bindings[i].bounds.push_back(bound);
                                 }
                             }
                         }
-                        break;
                     }
                 }
             }

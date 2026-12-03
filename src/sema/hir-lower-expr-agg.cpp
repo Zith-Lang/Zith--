@@ -320,28 +320,13 @@ hir::HirExprId HirLowerModern::lowerStructLiteral(const frontend::Expression &ex
                                          default_module->key != current_module_->key;
             const bool optional_field  = types_.kindOf(field_type) == types::TypeKind::Optional;
             if (foreign_default) {
-                const session::ModuleArtifact *saved_module           = current_module_;
-                const session::ModuleResolution *saved_res            = current_resolution_;
-                const TypedMap *saved_types                           = current_types_;
-                const comptime::GenericInstantiationPass *saved_inst  = current_instantiation_;
-                const comptime::InstantiationInstance *saved_inst_ptr = current_instance_;
-                current_module_                                       = default_module;
-                current_resolution_ = snapshot_.findResolution(default_module->key);
-                current_types_      = sema_.findTypedMap(default_module->key);
-                types_.setCurrentModule(default_module->key);
-                current_instantiation_ = nullptr;
-                current_instance_      = nullptr;
+                const ScopedModuleSwitch switch_context(
+                    *this, *default_module, snapshot_.findResolution(default_module->key),
+                    sema_.findTypedMap(default_module->key), nullptr, nullptr);
                 auto default_value     = lowerExpr(default_id);
                 const bool default_optional =
                     default_value != hir::kInvalidHirExpr &&
                     types_.kindOf(typeOfExpr(default_id)) == types::TypeKind::Optional;
-                current_module_     = saved_module;
-                current_resolution_ = saved_res;
-                current_types_      = saved_types;
-                types_.setCurrentModule(saved_module != nullptr ? saved_module->key
-                                                                : std::string_view{});
-                current_instantiation_ = saved_inst;
-                current_instance_      = saved_inst_ptr;
                 if (default_value == hir::kInvalidHirExpr)
                     continue;
                 auto coerced = default_value;

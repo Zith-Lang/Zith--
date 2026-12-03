@@ -648,13 +648,7 @@ TypeId PerModuleSema::inferLayoutIntrinsic(frontend::ExprId id) {
         const TypeId resolved = resolve(operand);
         TypeId value_type     = resolved;
         if (isBorrowParamType(resolved)) {
-            TypeId borrow_type = type_table.canonical(resolved);
-            for (unsigned guard = 0; guard < 8U; ++guard) {
-                const auto *qualified = type_table.qualified(borrow_type);
-                if (qualified == nullptr)
-                    break;
-                borrow_type = type_table.canonical(qualified->inner);
-            }
+            const TypeId borrow_type = type_table.stripQualifiers(resolved);
             if (const auto *pointer = type_table.pointer(borrow_type))
                 value_type = resolve(type_table.stripQualifiers(pointer->pointee));
         }
@@ -832,28 +826,11 @@ bool PerModuleSema::coerceValue(frontend::ExprId value, TypeId target, TypeId so
     // the borrowed value. `lend q` / `view q` check the value against the
     // pointee after the ownership-annotation check has run.
     if (isBorrowParamType(target)) {
-        TypeId cursor = target;
-        for (unsigned guard = 0; guard < 8U; ++guard) {
-            cursor = type_table.canonical(cursor);
-            if (const auto *qualified = type_table.qualified(cursor); qualified != nullptr) {
-                cursor = qualified->inner;
-                continue;
-            }
-            break;
-        }
+        const TypeId cursor = type_table.stripQualifiers(target);
         if (const auto *pointer = type_table.pointer(cursor); pointer != nullptr)
             target = type_table.stripQualifiers(pointer->pointee);
         if (isBorrowParamType(source)) {
-            TypeId source_cursor = source;
-            for (unsigned guard = 0; guard < 8U; ++guard) {
-                source_cursor = type_table.canonical(source_cursor);
-                if (const auto *qualified = type_table.qualified(source_cursor);
-                    qualified != nullptr) {
-                    source_cursor = qualified->inner;
-                    continue;
-                }
-                break;
-            }
+            const TypeId source_cursor = type_table.stripQualifiers(source);
             if (const auto *pointer = type_table.pointer(source_cursor); pointer != nullptr)
                 source = type_table.stripQualifiers(pointer->pointee);
         }

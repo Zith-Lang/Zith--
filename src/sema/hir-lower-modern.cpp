@@ -31,6 +31,33 @@ HirLowerModern::HirLowerModern(memory::Arena &arena, diagnostics::DiagnosticEngi
       function_index_by_key_(), cache_store_(cache_store), test_module_(test_module),
       test_filter_(test_filter) {}
 
+HirLowerModern::ScopedModuleSwitch::ScopedModuleSwitch(
+    HirLowerModern &owner, const session::ModuleArtifact &module,
+    const session::ModuleResolution *resolution, const TypedMap *types,
+    const comptime::GenericInstantiationPass *instantiation,
+    const comptime::InstantiationInstance *instance)
+    : owner_(owner), saved_module_(owner.current_module_),
+      saved_resolution_(owner.current_resolution_), saved_types_(owner.current_types_),
+      saved_instantiation_(owner.current_instantiation_), saved_instance_(owner.current_instance_),
+      saved_module_key_(owner.current_module_ != nullptr ? owner.current_module_->key
+                                                         : session::ModuleKey{}) {
+    owner_.current_module_        = &module;
+    owner_.current_resolution_    = resolution;
+    owner_.current_types_         = types;
+    owner_.current_instantiation_ = instantiation;
+    owner_.current_instance_      = instance;
+    owner_.types_.setCurrentModule(module.key);
+}
+
+HirLowerModern::ScopedModuleSwitch::~ScopedModuleSwitch() {
+    owner_.current_module_        = saved_module_;
+    owner_.current_resolution_    = saved_resolution_;
+    owner_.current_types_         = saved_types_;
+    owner_.current_instantiation_ = saved_instantiation_;
+    owner_.current_instance_      = saved_instance_;
+    owner_.types_.setCurrentModule(saved_module_key_);
+}
+
 bool HirLowerModern::run() {
     registerForeignTypes();
     // Close the nested-generic instantiation set before predeclaring functions

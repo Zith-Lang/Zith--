@@ -612,6 +612,23 @@ TypeId TypeTable::stripQualifiers(TypeId id) const noexcept {
     return canonical(id);
 }
 
+TypeId TypeTable::pointeeOrInner(TypeId id) const noexcept {
+    const TypeId base = stripQualifiers(id);
+    switch (kindOf(base)) {
+    case TypeKind::Pointer:
+        if (const auto *ptr = pointer(base))
+            return stripQualifiers(ptr->pointee);
+        break;
+    case TypeKind::Optional:
+        if (const auto *opt = optional(base))
+            return stripQualifiers(opt->inner);
+        break;
+    default:
+        break;
+    }
+    return base;
+}
+
 const IncompleteType *TypeTable::incomplete(TypeId id) const noexcept {
     const auto *entry = findEntry(id);
     return entry && entry->kind == EntryKind::Incomplete ? entry->incomplete_ty : nullptr;

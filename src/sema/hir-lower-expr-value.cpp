@@ -22,25 +22,10 @@ hir::HirExprId HirLowerModern::lowerVisibleDefault(const session::ModuleArtifact
     if (decl_resolution == nullptr || decl_types == nullptr)
         return hir::kInvalidHirExpr;
 
-    const session::ModuleArtifact *saved_module           = current_module_;
-    const session::ModuleResolution *saved_resolution     = current_resolution_;
-    const TypedMap *saved_types                           = current_types_;
-    const comptime::GenericInstantiationPass *saved_inst  = current_instantiation_;
-    const comptime::InstantiationInstance *saved_instance = current_instance_;
-    current_module_                                       = &module;
-    current_resolution_                                   = decl_resolution;
-    current_types_                                        = decl_types;
-    types_.setCurrentModule(module.key);
-    current_instantiation_ = instance != nullptr ? sema_.instantiations() : nullptr;
-    current_instance_      = instance;
-    const auto value       = lowerExpr(default_id);
-    current_module_        = saved_module;
-    current_resolution_    = saved_resolution;
-    current_types_         = saved_types;
-    types_.setCurrentModule(saved_module != nullptr ? saved_module->key : std::string_view{});
-    current_instantiation_ = saved_inst;
-    current_instance_      = saved_instance;
-    return value;
+    const ScopedModuleSwitch switch_context(
+        *this, module, decl_resolution, decl_types,
+        instance != nullptr ? sema_.instantiations() : nullptr, instance);
+    return lowerExpr(default_id);
 }
 
 hir::HirExprId HirLowerModern::lowerDefaultWithTarget(
@@ -53,27 +38,12 @@ hir::HirExprId HirLowerModern::lowerDefaultWithTarget(
         decl_types == nullptr)
         return hir::kInvalidHirExpr;
 
-    const session::ModuleArtifact *saved_module           = current_module_;
-    const session::ModuleResolution *saved_resolution     = current_resolution_;
-    const TypedMap *saved_types                           = current_types_;
-    const comptime::GenericInstantiationPass *saved_inst  = current_instantiation_;
-    const comptime::InstantiationInstance *saved_instance = current_instance_;
-    current_module_                                       = &module;
-    current_resolution_                                   = decl_resolution;
-    current_types_                                        = decl_types;
-    types_.setCurrentModule(module.key);
-    current_instantiation_ = instance != nullptr ? sema_.instantiations() : nullptr;
-    current_instance_      = instance;
-    const auto value    = current_types_ != nullptr
-                              ? lowerCoerceToOpaque(target_sema, default_id, lowerExpr(default_id))
-                              : hir::kInvalidHirExpr;
-    current_module_     = saved_module;
-    current_resolution_ = saved_resolution;
-    current_types_      = saved_types;
-    types_.setCurrentModule(saved_module != nullptr ? saved_module->key : std::string_view{});
-    current_instantiation_ = saved_inst;
-    current_instance_      = saved_instance;
-    return value;
+    const ScopedModuleSwitch switch_context(
+        *this, module, decl_resolution, decl_types,
+        instance != nullptr ? sema_.instantiations() : nullptr, instance);
+    return current_types_ != nullptr
+               ? lowerCoerceToOpaque(target_sema, default_id, lowerExpr(default_id))
+               : hir::kInvalidHirExpr;
 }
 hir::HirExprId HirLowerModern::lowerLiteral(const frontend::Expression &expr,
                                             const types::TypeId type) {
