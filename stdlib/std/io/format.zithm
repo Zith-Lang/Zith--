@@ -3,6 +3,7 @@ from c/stdlib
 from c/string
 
 from soon/memory/allocators/allocator
+from soon/memory/allocators/heap
 
 /// Feeble standard-library formatting contract. Instances append their
 /// textual representation to a reusable buffer and return a plain I/O status.
@@ -157,6 +158,12 @@ pub fn format(allocator: dyn Allocator, msg: []char,
         index = index + 1;
     }
     return FormatResult { buffer, status };
+}
+
+/// Convenience overload backed by `HeapAllocator {}`. The returned
+/// `FormatResult` still retains the allocator that produced it.
+pub fn format(msg: []char, values: [...]dyn Formatable): FormatResult {
+    return format(HeapAllocator {}, msg, ...values);
 }
 
 pub fn ensureBuffer(self: lend FormatBuffer, extra: u64): IoError {

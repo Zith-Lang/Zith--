@@ -10,6 +10,24 @@ including `InputLine`, `FormatBuffer`, hash maps, and temporary buffers.
 
 Size: system, the standard-library allocation surface.
 
+Convenience-facade exception (A-00/A-01, ADR 0067):
+
+- The explicit-allocator rule above holds for every constructor that **owns**
+  memory and retains an allocator. A narrow exception covers pure
+  **convenience facades** only: `input`, `print`, `println` (`std/io/console`)
+  and `format` (`std/io/format`) gain an overload with no allocator parameter
+  that injects `HeapAllocator {}` at the call site.
+- The overload delegates to the explicit form; it does not duplicate
+  allocation logic. The returned value (`InputLine`, `FormatResult`) still
+  retains the allocator that produced it, so ownership stays explicit inside
+  the value.
+- Containers and memory-owning types are **not** in scope for this exception:
+  `FormatBuffer`, `InputLine` (the type), `HashMap`, `DynArray`, and the
+  `Allocator` layer itself keep the allocator explicit. There is no ambient or
+  global allocator.
+- Design: `a01-allocator-default-overloads.md` (agent Dex). ADR: 0067
+  (`0066` is reserved to the ABI track).
+
 Non-goals:
 
 - `new`, `delete`, `make`, and `release` remain outside this work.
