@@ -104,10 +104,43 @@ nativa, de intrinsics da VM ou de imports do runtime WASM. `import "file.h"`
 continua reservado para APIs específicas da plataforma e bibliotecas C
 externas que não pertencem à superfície comum.
 
-`std/io/console` fornece `print` e `println` como API idiomática sobre essa
-camada. As funções de saída que devolvem um status mas são normalmente usadas
-como statements são marcadas `#[discardable]`; a chamada continua a ser
+`std/io/console` fornece `print`, `println` e `input` como API idiomática sobre
+essa camada. As funções de saída que devolvem um status mas são normalmente
+usadas como statements são marcadas `#[discardable]`; a chamada continua a ser
 emitida e o ABI não muda.
+
+`input(allocator)` lê uma linha e devolve um `InputLine` próprio. O `InputLine`
+expõe `text`, `len`, `good`, `parse<T>` e `destroy`; o chamador destrói a linha
+depois de a usar. O parsing delega no trait `ParseInput`, cuja assinatura é
+`fn parse(self: view InputLine): ?Self`; uma leitura falhada devolve `null`.
+
+```zith
+pub trait ParseInput {
+    fn parse(self: view InputLine): ?Self;
+}
+
+fn parse<T: ParseInput>(self: view InputLine): ?T;
+
+let n = line.parse<i32>();
+```
+
+O overload `input(allocator, msg, values)` aceita uma mensagem de formato e um
+tail `[...]dyn Formatable`, escreve o prompt através do contrato de formatação e
+devolve um `InputResult` que transporta a linha e o `IoError` do prompt. O
+`InputResult` espelha o `FormatResult`:
+
+```zith
+pub struct InputResult {
+    line: InputLine,
+    status: IoError,
+}
+
+pub fn input(allocator: dyn Allocator, msg: []char,
+             values: [...]dyn Formatable): InputResult;
+```
+
+Se a escrita do prompt falhar, o `input` devolve o `IoError` falhado em
+`status` e não lê o stdin.
 
 Methods continuam com `self` implícito. `self.field` é a forma canónica e auto-derefs o receiver; `self->field` continua aceite como legacy. Um `self` simples é read-only: `self.x = 1` é rejeitado. `var self` permite mutação in-place dos campos do receiver, como `self.x += 1`.
 

@@ -145,7 +145,7 @@ engenharia para rever e gerir.
 | NRA completa | Zith-- mantém a fatia SRA, congelada por design. A prova completa de ownership pertence ao full Zith e está especificada em [nra-spec.md](/home/diogo/Zith/docs/nra-spec.md). |
 | C struct-by-value fora dos layouts validados | Não é dívida: a interop não promete todos os ABIs de agregados. Por valor, aceita apenas layouts integer-class documentados para x86-64/AArch64 Linux de 64 bits; outros targets e classes ficam deliberadamente sem suporte até serem validados. |
 | Agregados VM com buffers geridos pelo heap | Esses tipos ainda não existem no subset da VM; `MemCopy` cobre os agregados actualmente suportados, sem prometer cópia profunda para tipos futuros. |
-| `*char` em `InputLine.cast<T>` | Fica fora do contrato de parsing. Strings continuam disponíveis por `InputLine.text()`. |
+| `*char` em `InputLine.parse<T>` | Fica fora do contrato de parsing. Strings continuam disponíveis por `InputLine.text()`. |
 | `..` / `...` como um token `Dots` | O lexer produz um único `TokenKind::Dots` para uma corrida de pontos ([ast-lowerer.cpp](/home/diogo/Zith/src/frontend/ast-lowerer.cpp:226)) e o parser distingue a grafia pelo lexema: `..` é o range ([frontend-expr-operator.cpp](/home/diogo/Zith/src/frontend/frontend-expr-operator.cpp:101)) e `...` é o marcador de variadic slice `[...]T` ([frontend-types.cpp](/home/diogo/Zith/src/frontend/frontend-types.cpp:115)). É um detalhe do lexer, não um defeito de comportamento. |
 
 ---
@@ -161,7 +161,7 @@ preservados para referências em planos, memória e testes.
 | `3. NRA completa` | Reclassificada como trabalho de full Zith; o contrato Zith-- é SRA, congelado por design. |
 | Formatter de `for` | Round-trip preserva `for (cond)`, `for {}`, labels e condições opcionais. `test-formatter` cobre reparse e idempotência. |
 | `7. Falhas em test-codegen` | As seis falhas históricas foram corrigidas; a secção de regressões antigas foi retirada. |
-| `8. ParseInput` | `InputLine.cast<T>` está implementado para os tipos suportados. A exclusão de `*char` é uma decisão de escopo, não uma dívida. |
+| `8. ParseInput` | `InputLine.parse<T>` está implementado para os tipos suportados. A exclusão de `*char` é uma decisão de escopo, não uma dívida. |
 | `11. Facades exportadas` | Prefixos partilhados, tipos qualificados e segmentos kebab-case estão cobertos pelo status de importação em `impl-status.md`. |
 | `13. Destructuring binding: broadcast` | Anotações escalares inicializam todos os bindings a partir de um único valor. `test-abi-execution` cobre `let`, `var`, `const`, `f64`, literais pack, valores pack nomeados e aliases transparentes locais. A classificação de aliases pack importados, genéricos ou ambíguos continua limitada, conforme o status de F-27. |
 | `VM v2 #3, #5-#7, #10-#11` | Arena por frame, chamadas indiretas, cache HIR/artifact, diagnósticos JSON, variadic slice tails e lowering dos agregados suportados foram concluídos e cobertos pelos testes da VM. |

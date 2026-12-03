@@ -75,7 +75,7 @@ value slot; `\x1f` is the literal-`#` escape.
 
 The console module also provides `input()` as the owning line-input
 constructor. `InputLine` owns its buffer and exposes `text`, `len`, `good`,
-`cast<T>`, and `destroy`. Callers must destroy the line after use.
+`parse<T>`, and `destroy`. Callers must destroy the line after use.
 
 `ParseInput` is the parsing contract implemented by the primitive numeric and
 boolean types shipped with the standard library:
@@ -86,15 +86,32 @@ pub trait ParseInput {
 }
 ```
 
-`InputLine.cast<T: ParseInput>` returns `?T` without destroying the line.
+`InputLine.parse<T: ParseInput>` returns `?T` without destroying the line.
 Passing `view line` preserves the owner for later use:
 
 ```zith
-let n = line.cast<i32>();
+let n = line.parse<i32>();
 ```
 
 `i32`, `bool`, `f32`, `f64`, and `u32` implement `ParseInput` in the current
 stdlib surface. `*char` parsing remains out of scope.
+
+The prompt overload renders a message and a `[...]dyn Formatable` tail before
+reading:
+
+```zith
+pub struct InputResult {
+    line: InputLine,
+    status: IoError,
+}
+
+pub fn input(allocator: dyn Allocator, msg: []char,
+             values: [...]dyn Formatable): InputResult;
+```
+
+`InputResult` carries the line and the prompt's `IoError`, mirroring
+`FormatResult` in `std/io/format`. If the prompt write fails, `input` returns
+the failing status and does not read stdin.
 
 ```zith
 let heap = HeapAllocator {};
