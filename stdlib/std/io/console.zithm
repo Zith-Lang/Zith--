@@ -2,8 +2,9 @@ from c/io
 from c/string
 from std/io/format
 from soon/memory/allocators/allocator
+from soon/memory/allocators/heap
 
-/// Parsing contract used by `InputLine.cast<T>`. Implementations parse one
+/// Parsing contract used by `InputLine.parse<T>`. Implementations parse one
 /// whole primitive value from a view of the line and return `null` on failure.
 pub trait ParseInput {
     fn parse(self: view InputLine): ?Self;
@@ -30,7 +31,7 @@ pub struct InputLine {
         return self.ok;
     }
 
-    fn cast<T: ParseInput>(self: view InputLine): ?T {
+    fn parse<T: ParseInput>(self: view InputLine): ?T {
         return T.parse(view self);
     }
 
@@ -43,6 +44,27 @@ pub struct InputLine {
         self.length = 0;
         self.capacity = 0;
         self.ok = false;
+    }
+}
+
+/// Owned input result with the status of the optional prompt write. It mirrors
+/// `FormatResult`: the caller reads the line through `line()` and the prompt
+/// status through `status()`, and destroys both with `destroy()`.
+pub struct InputResult {
+    line: InputLine,
+    status: IoError,
+
+    fn line(self: view InputResult): view InputLine {
+        return self.line;
+    }
+
+    fn status(self: view InputResult): IoError {
+        return self.status;
+    }
+
+    fn destroy(var self) {
+        self.line.destroy();
+        self.status = IoError.Ok;
     }
 }
 
@@ -247,6 +269,18 @@ pub fn input(allocator: dyn Allocator): InputLine {
     return line;
 }
 
+/// Read a line after printing an optional prompt. The prompt is written with
+/// the caller's allocator; if that write fails, `stdin` is not read and the
+/// result carries an empty line (`ok = false`) with the failing status.
+pub fn input(allocator: dyn Allocator, msg: []char,
+             values: [...]dyn Formatable): InputResult {
+    let status = writeBuffer(allocator, msg, false, ...values);
+    if (status != IoError.Ok) {
+        return InputResult { InputLine { allocator, null, 0, 0, false }, status };
+    }
+    return InputResult { input(allocator), IoError.Ok };
+}
+
 fn formatNext(value: dyn Formatable, buffer: lend FormatBuffer): IoError {
     return value.format(lend buffer);
 }
@@ -309,4 +343,25 @@ pub fn print(allocator: dyn Allocator, msg: []char,
 pub fn println(allocator: dyn Allocator, msg: []char,
                values: [...]dyn Formatable): IoError {
     return writeBuffer(allocator, msg, true, ...values);
+}
+
+// Convenience overloads: no allocator parameter, backed by `HeapAllocator {}`.
+// They delegate to the explicit form and are for call sites where the default
+// heap is acceptable. Resource-owning values still retain an allocator.
+#[discardable]
+pub fn print(msg: []char, values: [...]dyn Formatable): IoError {
+    return writeBuffer(HeapAllocator {}, msg, false, ...values);
+}
+
+#[discardable]
+pub fn println(msg: []char, values: [...]dyn Formatable): IoError {
+    return writeBuffer(HeapAllocator {}, msg, true, ...values);
+}
+
+pub fn input(): InputLine {
+    return input(HeapAllocator {});
+}
+
+pub fn input(msg: []char, values: [...]dyn Formatable): InputResult {
+    return input(HeapAllocator {}, msg, ...values);
 }

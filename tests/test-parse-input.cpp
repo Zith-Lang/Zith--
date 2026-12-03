@@ -28,9 +28,9 @@ struct SessionRunner {
         std::filesystem::remove_all(root);
         std::filesystem::create_directories(root);
         opts.targetStage = session::Stage::TypeChecked;
-#ifdef ZITH_STDLIB_DIR
-        opts.includeDirs.push(ZITH_STDLIB_DIR);
-#endif
+        const std::string stdlib = stdlibDir();
+        if (!stdlib.empty())
+            opts.includeDirs.push(stdlib);
     }
 
     ~SessionRunner() {
@@ -118,23 +118,23 @@ struct SessionRunner {
     }
 };
 
-void test_primitive_casts_type_check() {
+void test_primitive_parses_type_check() {
     SessionRunner t;
     auto r = t.run("from std/io/console\n"
                    "from soon/memory\n"
                    "fn main(): i32 {\n"
                    "    let heap = HeapAllocator {};\n"
                    "    let line = input(heap);\n"
-                   "    let a = line.cast<i32>();\n"
-                   "    let b = line.cast<bool>();\n"
-                   "    let c = line.cast<f32>();\n"
-                   "    let d = line.cast<f64>();\n"
-                   "    let e = line.cast<u32>();\n"
+                   "    let a = line.parse<i32>();\n"
+                   "    let b = line.parse<bool>();\n"
+                   "    let c = line.parse<f32>();\n"
+                   "    let d = line.parse<f64>();\n"
+                   "    let e = line.parse<u32>();\n"
                    "    return 0;\n"
                    "}\n",
                    session::Stage::HirLowered);
     CHECK(r.ok && r.reachedHir,
-          "all primitive cast<T> calls type-check and lower through ParseInput");
+          "all primitive parse<T> calls type-check and lower through ParseInput");
 }
 
 void test_component_field_constraints() {
@@ -215,12 +215,12 @@ void test_imported_generic_component_constraints() {
           "an invalid imported component instantiation reports a semantic type error");
 }
 
-void test_cast_does_not_consume_line() {
+void test_parse_does_not_consume_line() {
     SessionRunner t;
     auto r = t.run("from std/io/console\n"
                    "from soon/memory\n"
                    "fn parseDemo(line: view InputLine): i32 {\n"
-                   "    let n = line.cast<i32>();\n"
+                   "    let n = line.parse<i32>();\n"
                    "    if (n is null) {\n"
                    "        return 1;\n"
                    "    }\n"
@@ -234,7 +234,7 @@ void test_cast_does_not_consume_line() {
                    "    return status;\n"
                    "}\n",
                    session::Stage::HirLowered);
-    CHECK(r.ok && r.reachedHir, "InputLine survives cast<T> when passed by view");
+    CHECK(r.ok && r.reachedHir, "InputLine survives parse<T> when passed by view");
 }
 
 void test_nonparsable_type_reports_constraint_error() {
@@ -247,13 +247,50 @@ void test_nonparsable_type_reports_constraint_error() {
                    "fn main(): i32 {\n"
                    "    let heap = HeapAllocator {};\n"
                    "    let line = input(heap);\n"
-                   "    let n = line.cast<NotParsable>();\n"
+                   "    let n = line.parse<NotParsable>();\n"
                    "    return 0;\n"
                    "}\n");
-    CHECK(!r.ok, "cast<T> rejects a type that does not implement ParseInput");
+    CHECK(!r.ok, "parse<T> rejects a type that does not implement ParseInput");
     CHECK(r.hasErrorCode(diagnostics::err::ConstraintNotSatisfied),
-          "cast<T> reports E3009 for a non-parsable type");
-    CHECK_EQ(r.errorCount(), 1u, "cast<T> reports exactly one E3009");
+          "parse<T> reports E3009 for a non-parsable type");
+    CHECK_EQ(r.errorCount(), 1u, "parse<T> reports exactly one E3009");
+}
+
+void test_prompt_input_overload_returns_input_result() {
+    SessionRunner t;
+    auto r = t.run("from std/io/console\n"
+                   "from soon/memory\n"
+                   "fn main(): i32 {\n"
+                   "    let heap = HeapAllocator {};\n"
+                   "    var result = input(heap, \"Name: \");\n"
+                   "    let status = result.status();\n"
+                   "    let line = result.line();\n"
+                   "    let n = line.parse<i32>();\n"
+                   "    _ = result.destroy();\n"
+                   "    return 0;\n"
+                   "}\n",
+                   session::Stage::HirLowered);
+    CHECK(r.ok && r.reachedHir,
+          "prompt input overload type-checks, propagates IoError, and lowers");
+}
+
+void test_prompt_input_status_accessor_is_visible() {
+    SessionRunner t;
+    auto r = t.run("from std/io/console\n"
+                   "from soon/memory\n"
+                   "fn status(result: view InputResult): IoError {\n"
+                   "    return result.status();\n"
+                   "}\n"
+                   "fn main(): i32 {\n"
+                   "    let heap = HeapAllocator {};\n"
+                   "    var result = input(heap, \"Name: \");\n"
+                   "    let code = status(view result);\n"
+                   "    _ = result.destroy();\n"
+                   "    return 0;\n"
+                   "}\n",
+                   session::Stage::HirLowered);
+    CHECK(r.ok && r.reachedHir,
+          "InputResult exposes its prompt status through a view accessor");
 }
 
 void test_println_with_i32_lowers_to_hir() {
@@ -330,13 +367,15 @@ void test_noalias_requires_pointer_return() {
 }
 
 void test_parse_input() {
-    test_primitive_casts_type_check();
+    test_primitive_parses_type_check();
     test_component_field_constraints();
     test_component_inline_method_constraints();
     test_generic_component_rejects_non_pod_instantiation();
     test_imported_generic_component_constraints();
-    test_cast_does_not_consume_line();
+    test_parse_does_not_consume_line();
     test_nonparsable_type_reports_constraint_error();
+    test_prompt_input_overload_returns_input_result();
+    test_prompt_input_status_accessor_is_visible();
     test_println_with_i32_lowers_to_hir();
     test_invalid_alignment_attributes_report_diagnostics();
     test_constant_alignment_arguments_are_accepted();
