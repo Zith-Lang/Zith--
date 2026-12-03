@@ -1333,3 +1333,29 @@ Two-axis review of the Step 3 and Step 5 changes, 2026-11-24:
 - Re-ran after the fixes: `make docs-check` reported 145 fragments current,
   routing 7 of 7 and editor 4 of 4 passed, and the viewport (36/36) and
   keyboard (18/18) checks still pass.
+
+Step 4 module-list recheck and `std`/`soon` drift, 2026-12-03:
+
+- Actions 1-3 recheck at `Zith` HEAD `8f2752a6` (`stdlib/` clean). The removed
+  `std/` facades have not reappeared: `stdlib/std/` holds exactly `io/console`,
+  `io/format`, `memory`, `scope`, and `test`.
+- Drift fixed in `docs/beta-module-list.md`: the `std/io/console` row listed a
+  non-existent `eprint`; the `c/io` row listed `fputs`; the `c/string` row
+  listed `strcpy`/`strcat`; the `c/fs` row omitted `fflush`/`feof`/`ferror`.
+  The stable, `c`, and `soon` rows now name the declared symbols, and the
+  `soon/memory` facade has its own row.
+- Drift fixed in `docs/20-standard-library.md`: the `std/io/console` block
+  documented `fn println(msg: []char): void` / `print` / `eprint` and the
+  invalid `@println("hello")` example. Both now show the real allocator-plus-
+  `[...]dyn Formatable` signature, and `c/math` was added to the `c/` list.
+- The `std`/`soon`/`c` boundary is now stated explicitly in
+  `docs/beta-module-list.md` (the three roots, the deleted `std/` facades, the
+  `std/<other>` `E1006` behavior, and the stub status of `soon/json` and
+  `soon/fs/fs`). `docs/plans/stdlib/soon-promotion.md` now states that its
+  inventory is the promotion-candidate subset, not the full `soon/` tree.
+- `soon/json` remains outside the beta API; no module was promoted.
+- Evidence: all five compiling examples in `docs/beta-module-list.md` pass
+  `build/zithc --include stdlib check`; `scripts/check-docs-consistency.py`
+  exits 0; `git diff --check` passes. Files changed: `docs/beta-module-list.md`,
+  `docs/20-standard-library.md`, `docs/plans/stdlib/soon-promotion.md`, and this
+  log.

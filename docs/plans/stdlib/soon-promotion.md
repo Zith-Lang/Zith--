@@ -28,6 +28,12 @@ The `string` module still lacks the per-promise contract tests the gate below
 requires. The Result, math, and slice helpers have native runtime coverage, but
 they are not ready for promotion until they also meet the full gate.
 
+This table is the promotion-candidate subset, not the full `soon/` tree: it
+lists the modules whose promotion is being drawn. The complete `soon/` surface
+(every `stdlib/soon/**.zithm`, including the memory DAG, collections, counter,
+math, alloc/new, `soon/fs/fs`, and `soon/json`) is inventoried in
+`docs/beta-module-list.md`, which is the beta-surface authority.
+
 The stable `std/` surface is not in scope here. The allocator-ownership and
 collections drawings under `docs/plans/stdlib/` cover the `std/` side.
 
