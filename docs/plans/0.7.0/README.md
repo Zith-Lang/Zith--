@@ -43,7 +43,7 @@ features, not `Zith--` candidates.
   (`foo.<arch>.<os>.zithm`) are implemented in Zith--; no active
   implementation steps remain.
 - `docs/plans/archive/parse-input-cast.old.md`: `ParseInput` and
-  `InputLine.cast<T>` are shipped; no active implementation steps remain.
+  `InputLine.parse<T>` are shipped; no active implementation steps remain.
 
 Active plans must not repeat implemented wave work. Status lives in
 `docs/impl-status.md`; roadmap statuses and debt annotations point back to it.
