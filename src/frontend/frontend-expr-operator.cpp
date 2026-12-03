@@ -10,6 +10,28 @@ bool AstLowerer::isOperatorToken(std::string_view op) const noexcept {
            text(index_) == op;
 }
 
+/// Scans a balanced `<...>` starting at `from` (the `<`) and returns the index
+/// of the matching `>`, or nullopt when the angles never balance or the token
+/// stream ends first. Pure depth counter; callers add their own heuristics.
+std::optional<uint32_t> AstLowerer::scanBalancedAngles(uint32_t from) const noexcept {
+    int depth = 0;
+    for (uint32_t i = from; i < token_count_; ++i) {
+        const auto &token = snapshot_.tokens_[i];
+        if (token.kind == TokenKind::Operator) {
+            if (text(i) == "<")
+                ++depth;
+            else if (text(i) == ">") {
+                --depth;
+                if (depth == 0)
+                    return i;
+            }
+        } else if (token.kind == TokenKind::End) {
+            return std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
 /// True when the current `<` opens a generic application `name<A, B>(...)`
 /// or a generic struct literal `name<A, B>{ ... }`: the matching `>`
 /// (counting nested `<`/`>`) must be immediately followed by `(` or `{`.
@@ -18,31 +40,20 @@ bool AstLowerer::isOperatorToken(std::string_view op) const noexcept {
 bool AstLowerer::isGenericApplication() const noexcept {
     if (!isOperatorToken("<"))
         return false;
-    int depth = 0;
-    for (uint32_t i = index_; i < token_count_; ++i) {
-        const auto &token = snapshot_.tokens_[i];
-        if (token.kind == TokenKind::Operator) {
-            if (text(i) == "<")
-                ++depth;
-            else if (text(i) == ">") {
-                --depth;
-                if (depth == 0) {
-                    if (i + 1U >= token_count_ ||
-                        snapshot_.tokens_[i + 1U].kind != TokenKind::Punctuation)
-                        return false;
-                    const auto next = text(i + 1U);
-                    return next == "(" || next == "{";
-                }
-            }
-        } else if (token.kind == TokenKind::Punctuation && text(i) == "(") {
-            // Nested calls/grouping inside the args would break the heuristic; only
-            // accept angle brackets without stray parens.
+    const auto close = scanBalancedAngles(index_);
+    if (!close)
+        return false;
+    // Nested calls/grouping inside the args would break the heuristic; only
+    // accept angle brackets without stray parens.
+    for (uint32_t i = index_; i < *close; ++i) {
+        if (snapshot_.tokens_[i].kind == TokenKind::Punctuation && text(i) == "(")
             return false;
-        } else if (token.kind == TokenKind::End) {
-            return false;
-        }
     }
-    return false;
+    const uint32_t next = *close + 1U;
+    if (next >= token_count_ || snapshot_.tokens_[next].kind != TokenKind::Punctuation)
+        return false;
+    const auto next_text = text(next);
+    return next_text == "(" || next_text == "{";
 }
 
 bool AstLowerer::isKeywordToken(std::string_view word) const noexcept {

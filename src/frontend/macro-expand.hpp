@@ -36,6 +36,12 @@ private:
     using StmtMap  = std::vector<StmtId>;
     using LocalMap = std::vector<LocalId>;
 
+    /// Returns the first macro in `macros` whose name matches, or nullptr. The
+    /// caller emits its own duplicate diagnostic (local and imported macros
+    /// carry different spans).
+    [[nodiscard]] static const MacroInfo *findMacroByName(const std::vector<MacroInfo> &macros,
+                                                          std::string_view name);
+
     ExprId addExpression(Expression expr);
     StmtId addStatement(Statement stmt);
     ScopeId addScope(Scope scope);

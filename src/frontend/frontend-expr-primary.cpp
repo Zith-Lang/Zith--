@@ -386,18 +386,8 @@ ExprId AstLowerer::parsePrimary() {
                 struct_lit.text            = std::move(qualified_name);
                 if (generic_close != 0) {
                     index_ = generic_open;
-                    ++index_; // '<'
-                    while (index_ < token_count_ && !isOperatorToken(">")) {
-                        struct_lit.genericArgs.push_back(parseType());
-                        if (!punctuation(index_, ','))
-                            break;
-                        ++index_;
-                    }
-                    if (isOperatorToken(">"))
-                        ++index_;
-                    else
-                        snapshot_.diagnostics_.push_back(
-                            {range(start, index_), "expected '>' after generic arguments"});
+                    parseAngleList(struct_lit.genericArgs, start,
+                                   "expected '>' after generic arguments");
                 } else {
                     index_ = probe;
                 }
@@ -572,22 +562,12 @@ ExprId AstLowerer::parsePostfix(ExprId result, uint32_t start) {
             }
             if (isGenericApplication()) {
                 const uint32_t gen_start = index_;
-                ++index_; // '<'
                 Expression generic_call;
                 generic_call.kind  = ExprKind::Call;
                 generic_call.scope = current_scope_;
                 generic_call.operands.push_back(result);
-                while (index_ < token_count_ && !isOperatorToken(">")) {
-                    generic_call.genericArgs.push_back(parseType());
-                    if (!punctuation(index_, ','))
-                        break;
-                    ++index_;
-                }
-                if (isOperatorToken(">"))
-                    ++index_;
-                else
-                    snapshot_.diagnostics_.push_back(
-                        {range(gen_start, index_), "expected '>' after generic arguments"});
+                parseAngleList(generic_call.genericArgs, gen_start,
+                               "expected '>' after generic arguments");
                 if (punctuation(index_, '(')) {
                     ++index_;
                     while (index_ < token_count_ && !punctuation(index_, ')')) {
@@ -645,22 +625,12 @@ ExprId AstLowerer::parsePostfix(ExprId result, uint32_t start) {
         // literal is carried by StructLiteral for sema and HIR.
         if (isGenericApplication()) {
             const uint32_t gen_start = start;
-            ++index_; // '<'
             Expression call;
             call.kind  = ExprKind::Call;
             call.scope = current_scope_;
             call.operands.push_back(result);
-            while (index_ < token_count_ && !isOperatorToken(">")) {
-                call.genericArgs.push_back(parseType());
-                if (!punctuation(index_, ','))
-                    break;
-                ++index_;
-            }
-            if (isOperatorToken(">"))
-                ++index_;
-            else
-                snapshot_.diagnostics_.push_back(
-                    {range(gen_start, index_), "expected '>' after generic arguments"});
+            parseAngleList(call.genericArgs, gen_start,
+                           "expected '>' after generic arguments");
             const bool generic_struct_literal =
                 !suppress_struct_literal_ && result && punctuation(index_, '{');
             if (generic_struct_literal) {

@@ -301,37 +301,9 @@ TypeExprId AstLowerer::parseType() {
         // The parser accepts a balanced `<...>` after a type name; sema reports
         // unresolved generic templates when they cannot be monomorphized.
         if (isOperatorToken("<")) {
-            int depth     = 0;
-            bool balanced = true;
-            for (uint32_t i = index_; i < token_count_; ++i) {
-                const auto &token = snapshot_.tokens_[i];
-                if (token.kind == TokenKind::Operator) {
-                    if (text(i) == "<")
-                        ++depth;
-                    else if (text(i) == ">") {
-                        --depth;
-                        if (depth == 0)
-                            break;
-                    }
-                } else if (token.kind == TokenKind::End) {
-                    balanced = false;
-                    break;
-                }
-            }
-            if (balanced) {
-                ++index_; // '<'
-                while (index_ < token_count_ && !isOperatorToken(">")) {
-                    type.arguments.push_back(parseType());
-                    if (!punctuation(index_, ','))
-                        break;
-                    ++index_;
-                }
-                if (isOperatorToken(">"))
-                    ++index_;
-                else
-                    snapshot_.diagnostics_.push_back(
-                        {range(start, index_), "expected '>' after generic type arguments"});
-            }
+            const bool balanced = static_cast<bool>(scanBalancedAngles(index_));
+            if (balanced)
+                parseAngleList(type.arguments, start, "expected '>' after generic type arguments");
         }
     } else {
         snapshot_.diagnostics_.push_back({tokenSpan(index_), "expected a type"});
@@ -339,6 +311,21 @@ TypeExprId AstLowerer::parseType() {
     }
     type.span = range(qualifier_start, index_);
     return addType(std::move(type));
+}
+
+void AstLowerer::parseAngleList(std::vector<TypeExprId> &dest, uint32_t start,
+                                std::string_view diagnostic) {
+    ++index_; // '<'
+    while (index_ < token_count_ && !isOperatorToken(">")) {
+        dest.push_back(parseType());
+        if (!punctuation(index_, ','))
+            break;
+        ++index_;
+    }
+    if (isOperatorToken(">"))
+        ++index_;
+    else
+        snapshot_.diagnostics_.push_back({range(start, index_), std::string(diagnostic)});
 }
 bool AstLowerer::isIntrinsicName(std::string_view name) noexcept {
     for (const auto *k : kIntrinsicNames)

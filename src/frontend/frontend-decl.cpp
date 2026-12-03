@@ -1024,12 +1024,7 @@ bool AstLowerer::parseStructField(std::vector<Parameter> &out) {
                      diagnostics::err::UnsupportedSyntax});
             }
         }
-        out.push_back(std::move(field));
-        if (punctuation(index_, ','))
-            ++index_;
-        else if (!punctuation(index_, '}'))
-            return false;
-        return true;
+        return finishStructFieldMember(out, std::move(field));
     }
 
     // Grouped field syntax: `{ [x, y, z]: Type, ... }`. Expanding the
@@ -1125,23 +1120,13 @@ bool AstLowerer::parseStructField(std::vector<Parameter> &out) {
              "unsupported: field '" + field.name +
                  " = <expr>'; use 'name: Type' or 'name: Type = default'",
              false, diagnostics::err::UnsupportedSyntax});
-        out.push_back(std::move(field));
-        if (punctuation(index_, ','))
-            ++index_;
-        else if (!punctuation(index_, '}'))
-            return false;
-        return true;
+        return finishStructFieldMember(out, std::move(field));
     } else if (index_ < token_count_ && !punctuation(index_, ',')) {
         snapshot_.diagnostics_.push_back({field.span,
                                           "expected ':' after field name '" + field.name + "'",
                                           false, diagnostics::err::UnsupportedSyntax});
     }
-    out.push_back(std::move(field));
-    if (punctuation(index_, ','))
-        ++index_;
-    else if (!punctuation(index_, '}'))
-        return false;
-    return true;
+    return finishStructFieldMember(out, std::move(field));
 }
 bool AstLowerer::parseInterfaceField(std::vector<Parameter> &out) {
     const bool is_grouped = index_ < token_count_ && punctuation(index_, '[');
@@ -1211,6 +1196,16 @@ bool AstLowerer::parseInterfaceField(std::vector<Parameter> &out) {
     }
     return true;
 }
+
+bool AstLowerer::finishStructFieldMember(std::vector<Parameter> &out, Parameter field) {
+    out.push_back(std::move(field));
+    if (punctuation(index_, ','))
+        ++index_;
+    else if (!punctuation(index_, '}'))
+        return false;
+    return true;
+}
+
 void AstLowerer::skipDelimited(const char open, const char close) {
     if (!punctuation(index_, open))
         return;

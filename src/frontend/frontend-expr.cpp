@@ -50,6 +50,28 @@ ExprId AstLowerer::parseCallArgument(bool *is_spread) {
     return parseExpression();
 }
 
+ExprId AstLowerer::unaryExpression(uint32_t start, std::string text) {
+    Expression unary;
+    unary.kind  = ExprKind::Unary;
+    unary.text  = std::move(text);
+    unary.scope = current_scope_;
+    unary.operands.push_back(parseExpression(kUnaryPrecedence));
+    unary.span = range(start, index_);
+    return addExpression(std::move(unary));
+}
+
+ExprId AstLowerer::rejectedOperatorExpression(uint32_t start, const std::string &spelling,
+                                              std::string message) {
+    Expression error_expr;
+    error_expr.kind  = ExprKind::Error;
+    error_expr.text  = spelling;
+    error_expr.scope = current_scope_;
+    error_expr.span  = range(start, index_);
+    snapshot_.diagnostics_.push_back(
+        {error_expr.span, std::move(message), false, diagnostics::err::UnsupportedSyntax});
+    return addExpression(std::move(error_expr));
+}
+
 ExprId AstLowerer::parseExpression(int minimum_precedence) {
     if (index_ >= token_count_)
         return {};
@@ -160,25 +182,12 @@ ExprId AstLowerer::parseExpression(int minimum_precedence) {
         }
     } else if (isKeywordToken("must")) {
         ++index_;
-        Expression unary;
-        unary.kind  = ExprKind::Unary;
-        unary.text  = "must";
-        unary.scope = current_scope_;
-        unary.operands.push_back(parseExpression(kUnaryPrecedence));
-        unary.span = range(start, index_);
-        left       = addExpression(std::move(unary));
+        left = unaryExpression(start, "must");
     } else if ((snapshot_.tokens_[index_].kind == TokenKind::Operator &&
                 (text(index_) == "-" || text(index_) == "&" || text(index_) == "*" ||
                  text(index_) == "~")) ||
                text(index_) == "not") {
-        const auto op = std::string(text(index_++));
-        Expression unary;
-        unary.kind  = ExprKind::Unary;
-        unary.text  = op;
-        unary.scope = current_scope_;
-        unary.operands.push_back(parseExpression(kUnaryPrecedence));
-        unary.span = range(start, index_);
-        left       = addExpression(std::move(unary));
+        left = unaryExpression(start, std::string(text(index_++)));
     } else {
         left = parsePrimary();
     }
@@ -287,17 +296,10 @@ ExprId AstLowerer::parseExpression(int minimum_precedence) {
         if (op == "++" || op == "--") {
             const std::string spelling(op);
             ++index_;
-            Expression error_expr;
-            error_expr.kind  = ExprKind::Error;
-            error_expr.text  = spelling;
-            error_expr.scope = current_scope_;
-            error_expr.span  = range(start, index_);
-            snapshot_.diagnostics_.push_back(
-                {error_expr.span,
-                 "'" + spelling +
-                     "' is not a Zith operator; use explicit assignment to an updated value",
-                 false, diagnostics::err::UnsupportedSyntax});
-            left = addExpression(std::move(error_expr));
+            left = rejectedOperatorExpression(
+                start, spelling,
+                "'" + spelling +
+                    "' is not a Zith operator; use explicit assignment to an updated value");
             continue;
         }
         // `&&` / `||` are lexed only to be rejected here: Zith spells them `and` / `or`.
@@ -305,17 +307,10 @@ ExprId AstLowerer::parseExpression(int minimum_precedence) {
             const std::string spelling(op);
             ++index_;
             (void)parseExpression(); // consume the rhs so no cascading errors follow
-            Expression error_expr;
-            error_expr.kind  = ExprKind::Error;
-            error_expr.text  = spelling;
-            error_expr.scope = current_scope_;
-            error_expr.span  = range(start, index_);
-            snapshot_.diagnostics_.push_back(
-                {error_expr.span,
-                 "'" + spelling + "' is not a Zith operator; use '" +
-                     (spelling == "&&" ? std::string("and") : std::string("or")) + "'",
-                 false, diagnostics::err::UnsupportedSyntax});
-            left = addExpression(std::move(error_expr));
+            left = rejectedOperatorExpression(
+                start, spelling,
+                "'" + spelling + "' is not a Zith operator; use '" +
+                    (spelling == "&&" ? std::string("and") : std::string("or")) + "'");
             continue;
         }
         const int op_priority = precedence(op);

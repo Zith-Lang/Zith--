@@ -87,6 +87,14 @@ private:
     [[nodiscard]] ExprId parseFunctionLiteral();
     [[nodiscard]] bool isOperatorToken(std::string_view op) const noexcept;
     [[nodiscard]] bool isGenericApplication() const noexcept;
+    /// Scans a balanced `<...>` starting at `from` (the `<`) and returns the
+    /// index of its closing `>`, or nullopt when the angles are unbalanced or
+    /// the token stream ends first.
+    [[nodiscard]] std::optional<uint32_t> scanBalancedAngles(uint32_t from) const noexcept;
+    /// Consumes `<`, a comma-separated `parseType()` list, and the closing `>`,
+    /// appending each type to `dest`. Reports `diagnostic` when `>` is missing.
+    void parseAngleList(std::vector<TypeExprId> &dest, uint32_t start,
+                        std::string_view diagnostic);
     [[nodiscard]] bool isKeywordToken(std::string_view word) const noexcept;
     [[nodiscard]] bool isVisibilityPrefix() const noexcept;
     [[nodiscard]] std::optional<FunctionKind> functionKindPrefix();
@@ -111,6 +119,12 @@ private:
     [[nodiscard]] static std::string_view compoundBaseOp(std::string_view op) noexcept;
 
     [[nodiscard]] ExprId parseExpression(int minimum_precedence = 0);
+    /// Builds a unary node for `text` whose operand is parsed at unary
+    /// precedence; the span runs from `start` to the current position.
+    [[nodiscard]] ExprId unaryExpression(uint32_t start, std::string text);
+    /// Builds a rejected-operator error node, records `message`, and returns it.
+    [[nodiscard]] ExprId rejectedOperatorExpression(uint32_t start, const std::string &spelling,
+                                                    std::string message);
     [[nodiscard]] ExprId parseBlock();
     [[nodiscard]] ExprId missingControlBody(std::string_view control,
                                             std::string_view syntax_example);
@@ -150,6 +164,9 @@ private:
 
     bool parseStructField(std::vector<Parameter> &out);
     bool parseInterfaceField(std::vector<Parameter> &out);
+    /// Appends a finished struct field and consumes the trailing `,` or the
+    /// closing `}`; returns false when the field list cannot continue.
+    bool finishStructFieldMember(std::vector<Parameter> &out, Parameter field);
     void skipDelimited(char open, char close);
     void skipNestedUnsupportedDeclaration();
 

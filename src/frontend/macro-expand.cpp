@@ -119,6 +119,15 @@ static void prependTrace(std::string &msg, const std::vector<std::string> &stack
     }
 }
 
+const MacroExpander::MacroInfo *
+MacroExpander::findMacroByName(const std::vector<MacroInfo> &macros, std::string_view name) {
+    for (const auto &existing : macros) {
+        if (existing.name == name)
+            return &existing;
+    }
+    return nullptr;
+}
+
 void MacroExpander::run(const std::vector<ImportedMacroRecord> &imported) {
     nextLocalId_            = 1U;
     const auto observeLocal = [this](const LocalId id) {
@@ -145,18 +154,12 @@ void MacroExpander::run(const std::vector<ImportedMacroRecord> &imported) {
     for (const auto &decl : snapshot_.declarations_) {
         if (decl.kind != DeclKind::Macro)
             continue;
-        bool duplicate = false;
-        for (const auto &existing : macros) {
-            if (existing.name == decl.name) {
-                snapshot_.diagnostics_.push_back(
-                    Diagnostic{decl.span, "duplicate macro '" + decl.name + "'", false,
-                               diagnostics::err::MacroDuplicate});
-                duplicate = true;
-                break;
-            }
-        }
-        if (duplicate)
+        if (findMacroByName(macros, decl.name) != nullptr) {
+            snapshot_.diagnostics_.push_back(Diagnostic{decl.span,
+                                                        "duplicate macro '" + decl.name + "'", false,
+                                                        diagnostics::err::MacroDuplicate});
             continue;
+        }
 
         MacroInfo info;
         info.id                       = decl.id;
@@ -200,19 +203,13 @@ void MacroExpander::run(const std::vector<ImportedMacroRecord> &imported) {
     }
 
     for (const auto &record : imported) {
-        bool duplicate = false;
-        for (const auto &existing : macros) {
-            if (existing.name == record.name) {
-                duplicate = true;
-                snapshot_.diagnostics_.push_back(
-                    Diagnostic{record.aliasSpan.size() != 0U ? record.aliasSpan : record.span,
-                               "duplicate macro '" + record.name + "'", false,
-                               diagnostics::err::MacroDuplicate});
-                break;
-            }
-        }
-        if (duplicate)
+        if (findMacroByName(macros, record.name) != nullptr) {
+            snapshot_.diagnostics_.push_back(
+                Diagnostic{record.aliasSpan.size() != 0U ? record.aliasSpan : record.span,
+                           "duplicate macro '" + record.name + "'", false,
+                           diagnostics::err::MacroDuplicate});
             continue;
+        }
         MacroInfo info;
         info.name                     = record.name;
         info.isRaw                    = record.isRawMacro;

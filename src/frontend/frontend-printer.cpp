@@ -251,6 +251,24 @@ const char *syntaxKindName(SyntaxKind kind) {
     return "Unknown";
 }
 
+/// Nested members are stored as separate declarations for traits and
+/// interfaces, so print them as children of their owner. Shared by the trait
+/// and interface branches of `printDeclarations`.
+void printOwnerMethods(const Declaration &owner, const std::vector<Declaration> &decls) {
+    for (const auto &member : decls) {
+        if (member.kind != DeclKind::Function || member.ownerName != owner.name)
+            continue;
+        if (member.span.start < owner.span.start || member.span.end > owner.span.end)
+            continue;
+        std::printf("    Method '%s' owner='%s'", member.name.c_str(), member.ownerName.c_str());
+        for (const auto &param : member.parameters)
+            std::printf(" %s", param.name.c_str());
+        if (member.body)
+            std::printf(" (default body)");
+        std::printf(" [%u..%u]\n", member.span.start, member.span.end);
+    }
+}
+
 void appendCstNode(std::string &out, const SyntaxNode &node, const FrontendSnapshot &snapshot,
                    size_t depth) {
     out.append(depth * 2U, ' ');
@@ -359,19 +377,7 @@ void printDeclarations(const FrontendSnapshot &snapshot) {
         // them visible as children of the enum-like owner instead of only as
         // standalone declarations at module depth.
         if (decl.kind == DeclKind::Trait) {
-            for (const auto &member : decls) {
-                if (member.kind != DeclKind::Function || member.ownerName != decl.name)
-                    continue;
-                if (member.span.start < decl.span.start || member.span.end > decl.span.end)
-                    continue;
-                std::printf("    Method '%s' owner='%s'", member.name.c_str(),
-                            member.ownerName.c_str());
-                for (const auto &param : member.parameters)
-                    std::printf(" %s", param.name.c_str());
-                if (member.body)
-                    std::printf(" (default body)");
-                std::printf(" [%u..%u]\n", member.span.start, member.span.end);
-            }
+            printOwnerMethods(decl, decls);
         } else if (decl.kind == DeclKind::Interface) {
             std::printf("    Fields: ");
             for (size_t index = 0; index < decl.parameters.size(); ++index) {
@@ -380,19 +386,7 @@ void printDeclarations(const FrontendSnapshot &snapshot) {
                 std::fputs(decl.parameters[index].name.c_str(), stdout);
             }
             std::fputs("\n", stdout);
-            for (const auto &member : decls) {
-                if (member.kind != DeclKind::Function || member.ownerName != decl.name)
-                    continue;
-                if (member.span.start < decl.span.start || member.span.end > decl.span.end)
-                    continue;
-                std::printf("    Method '%s' owner='%s'", member.name.c_str(),
-                            member.ownerName.c_str());
-                for (const auto &param : member.parameters)
-                    std::printf(" %s", param.name.c_str());
-                if (member.body)
-                    std::printf(" (default body)");
-                std::printf(" [%u..%u]\n", member.span.start, member.span.end);
-            }
+            printOwnerMethods(decl, decls);
         }
 
         // Declared type
