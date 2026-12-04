@@ -243,26 +243,40 @@ FrontendContext::analyze(SourceCatalog::SourcePtr root_source) {
 
     std::vector<std::pair<ModuleKey, ModuleArtifactPtr>> rebuilt;
     rebuilt.reserve(modules.size());
-    std::vector<ModuleArtifactPtr> initial_modules;
-    initial_modules.reserve(modules.size());
+    memory::FlatMap<ModuleKey, const ModuleArtifact *> module_by_key;
     for (const auto &[key, module] : modules)
-        initial_modules.push_back(module);
+        module_by_key.insert(key, module.get());
+    // Index import edges by importer once: both the failed-import check and
+    // macro import collection need only a module's own edges, not a full scan
+    // of the graph per module (previously O(modules x edges)).
+    memory::FlatMap<ModuleKey, std::vector<const ImportEdge *>> edges_by_importer;
+    for (const auto &edge : import_graph)
+        edges_by_importer[edge.importer].push_back(&edge);
     for (const auto &[key, module] : modules) {
         bool has_failed_import = false;
-        for (const auto &edge : import_graph) {
-            if (edge.importer == key && !edge.error.empty() &&
-                (edge.targetKind == ImportTargetKind::Zith ||
-                 edge.targetKind == ImportTargetKind::Directory)) {
-                has_failed_import = true;
-                break;
+        if (const auto *own_edges = edges_by_importer.get(key)) {
+            for (const auto *edge : *own_edges) {
+                if (!edge->error.empty() &&
+                    (edge->targetKind == ImportTargetKind::Zith ||
+                     edge->targetKind == ImportTargetKind::Directory)) {
+                    has_failed_import = true;
+                    break;
+                }
             }
         }
         if (has_failed_import) {
             rebuilt.emplace_back(key, module);
             continue;
         }
-        auto imported = importedMacrosFor(*module, initial_modules, import_graph);
-        auto source   = module->source;
+        auto imported = importedMacrosFor(*module, module_by_key, edges_by_importer);
+        // Rebuilding re-lexes and re-parses the whole module. When the module
+        // imports no macros the result is byte-identical to the artifact just
+        // built (both go through parseWithImports(text, {})), so reuse it.
+        if (imported.empty()) {
+            rebuilt.emplace_back(key, module);
+            continue;
+        }
+        auto source = module->source;
         rebuilt.emplace_back(key, buildModule(std::move(source), imported));
     }
     modules.clear();

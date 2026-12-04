@@ -98,13 +98,10 @@ ModuleDiagnostic makeImportDiagnostic(const ModuleArtifact &artifact, const Impo
 }
 
 std::vector<frontend::ImportedMacroRecord>
-FrontendContext::importedMacrosFor(const ModuleArtifact &module,
-                                   const std::vector<ModuleArtifactPtr> &modules,
-                                   const std::vector<ImportEdge> &import_graph) {
-    memory::FlatMap<ModuleKey, const ModuleArtifact *> module_by_key;
-    for (const auto &candidate : modules)
-        module_by_key.insert(candidate->key, candidate.get());
-
+FrontendContext::importedMacrosFor(
+    const ModuleArtifact &module,
+    const memory::FlatMap<ModuleKey, const ModuleArtifact *> &module_by_key,
+    const memory::FlatMap<ModuleKey, std::vector<const ImportEdge *>> &edges_by_importer) {
     std::vector<frontend::ImportedMacroRecord> result;
 
     auto appendMacros = [&](const ModuleArtifact *target, const ImportRequest &request,
@@ -149,8 +146,12 @@ FrontendContext::importedMacrosFor(const ModuleArtifact &module,
         }
     };
 
-    for (const auto &edge : import_graph) {
-        if (edge.importer != module.key || !edge.error.empty())
+    const auto *own_edges = edges_by_importer.get(module.key);
+    if (own_edges == nullptr)
+        return result;
+    for (const auto *edge_ptr : *own_edges) {
+        const auto &edge = *edge_ptr;
+        if (!edge.error.empty())
             continue;
         if (edge.targetKind != ImportTargetKind::Zith &&
             edge.targetKind != ImportTargetKind::Directory) {

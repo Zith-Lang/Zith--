@@ -562,8 +562,10 @@ private:
     [[nodiscard]] memory::Result<std::shared_ptr<const CompilationSnapshot>>
     analyze(SourceCatalog::SourcePtr root_source);
     static std::vector<frontend::ImportedMacroRecord>
-    importedMacrosFor(const ModuleArtifact &module, const std::vector<ModuleArtifactPtr> &modules,
-                      const std::vector<ImportEdge> &import_graph);
+    importedMacrosFor(const ModuleArtifact &module,
+                      const memory::FlatMap<ModuleKey, const ModuleArtifact *> &module_by_key,
+                      const memory::FlatMap<ModuleKey, std::vector<const ImportEdge *>>
+                          &edges_by_importer);
     [[nodiscard]] ModuleArtifactPtr
     buildModule(SourceCatalog::SourcePtr source,
                 const std::vector<frontend::ImportedMacroRecord> &imported_macros = {}) const;

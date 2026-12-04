@@ -160,6 +160,12 @@ FrontendContext::buildResolutions(const std::vector<ModuleArtifactPtr> &modules,
     for (const auto &module : modules)
         module_by_key.insert(module->key, module.get());
 
+    // Index edges by importer so the export-root walk below touches only a
+    // module's own edges instead of scanning the whole graph per module.
+    memory::FlatMap<ModuleKey, std::vector<const ImportEdge *>> edges_by_importer;
+    for (const auto &edge : import_graph)
+        edges_by_importer[edge.importer].push_back(&edge);
+
     std::vector<ModuleResolution> result;
     result.reserve(modules.size());
     for (const auto &module : modules) {
@@ -176,9 +182,11 @@ FrontendContext::buildResolutions(const std::vector<ModuleArtifactPtr> &modules,
             pending_export_roots.pop_back();
             if (!visited_export_roots.insert(export_root))
                 continue;
-            for (const auto &edge : import_graph) {
-                if (edge.importer != export_root)
-                    continue;
+            const auto *root_edges = edges_by_importer.get(export_root);
+            if (root_edges == nullptr)
+                continue;
+            for (const auto *edge_ptr : *root_edges) {
+                const auto &edge = *edge_ptr;
                 if (export_root != module->key && !edge.request.isExport)
                     continue;
                 effective_edges.push_back(&edge);
