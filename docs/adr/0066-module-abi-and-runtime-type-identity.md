@@ -1,6 +1,6 @@
 # Module ABI And Stable Runtime Type Identity
 
-Status: proposed.
+Status: accepted.
 
 This ADR records the implementation choices for the release-blocking ABI and
 runtime-identity track of the Zith-- public beta. It finalizes the direction of
