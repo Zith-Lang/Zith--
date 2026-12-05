@@ -2198,6 +2198,98 @@ static void test_store_surfaces_abi_mismatch() {
     fs::remove_all(root);
 }
 
+// Quinn's ABI-I6 caveat (1): the session -> W6001 wiring was only exercised
+// manually. This drives a real CompilationSession: a cold run writes the
+// artifact, we tamper its compiler ABI revision, and a warm run must report the
+// W6001 note (naming the artifact and the expected version) instead of silently
+// missing. It also pins the deterministic version-mismatch-vs-structural split:
+// a truncated artifact must NOT emit W6001.
+static void test_session_reports_abi_mismatch_diagnostic() {
+    CacheWorkspace workspace;
+    workspace.writeFile("main.zithm", "fn main(): i32 { 0 }\n");
+
+    const auto cache_dir = workspace.root / ".zith-cache" / "modules";
+
+    // Cold run: writes the artifact with the current compiler ABI revision.
+    {
+        memory::Arena arena;
+        Options options(arena);
+        options.noCache     = false;
+        options.targetStage = session::Stage::Cached;
+        session::CompilationSession cold(options, (workspace.root / "main.zithm").string());
+        cold.setBuffered(true);
+        CHECK(cold.run(), "cold session writes the persistent cache");
+    }
+
+    fs::path artifact_path;
+    for (const auto &entry : fs::directory_iterator(cache_dir)) {
+        if (entry.path().extension() == ".zirl") {
+            artifact_path = entry.path();
+            break;
+        }
+    }
+    CHECK(!artifact_path.empty(), "cold session produced a module artifact");
+    if (artifact_path.empty())
+        return;
+
+    const auto tamper_byte = [&](size_t offset, uint8_t value) {
+        std::ifstream input(artifact_path, std::ios::binary);
+        std::string bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+        input.close();
+        if (offset >= bytes.size())
+            return false;
+        bytes[offset] = static_cast<char>(value);
+        std::ofstream out(artifact_path, std::ios::binary | std::ios::trunc);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        return true;
+    };
+
+    // Warm run with a tampered ABI revision must report W6001 and not hard-error.
+    CHECK(tamper_byte(24, static_cast<uint8_t>(kCompilerAbiVersion + 1U)),
+          "artifact ABI revision is tampered");
+    {
+        memory::Arena arena;
+        Options options(arena);
+        options.noCache     = false;
+        options.targetStage = session::Stage::Cached;
+        session::CompilationSession warm(options, (workspace.root / "main.zithm").string());
+        warm.setBuffered(true);
+        CHECK(warm.run(), "a version-mismatched artifact is rebuilt, not a hard error");
+
+        bool saw_w6001 = false;
+        for (const auto &diag : warm.diags().all()) {
+            if (diag.code != diagnostics::err::CacheAbiVersionMismatch)
+                continue;
+            saw_w6001 = diag.message.find("main.zithm") != std::string::npos &&
+                        diag.message.find("ABI revision") != std::string::npos &&
+                        diag.message.find("rebuilding") != std::string::npos;
+        }
+        CHECK(saw_w6001,
+              "a warm session emits W6001 naming the artifact and the recovery");
+        CHECK(!warm.hasErrors(), "the ABI mismatch is a note, not an error");
+    }
+
+    // Deterministic control: a truncated artifact is a structural problem and
+    // must stay a silent miss (no W6001).
+    {
+        std::ofstream out(artifact_path, std::ios::binary | std::ios::trunc);
+        out.write("ZIRL", 4); // far shorter than the fixed header
+        out.close();
+    }
+    {
+        memory::Arena arena;
+        Options options(arena);
+        options.noCache     = false;
+        options.targetStage = session::Stage::Cached;
+        session::CompilationSession truncated(options, (workspace.root / "main.zithm").string());
+        truncated.setBuffered(true);
+        CHECK(truncated.run(), "a truncated artifact is rebuilt from source");
+        for (const auto &diag : truncated.diags().all())
+            CHECK(diag.code != diagnostics::err::CacheAbiVersionMismatch,
+                  "a structural miss does not emit W6001");
+    }
+}
+
 } // namespace
 
 static void test_cache() {
@@ -2231,6 +2323,7 @@ static void test_cache() {
     test_abi_version_mismatch_is_reported_not_silent();
     test_container_version_mismatch_is_reported();
     test_store_surfaces_abi_mismatch();
+    test_session_reports_abi_mismatch_diagnostic();
     test_artifact_builder();
 }
 
