@@ -47,6 +47,17 @@ identity while having a different layout.
 - The chosen separator and exact hex layout are frozen only after validation on
   every target retained in the beta support matrix. The provisional spelling is
   `@hi:lo` per concrete argument; the beta target is Linux x86-64 only.
+- The symbol identity is computed during HIR lowering, where the 128-bit
+  canonical type id exists (`types::canonicalTypeId` over `types::TypeIntern`).
+  The instantiation pass no longer builds the name; it supplies only the
+  structured arguments. This is a location choice, not a change to the identity
+  content above: the sole consumer of the pass's name is the lowering, which
+  already holds the type table.
+- The instantiation model keeps the owner's generic arguments and the function's
+  generic arguments as separate lists (`owner_args`, `method_args`), so the owner
+  instantiation appears once and the method's own arguments are not discarded
+  when the arities match. For a method of an explicit trait implementation, the
+  symbol identity resolves the trait's defining module and name at that point.
 
 ### D2 - Durable registry storage and lifecycle
 
@@ -69,12 +80,18 @@ identity while having a different layout.
 
 ### D4 - Module/artifact ABI versioning
 
-- Carry an ABI version in the module/artifact header. Bump it on an incompatible
-  change to public symbols, calling convention, or public layout. Reject
-  cross-version consumption with a diagnostic. Old symbol copies are not
-  retained.
+- Carry an ABI version in the module/artifact header, distinct from the container
+  format version and from the per-module `public_abi` hash. It is a compiler ABI
+  revision constant, bumped by hand on an incompatible change to public symbols,
+  calling convention, or public layout. Old symbol copies are not retained.
+- Reject cross-version consumption with a diagnostic. A well-formed artifact whose
+  ABI version (or container version) does not match is rejected with a
+  diagnostic that names the artifact and the expected version, and the module is
+  rebuilt; it is not a silent miss. A hard error is reserved for the trust
+  boundary of D5, where an exchanged artifact's tag-listing fingerprint differs.
 - Symbol-name and ABI stability does not promise cache-artifact compatibility
-  across compiler versions.
+  across compiler versions: an artifact from another compiler version is rebuilt
+  after the diagnostic above, never silently reused.
 
 ### D5 - Tag-listing fingerprint
 

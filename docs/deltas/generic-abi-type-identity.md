@@ -59,7 +59,10 @@ roadmap; D5 and D6 are owner decisions added during review.
   each concrete argument as the two 64-bit words of its canonical type id in
   hexadecimal, with an ASCII-safe separator. Human spellings stay in diagnostics
   and cache, never in the symbol. Validate on the single beta target, Linux
-  x86-64.
+  x86-64. The identity is computed during HIR lowering, where the canonical id
+  exists; the instantiation pass supplies structured `owner_args` and
+  `method_args` separately, and a trait-implementation method includes the
+  trait's defining module and name (ADR-0066 D1).
 - **D2 - Durable registry storage and lifecycle.** Keep the `canonical-any`
   registry (ADR-0005) but explicitly outside the disposable artifact directory
   (`.zirl`), so clearing artifacts does not erase it. Initial assignment
@@ -72,7 +75,11 @@ roadmap; D5 and D6 are owner decisions added during review.
 - **D4 - Module/artifact ABI versioning.** Carry an ABI version in the
   module/artifact header; bump it on an incompatible change to public symbols,
   calling convention, or public layout; reject cross-version consumption with a
-  diagnostic; do not retain old symbol copies.
+  diagnostic; do not retain old symbol copies. The version is a compiler ABI
+  revision constant, distinct from the container format version and from the
+  per-module `public_abi` hash. A mismatch rejects the artifact with a diagnostic
+  and rebuilds; a hard error is reserved for the D5 trust boundary
+  (ADR-0066 D4).
 - **D5 - Fingerprint of the tag listing (owner).** A 64-bit FNV-1a fingerprint
   (the same primitive as `public_abi`) over the canonical id -> tag map, ordered
   by `(hi, lo)`, so it is independent of assignment order. Store it in the
