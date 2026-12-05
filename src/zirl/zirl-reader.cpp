@@ -40,6 +40,8 @@ uint32_t checksumDependenciesAndSections(const cache::Artifact &artifact,
     for (const auto &section : sections)
         checksum ^= fnv1a32(reinterpret_cast<const uint8_t *>(section.payload.data()),
                             section.payload.size());
+    uint64_t fingerprint = artifact.canonical_fingerprint;
+    checksum ^= fnv1a32(reinterpret_cast<const uint8_t *>(&fingerprint), sizeof(fingerprint));
     return checksum;
 }
 
@@ -348,6 +350,7 @@ std::optional<cache::Artifact> Reader::read(std::string_view bytes) {
     uint64_t required_features = 0, optional_features = 0;
     uint64_t source_fp_primary = 0, source_fp_secondary = 0;
     uint32_t semantic_profile_version = 0, public_abi_hi = 0, public_abi_lo = 0;
+    uint64_t canonical_fingerprint = 0;
     uint32_t dep_count = 0, decl_count = 0, template_count = 0, fn_count = 0;
     uint32_t canonical_path_len = 0, module_name_len = 0, profile_name_len = 0;
     if (!reader.readU32(magic) || !reader.readU32(container_version) ||
@@ -357,7 +360,8 @@ std::optional<cache::Artifact> Reader::read(std::string_view bytes) {
         !reader.readU64(required_features) || !reader.readU64(optional_features) ||
         !reader.readU64(source_fp_primary) || !reader.readU64(source_fp_secondary) ||
         !reader.readU32(semantic_profile_version) || !reader.readU32(public_abi_hi) ||
-        !reader.readU32(public_abi_lo) || !reader.readU32(dep_count) ||
+        !reader.readU32(public_abi_lo) || !reader.readU64(canonical_fingerprint) ||
+        !reader.readU32(dep_count) ||
         !reader.readU32(decl_count) || !reader.readU32(template_count) ||
         !reader.readU32(fn_count) || !reader.readU32(canonical_path_len) ||
         !reader.readU32(module_name_len) || !reader.readU32(profile_name_len))
@@ -378,6 +382,7 @@ std::optional<cache::Artifact> Reader::read(std::string_view bytes) {
     artifact.semantic_profile.version = semantic_profile_version;
     artifact.public_abi_hi            = public_abi_hi;
     artifact.public_abi_lo            = public_abi_lo;
+    artifact.canonical_fingerprint    = canonical_fingerprint;
 
     const auto readRawString = [&](uint32_t length, std::string &destination) {
         if (length > reader.remaining())

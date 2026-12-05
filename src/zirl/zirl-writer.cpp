@@ -166,6 +166,12 @@ uint32_t Writer::write(const cache::Artifact &artifact, ByteWriter &out) {
     }
     for (const auto &section : sections)
         checksum ^= fnv1a32(section.payload.ptr(), section.payload.size());
+    // Fold the canonical tag-listing fingerprint into the checksum so a tampered
+    // or mismatched snapshot identity is caught by the existing integrity gate.
+    {
+        uint64_t fingerprint = artifact.canonical_fingerprint;
+        checksum ^= fnv1a32(reinterpret_cast<const uint8_t *>(&fingerprint), sizeof(fingerprint));
+    }
 
     out.writeU32(kMagic);
     out.writeU32(kContainerVersion);
@@ -182,6 +188,7 @@ uint32_t Writer::write(const cache::Artifact &artifact, ByteWriter &out) {
     out.writeU32(artifact.semantic_profile.version);
     out.writeU32(artifact.public_abi_hi);
     out.writeU32(artifact.public_abi_lo);
+    out.writeU64(artifact.canonical_fingerprint);
     out.writeU32(static_cast<uint32_t>(artifact.deps.size()));
     out.writeU32(static_cast<uint32_t>(artifact.decls.size()));
     out.writeU32(static_cast<uint32_t>(artifact.templates.size()));

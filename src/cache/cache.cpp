@@ -2,6 +2,7 @@
 
 #include "cache/cache-entry.hpp"
 #include "memory/flat-set.hpp"
+#include "zirl/zirl-header.hpp"
 #include "zirl/zirl-reader.hpp"
 #include "zirl/zirl-writer.hpp"
 
@@ -149,6 +150,39 @@ std::string canonicalDivergenceMessage(const CanonicalDivergence &divergence,
     return message.str();
 }
 
+uint64_t canonicalListingFingerprint(
+    const std::map<types::TypeCanonicalId, uint32_t, CanonicalIdLess> &listing) {
+    if (listing.empty())
+        return 0;
+    // Serialize the (hi, lo, tag) triples in canonical `(hi, lo)` order — the
+    // map already iterates in that order — into a little-endian byte stream and
+    // hash it with the shared FNV-1a-64 primitive, so the fingerprint is
+    // independent of the order the ids were assigned (D5).
+    std::vector<uint8_t> bytes;
+    bytes.reserve(listing.size() * 20U);
+    const auto append = [&bytes](uint64_t word) {
+        for (uint32_t i = 0; i < 8; ++i)
+            bytes.push_back(static_cast<uint8_t>((word >> (8U * i)) & 0xFFU));
+    };
+    for (const auto &[canonical_id, tag] : listing) {
+        append(canonical_id.hi);
+        append(canonical_id.lo);
+        append(tag);
+    }
+    return zith::zirl::fnv1a64(bytes.data(), bytes.size());
+}
+
+std::string canonicalFingerprintMismatchMessage(uint64_t registry_fingerprint,
+                                                uint64_t artifact_fingerprint) {
+    std::ostringstream message;
+    message << "exchanged artifact was built against a different canonical tag listing "
+            << "(artifact fingerprint 0x" << std::hex << std::setfill('0') << std::setw(16)
+            << artifact_fingerprint << ", registry fingerprint 0x" << std::setw(16)
+            << registry_fingerprint << "); the artifact's opaque tags cannot be trusted — rebuild it "
+            << "against this project instead of reusing it";
+    return message.str();
+}
+
 std::string Store::artifactPath(std::string_view canonical_path) const {
     std::ostringstream oss;
     oss << cache_root_ << "/modules/" << std::hex << pathHash(canonical_path) << ".zirl";
@@ -163,14 +197,28 @@ void Store::loadCanonicalRegistry() {
     std::lock_guard<std::mutex> lock(canonical_mutex_);
     canonical_registry_.clear();
     canonical_by_tag_.clear();
+    stored_fingerprint_ = 0;
     const auto path = fs::path(canonicalRegistryPath());
     std::ifstream input(path, std::ios::binary);
     if (!input)
         return;
     std::string line;
+    bool header_seen = false;
     while (std::getline(input, line)) {
         if (line.empty())
             continue;
+        // Header line: `#zith-canonical-any <fingerprint-hex>`. The fingerprint
+        // is the registry's recorded identity (D5); it is verified against the
+        // recomputed listing below and dropped on mismatch so a tampered file
+        // cannot silently keep swapped tags.
+        if (line.front() == '#') {
+            const auto space = line.find(' ');
+            if (space != std::string::npos) {
+                header_seen = true;
+                (void)parseHexU64(std::string_view(line).substr(space + 1), stored_fingerprint_);
+            }
+            continue;
+        }
         const auto first = line.find(':');
         const auto last  = line.rfind(':');
         if (first == std::string::npos || last == std::string::npos || first == last)
@@ -187,6 +235,16 @@ void Store::loadCanonicalRegistry() {
         canonical_registry_[canonical_id] = tag;
         canonical_by_tag_[tag]            = canonical_id;
     }
+
+    // The recorded identity must match the recomputed listing. A mismatch means
+    // the durable file was edited or truncated; drop the whole registry so tags
+    // are re-derived deterministically rather than trusted while wrong. A file
+    // with no identity header at all predates D5 and is accepted as-is.
+    if (header_seen && stored_fingerprint_ != canonicalListingFingerprint(canonical_registry_)) {
+        canonical_registry_.clear();
+        canonical_by_tag_.clear();
+        stored_fingerprint_ = 0;
+    }
 }
 
 void Store::saveCanonicalRegistryLocked() {
@@ -197,6 +255,10 @@ void Store::saveCanonicalRegistryLocked() {
     std::ofstream output(tmp, std::ios::binary | std::ios::trunc);
     if (!output)
         return;
+    stored_fingerprint_ = canonicalListingFingerprint(canonical_registry_);
+    // First line records the tag-listing fingerprint (D5): the registry's own
+    // identity, checked at trust boundaries and verified on load.
+    output << "#zith-canonical-any " << std::hex << std::nouppercase << stored_fingerprint_ << '\n';
     for (const auto &[canonical_id, tag] : canonical_registry_) {
         output << std::hex << std::nouppercase << canonical_id.hi << ':' << canonical_id.lo << ':'
                << std::dec << tag << '\n';
@@ -205,6 +267,22 @@ void Store::saveCanonicalRegistryLocked() {
     if (!output)
         return;
     fs::rename(tmp, path, ec);
+}
+
+uint64_t Store::canonicalFingerprint() const {
+    std::lock_guard<std::mutex> lock(canonical_mutex_);
+    return canonicalListingFingerprint(canonical_registry_);
+}
+
+bool Store::checkCanonicalFingerprint(uint64_t artifact_fingerprint) const {
+    // An artifact with no recorded fingerprint (0) predates D5; there is nothing
+    // to cross-check.
+    if (artifact_fingerprint == 0)
+        return true;
+    std::lock_guard<std::mutex> lock(canonical_mutex_);
+    if (canonical_registry_.empty())
+        return true;
+    return artifact_fingerprint == canonicalListingFingerprint(canonical_registry_);
 }
 
 void Store::dropInvalid(std::string_view canonical_path) {

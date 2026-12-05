@@ -56,6 +56,20 @@ struct CanonicalIdLess {
     }
 };
 
+/// 64-bit FNV-1a fingerprint of a canonical id -> tag listing, hashed in
+/// `(hi, lo)` order so it is independent of assignment order (ADR-0066 D5).
+/// Two listings with the same mappings produce the same fingerprint; any
+/// difference (an added, removed, or retagged id) produces a different one.
+/// An empty listing yields 0, which is reserved for "no fingerprint recorded".
+[[nodiscard]] uint64_t
+canonicalListingFingerprint(const std::map<types::TypeCanonicalId, uint32_t, CanonicalIdLess> &listing);
+
+/// Builds the actionable diagnostic for an artifact whose recorded tag-listing
+/// fingerprint no longer matches the project registry, the trust-boundary error
+/// that must never be a silent reuse with swapped tags (ADR-0066 D5).
+[[nodiscard]] std::string canonicalFingerprintMismatchMessage(uint64_t registry_fingerprint,
+                                                              uint64_t artifact_fingerprint);
+
 // Persistent per-module artifact store.  Owns the on-disk cache directory and a
 // Manifest for reverse-dependency invalidation.  Thread-safe.
 class Store {
@@ -130,6 +144,24 @@ public:
         return identity_root_;
     }
 
+    /// 64-bit FNV-1a fingerprint of the current durable tag listing, hashed in
+    /// `(hi, lo)` order (ADR-0066 D5). 0 when the registry is empty. This is the
+    /// registry's identity; it is also persisted in the registry file.
+    [[nodiscard]] uint64_t canonicalFingerprint() const;
+
+    /// Trust-boundary check (ADR-0066 D5): compares the whole-registry tag
+    /// fingerprint recorded in an exchanged artifact with the current registry
+    /// fingerprint. Equality means the artifact was built against the same tag
+    /// listing; a mismatch is a hard error, never a silent reuse with swapped
+    /// tags. A recorded fingerprint of 0 predates D5 and is accepted.
+    ///
+    /// This is deliberately NOT applied to ordinary incremental hydration: the
+    /// registry grows as unrelated modules add types, so a whole-registry
+    /// fingerprint goes stale for a still-valid local artifact. Incremental
+    /// validity stays the per-mapping consistency check; equality applies only
+    /// when an artifact crosses a build/person boundary.
+    [[nodiscard]] bool checkCanonicalFingerprint(uint64_t artifact_fingerprint) const;
+
 private:
     std::string cache_root_;
     std::string identity_root_;
@@ -138,6 +170,9 @@ private:
     mutable std::mutex canonical_mutex_;
     std::map<types::TypeCanonicalId, uint32_t, CanonicalIdLess> canonical_registry_;
     std::map<uint32_t, types::TypeCanonicalId> canonical_by_tag_;
+    // Fingerprint recorded in the registry file, validated against the
+    // recomputed listing on load and refreshed on every save (D5).
+    uint64_t stored_fingerprint_ = 0;
     mutable std::mutex metrics_mutex_;
     StoreMetrics metrics_;
 

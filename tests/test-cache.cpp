@@ -584,6 +584,7 @@ static void test_bare_opaque_canonical_divergence_rejects_hydration() {
     std::ifstream input(registry_path, std::ios::binary);
     CHECK(input.is_open(), "cold opaque session writes the durable project-local canonical registry");
     std::string line;
+    std::getline(input, line); // skip the `#zith-canonical-any <fingerprint>` identity header
     std::getline(input, line);
     std::ofstream divergent(registry_path, std::ios::binary | std::ios::trunc);
     const auto first_colon = line.find(':');
@@ -593,6 +594,9 @@ static void test_bare_opaque_canonical_divergence_rejects_hydration() {
         std::istringstream tag_stream(line.substr(last_colon + 1));
         uint32_t old_tag = 0;
         tag_stream >> old_tag;
+        // No identity header: the file is read as a legacy listing, so the
+        // divergence is detected by the per-mapping check, not the load-time
+        // fingerprint verification.
         divergent << line.substr(0, last_colon + 1) << (old_tag + 1U) << '\n';
     } else {
         divergent << "0000000000000000:0000000000000000:0\n";
@@ -811,6 +815,152 @@ static void test_component_identity_uses_declaration_order() {
           "an ordinary struct stays order-insensitive even when a homonym component exists");
 }
 
+// ABI-I3 (ADR-0066 D5): the tag-listing fingerprint is a 64-bit FNV-1a over the
+// canonical id -> tag map in `(hi, lo)` order, so equal listings agree and any
+// difference disagrees, regardless of assignment order.
+static void test_canonical_fingerprint_is_order_independent() {
+    const std::vector<types::TypeCanonicalId> ids = {
+        {0x3000000000000000ULL, 0x0000000000000001ULL},
+        {0x1000000000000000ULL, 0x0000000000000002ULL},
+        {0x2000000000000000ULL, 0x0000000000000003ULL},
+    };
+    std::vector<types::TypeCanonicalId> reversed(ids.rbegin(), ids.rend());
+
+    auto forward_root  = fs::temp_directory_path() / "zith-cache-test-fp-forward";
+    auto backward_root = fs::temp_directory_path() / "zith-cache-test-fp-backward";
+    fs::remove_all(forward_root);
+    fs::remove_all(backward_root);
+    fs::create_directories(forward_root);
+    fs::create_directories(backward_root);
+
+    Store forward(forward_root.string(), sharedHirProfile());
+    Store backward(backward_root.string(), sharedHirProfile());
+    forward.assignCanonicalIds(ids);
+    backward.assignCanonicalIds(reversed);
+
+    CHECK(forward.canonicalFingerprint() != 0u, "a non-empty listing has a non-zero fingerprint");
+    CHECK_EQ(forward.canonicalFingerprint(), backward.canonicalFingerprint(),
+             "two clean builds in opposite orders produce the same tag-listing fingerprint");
+
+    // A different listing (one more type) must produce a different fingerprint.
+    Store extended(forward_root.string(), sharedHirProfile());
+    extended.assignCanonicalId({0x4000000000000000ULL, 0x0000000000000004ULL});
+    CHECK(extended.canonicalFingerprint() != forward.canonicalFingerprint(),
+          "adding a canonical type changes the fingerprint");
+
+    fs::remove_all(forward_root);
+    fs::remove_all(backward_root);
+}
+
+// ABI-I3 (ADR-0066 D5): the fingerprint is stored in the durable registry file
+// as its identity and verified on load; a tampered file is dropped rather than
+// trusted with wrong tags.
+static void test_registry_fingerprint_persists_and_is_verified() {
+    auto project       = fs::temp_directory_path() / "zith-cache-test-registry-fp";
+    auto artifact_root = project / ".zith-cache";
+    auto identity_root = project / ".zith-identity";
+    fs::remove_all(project);
+    fs::create_directories(artifact_root);
+    fs::create_directories(identity_root);
+
+    const types::TypeCanonicalId first{0x1111111122222222ULL, 0x3333333344444444ULL};
+    const types::TypeCanonicalId second{0x5555555566666666ULL, 0x7777777788888888ULL};
+
+    uint64_t fingerprint = 0;
+    {
+        Store store(artifact_root.string(), sharedHirProfile(), identity_root.string());
+        store.assignCanonicalIds({first, second});
+        fingerprint = store.canonicalFingerprint();
+        CHECK(fingerprint != 0u, "registry fingerprint is non-zero after assignments");
+
+        const auto registry_path = identity_root / "canonical-any";
+        std::ifstream input(registry_path, std::ios::binary);
+        CHECK(input.is_open(), "registry file is written");
+        std::string header;
+        std::getline(input, header);
+        CHECK(header.rfind("#zith-canonical-any ", 0) == 0,
+              "registry file begins with the fingerprint identity header");
+    }
+
+    {
+        Store reopened(artifact_root.string(), sharedHirProfile(), identity_root.string());
+        CHECK_EQ(reopened.canonicalFingerprint(), fingerprint,
+                 "reopening preserves the recomputed fingerprint");
+    }
+
+    // Tamper with a mapping line but leave the header: the load-time verification
+    // must drop the whole registry instead of trusting the wrong tag.
+    {
+        const auto registry_path = identity_root / "canonical-any";
+        std::ofstream tampered(registry_path, std::ios::binary | std::ios::trunc);
+        tampered << "#zith-canonical-any 0000000000000000\n";
+        tampered << "1111111122222222:3333333344444444:99\n";
+        tampered.close();
+    }
+    {
+        Store recovered(artifact_root.string(), sharedHirProfile(), identity_root.string());
+        CHECK_EQ(recovered.lookupCanonicalId(first), std::nullopt,
+                 "a tampered registry is dropped, not trusted with the wrong tag");
+    }
+
+    fs::remove_all(project);
+}
+
+// ABI-I3 (ADR-0066 D5): an exchanged artifact carries the fingerprint of the
+// tag listing it was built against; a mismatch against the current registry is
+// a hard error, never a silent reuse with swapped tags.
+static void test_exchanged_artifact_fingerprint_is_checked() {
+    auto root = fs::temp_directory_path() / "zith-cache-test-exchange-fp";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    Store store(root.string(), sharedHirProfile());
+    store.assignCanonicalId({0xAAAAAAAAAAAAAAAAULL, 0xBBBBBBBBBBBBBBBBULL});
+    const uint64_t registry_fingerprint = store.canonicalFingerprint();
+
+    CHECK(store.checkCanonicalFingerprint(registry_fingerprint),
+          "an artifact built against this registry passes the fingerprint check");
+    CHECK(store.checkCanonicalFingerprint(0),
+          "a pre-D5 artifact with no recorded fingerprint is accepted");
+    CHECK(!store.checkCanonicalFingerprint(registry_fingerprint ^ 0x1ULL),
+          "an artifact from a different tag listing is rejected as untrusted");
+
+    const auto message = cache::canonicalFingerprintMismatchMessage(registry_fingerprint,
+                                                                    registry_fingerprint ^ 0x1ULL);
+    CHECK(message.find("fingerprint") != std::string::npos &&
+              message.find("rebuild") != std::string::npos,
+          "fingerprint mismatch diagnostic names the identity and the recovery");
+
+    fs::remove_all(root);
+}
+
+// ABI-I3 (ADR-0066 D5): the artifact header round-trips the tag-listing
+// fingerprint and the checksum binds it, so a tampered fingerprint is a miss.
+static void test_artifact_header_carries_canonical_fingerprint() {
+    auto original = makeMinimalArtifact("/test/fp.zithm", "fp");
+    original.canonical_fingerprint = 0x0123456789ABCDEFULL;
+
+    ByteWriter writer;
+    (void)Writer::write(original, writer);
+
+    auto decoded =
+        Reader::read(std::string_view(reinterpret_cast<const char *>(writer.ptr()), writer.size()));
+    CHECK(decoded.has_value(), "artifact with a fingerprint round-trips");
+    if (decoded)
+        CHECK_EQ(decoded->canonical_fingerprint, original.canonical_fingerprint,
+                 "tag-listing fingerprint is preserved in the artifact header");
+
+    // Flip a bit inside the fingerprint field: the checksum must catch it.
+    std::string corrupted(reinterpret_cast<const char *>(writer.ptr()), writer.size());
+    const size_t fingerprint_offset = 68u; // magic,version,hir,endian,reserved,sections,
+                                           // header_size,checksum,required,optional,
+                                           // source_fp_primary,source_fp_secondary,
+                                           // profile_version,abi_hi,abi_lo -> fingerprint
+    corrupted[fingerprint_offset] ^= 0xFF;
+    CHECK(!Reader::read(corrupted).has_value(),
+          "a tampered tag-listing fingerprint is rejected by the header checksum");
+}
+
 static void test_variadic_slice_param_round_trip() {
     auto original = makeMinimalArtifact("/test/variadic.zithm", "main");
     CompactType slice_type;
@@ -942,7 +1092,7 @@ static void test_format_version_bump() {
     (void)Writer::write(art, writer);
 
     std::string bytes(reinterpret_cast<const char *>(writer.ptr()), writer.size());
-    CHECK_EQ(kContainerVersion, 22u, "container version rejects legacy layouts");
+    CHECK_EQ(kContainerVersion, 23u, "container version rejects legacy layouts");
     CHECK_EQ(kHirSchemaVersion, 3u, "HIR schema has its own independent version");
 
     // Simulate an old reader by treating the container version as v3.
@@ -1901,6 +2051,10 @@ static void test_cache() {
     test_bare_opaque_canonical_divergence_rejects_hydration();
     test_canonical_field_order_is_shared_and_detected();
     test_component_identity_uses_declaration_order();
+    test_canonical_fingerprint_is_order_independent();
+    test_registry_fingerprint_persists_and_is_verified();
+    test_exchanged_artifact_fingerprint_is_checked();
+    test_artifact_header_carries_canonical_fingerprint();
     test_zero_abi_dependency_skips_validation();
     test_dep_abi_validation();
     test_manifest_load_skips_malformed_record();

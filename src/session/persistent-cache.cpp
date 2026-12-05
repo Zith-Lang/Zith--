@@ -120,6 +120,13 @@ bool CompilationSession::tryLoadPersistentCache() {
         return false;
     }
 
+    // The artifact also records the whole-registry tag fingerprint it was built
+    // against (ADR-0066 D5). That coarse identity goes stale as soon as another
+    // module introduces a new type, so it is deliberately NOT required to match
+    // during incremental hydration — the per-mapping check above is the
+    // incremental validity gate. It is only compared when an artifact crosses a
+    // build/person boundary (see Store::checkCanonicalFingerprint).
+
     hydrateFromArtifact(mHydratedEntry->artifact);
     mCacheHydrated = true;
 
@@ -177,6 +184,10 @@ void CompilationSession::writePersistentCache() {
 
     std::string module_name = fs::path(mFilePath).stem().string();
     auto artifact           = builder.build(mCanonicalPath, module_name, deps);
+    // Record the whole-registry tag fingerprint this artifact was built against
+    // (ADR-0066 D5): the build's snapshot identity, stored in the header and
+    // compared only at a build/person trust boundary (not on incremental load).
+    artifact.canonical_fingerprint = mCacheStore->canonicalFingerprint();
     // Persist the assert/check locations the native test runner needs. The
     // span file ids are session-local, so each one is translated back to the
     // module path and a 1-based line/column before it is written.

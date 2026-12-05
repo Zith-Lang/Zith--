@@ -393,6 +393,9 @@ struct Artifact {
     ContentFingerprint source_fingerprint;
     uint32_t public_abi_hi  = 0;
     uint32_t public_abi_lo  = 0;
+    // FNV-1a-64 fingerprint of the canonical id -> tag listing this artifact was
+    // built against (ADR-0066 D5). 0 when the artifact carried no mappings.
+    uint64_t canonical_fingerprint = 0;
     uint64_t required_features = kRequiredHirFeatures;
     uint64_t optional_features = 0;
     std::vector<std::string> strings;         // sec2 string table

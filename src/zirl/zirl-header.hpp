@@ -21,7 +21,8 @@ namespace zith::zirl {
 inline constexpr uint32_t kMagic = 0x5A49524Cu; // "ZIRL"
 // Version 20 introduced the canonical HIR compatibility header.
 // Version 22 stores binding alignment on each alloca expression.
-inline constexpr uint32_t kContainerVersion = 22;
+// Version 23 adds the canonical tag-listing fingerprint to the fixed header.
+inline constexpr uint32_t kContainerVersion = 23;
 inline constexpr uint8_t kEndianLittle   = 1;
 inline constexpr uint16_t kSectionSchemaVersion = 1;
 inline constexpr uint16_t kMetadataSectionSchemaVersion = 4;
@@ -31,7 +32,7 @@ inline constexpr uint16_t kCodeSectionSchemaVersion = 3;
 inline constexpr uint16_t kAttrsSectionSchemaVersion = 4;
 inline constexpr uint16_t kSectionFlagRequired = 1;
 inline constexpr uint16_t kKnownSectionFlags = kSectionFlagRequired;
-inline constexpr uint16_t kFixedHeaderSize = 96;
+inline constexpr uint16_t kFixedHeaderSize = 104;
 inline constexpr uint16_t kSectionEntrySize = 24;
 
 enum class SectionId : uint16_t {
@@ -72,6 +73,9 @@ struct FileHeader {
     uint32_t semantic_profile_version = 0;
     uint32_t public_abi_hi      = 0;
     uint32_t public_abi_lo      = 0;
+    // FNV-1a-64 fingerprint of the canonical id -> tag listing at build time
+    // (ADR-0066 D5). 0 when the artifact carried no canonical mappings.
+    uint64_t canonical_fingerprint = 0;
     uint32_t dep_count          = 0;
     uint32_t decl_count         = 0;
     uint32_t template_count     = 0;
@@ -83,5 +87,10 @@ struct FileHeader {
 
 [[nodiscard]] uint32_t fnv1a32(std::string_view data) noexcept;
 [[nodiscard]] uint32_t fnv1a32(const uint8_t *data, size_t len) noexcept;
+
+// 64-bit FNV-1a. Used for the canonical tag-listing fingerprint (ADR-0066 D5),
+// where 32 bits are too few to make accidental collisions implausible.
+[[nodiscard]] uint64_t fnv1a64(std::string_view data) noexcept;
+[[nodiscard]] uint64_t fnv1a64(const uint8_t *data, size_t len) noexcept;
 
 } // namespace zith::zirl
