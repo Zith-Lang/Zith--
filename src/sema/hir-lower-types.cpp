@@ -181,6 +181,10 @@ types::TypeId HirLowerModern::lowerType(sema::modern::TypeId type) {
             lowered = types_.registerNamedType(structure->name, types::TypeKind::Struct);
             types_.setDefiningModule(lowered, sema_.typeTable().definingModule(type));
             types_.setExplicitAlignment(lowered, structure->explicit_alignment);
+            // Propagate the component/pod kind so canonical identity can hash a
+            // component's fields in declaration order and distinguish it from a
+            // homonym struct (ADR-0066 D6). Layout is unchanged.
+            types_.setStructIsComponent(lowered, structure->isComponent);
             if (!structure->args.empty()) {
                 memory::DynArray<types::TypeId> lowered_args(arena_);
                 lowered_args.reserve(structure->args.size());

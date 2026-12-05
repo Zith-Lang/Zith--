@@ -325,11 +325,24 @@ TypeCanonicalId canonicalTypeId(const TypeIntern &types, TypeId type,
                            appendU64(10);
                            appendDefiningModule();
                            const auto &def = types.getStructDef(current);
+                           // A `component`/`pod` is C-compatible: its field
+                           // order is layout and therefore identity, and the
+                           // kind enters the hash so it cannot collide with a
+                           // same-named `struct` (ADR-0066 D6). An ordinary
+                           // struct keeps the size-then-name canonical order.
+                           appendU64(def.isComponent ? 1U : 0U);
                            appendName(def.name);
                            appendU64(def.explicitAlignmentBytes);
-                           for (const size_t index : canonicalFieldOrder(types, current)) {
-                               appendName(def.fields[index].name);
-                               self(self, def.fields[index].type);
+                           if (def.isComponent) {
+                               for (const auto &field : def.fields) {
+                                   appendName(field.name);
+                                   self(self, field.type);
+                               }
+                           } else {
+                               for (const size_t index : canonicalFieldOrder(types, current)) {
+                                   appendName(def.fields[index].name);
+                                   self(self, def.fields[index].type);
+                               }
                            }
                        },
                        [&](const TypeFn &t) {

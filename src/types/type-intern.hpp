@@ -33,6 +33,11 @@ struct StructDef {
     uint64_t foreignSizeBytes  = 0;
     uint64_t foreignAlignBytes = 0;
     uint32_t explicitAlignmentBytes = 0;
+    /// True for a `component` (the future `pod`). A component is C-compatible:
+    /// its field order is layout, so `canonicalTypeId` hashes its fields in
+    /// declaration order and includes the kind (ADR-0066 D6). Ordinary structs
+    /// keep the size-then-name canonical order.
+    bool isComponent = false;
 };
 
 struct EnumVariantDef {
@@ -132,6 +137,10 @@ public:
     /// Records the concrete generic arguments carried by a reified struct.
     void setTypeArgs(TypeId struct_type, std::span<const TypeId> args);
     void setExplicitAlignment(TypeId struct_type, uint32_t alignment_bytes);
+    /// Marks a named struct as a C-compatible `component`/`pod`. The flag feeds
+    /// canonical identity only (ADR-0066 D6); it does not change the emitted
+    /// layout, which already uses declaration order for every struct.
+    void setStructIsComponent(TypeId struct_type, bool is_component);
     /// Records the module that declares a named type. Non-empty first write wins.
     void setDefiningModule(TypeId type, std::string_view module);
     [[nodiscard]] std::string_view definingModuleOf(TypeId type) const;

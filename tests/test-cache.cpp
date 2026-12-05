@@ -739,6 +739,77 @@ static void test_canonical_field_order_is_shared_and_detected() {
     fs::remove_all(root);
 }
 
+// ABI-I2 (ADR-0066 D6): a `component`/`pod` is C-compatible, so its field order
+// is layout and therefore identity. Two components with the same fields in
+// different declaration orders must hash to different canonical ids, unlike an
+// ordinary struct, whose canonical order is declaration-order-insensitive.
+static void test_component_identity_uses_declaration_order() {
+    memory::Arena arena;
+    memory::StringInterner interner(arena);
+    types::TypeIntern types(arena, interner);
+    const auto resolve_namespace = [](std::string_view module_key) {
+        return std::string(module_key);
+    };
+
+    const auto i8  = types.internInt(types::IntWidth::I8);
+    const auto i32 = types.internInt(types::IntWidth::I32);
+    const auto i64 = types.internInt(types::IntWidth::I64);
+
+    const auto first = types.defineStruct("Packet");
+    types.setDefiningModule(first, "mod.alpha");
+    types.setStructIsComponent(first, true);
+    types.addField(first, "big", i64);
+    types.addField(first, "small", i8);
+    types.addField(first, "mid", i32);
+
+    memory::Arena second_arena;
+    memory::StringInterner second_interner(second_arena);
+    types::TypeIntern second_types(second_arena, second_interner);
+    const auto i8_b  = second_types.internInt(types::IntWidth::I8);
+    const auto i32_b = second_types.internInt(types::IntWidth::I32);
+    const auto i64_b = second_types.internInt(types::IntWidth::I64);
+    const auto second = second_types.defineStruct("Packet");
+    second_types.setDefiningModule(second, "mod.alpha");
+    second_types.setStructIsComponent(second, true);
+    second_types.addField(second, "small", i8_b);
+    second_types.addField(second, "mid", i32_b);
+    second_types.addField(second, "big", i64_b);
+
+    const auto canonical_first  = types::canonicalTypeId(types, first, resolve_namespace);
+    const auto canonical_second = types::canonicalTypeId(second_types, second, resolve_namespace);
+    CHECK(canonical_first != canonical_second,
+          "two components with the same fields in different orders have different canonical ids");
+
+    // The homonym ordinary struct with identical fields keeps the shared
+    // size-then-name order, so it is order-insensitive and distinct from the
+    // component (the kind is part of the hash).
+    memory::Arena struct_arena;
+    memory::StringInterner struct_interner(struct_arena);
+    types::TypeIntern struct_types(struct_arena, struct_interner);
+    const auto s_struct = struct_types.defineStruct("Packet");
+    struct_types.setDefiningModule(s_struct, "mod.alpha");
+    struct_types.addField(s_struct, "big", struct_types.internInt(types::IntWidth::I64));
+    struct_types.addField(s_struct, "small", struct_types.internInt(types::IntWidth::I8));
+    struct_types.addField(s_struct, "mid", struct_types.internInt(types::IntWidth::I32));
+    const auto canonical_struct = types::canonicalTypeId(struct_types, s_struct, resolve_namespace);
+    CHECK(canonical_struct != canonical_first,
+          "a component and a homonym struct with the same fields have different canonical ids");
+
+    memory::Arena reordered_struct_arena;
+    memory::StringInterner reordered_struct_interner(reordered_struct_arena);
+    types::TypeIntern reordered_struct_types(reordered_struct_arena, reordered_struct_interner);
+    const auto s_reordered = reordered_struct_types.defineStruct("Packet");
+    reordered_struct_types.setDefiningModule(s_reordered, "mod.alpha");
+    reordered_struct_types.addField(s_reordered, "small",
+                                    reordered_struct_types.internInt(types::IntWidth::I8));
+    reordered_struct_types.addField(s_reordered, "mid",
+                                    reordered_struct_types.internInt(types::IntWidth::I32));
+    reordered_struct_types.addField(s_reordered, "big",
+                                    reordered_struct_types.internInt(types::IntWidth::I64));
+    CHECK(types::canonicalTypeId(reordered_struct_types, s_reordered, resolve_namespace) ==
+              canonical_struct,
+          "an ordinary struct stays order-insensitive even when a homonym component exists");
+}
 
 static void test_variadic_slice_param_round_trip() {
     auto original = makeMinimalArtifact("/test/variadic.zithm", "main");
@@ -1829,6 +1900,7 @@ static void test_cache() {
     test_canonical_registry_reports_actionable_divergence();
     test_bare_opaque_canonical_divergence_rejects_hydration();
     test_canonical_field_order_is_shared_and_detected();
+    test_component_identity_uses_declaration_order();
     test_zero_abi_dependency_skips_validation();
     test_dep_abi_validation();
     test_manifest_load_skips_malformed_record();

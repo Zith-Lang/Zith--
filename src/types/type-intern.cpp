@@ -443,6 +443,10 @@ void TypeIntern::setExplicitAlignment(const TypeId struct_type, const uint32_t a
     getStructDef(struct_type).explicitAlignmentBytes = alignment_bytes;
 }
 
+void TypeIntern::setStructIsComponent(const TypeId struct_type, const bool is_component) {
+    getStructDef(struct_type).isComponent = is_component;
+}
+
 void TypeIntern::setDefiningModule(TypeId type, std::string_view module) {
     if (module.empty())
         return;
