@@ -20,6 +20,22 @@
 namespace zith::sema {
 namespace modern {
 
+namespace {
+
+/// Lowercase zero-padded 16-digit hex spelling of one 64-bit word of a
+/// canonical type id (ADR-0066 D1, provisional two-word layout).
+std::string hexWord(uint64_t value) {
+    static constexpr std::string_view digits = "0123456789abcdef";
+    std::string out(16U, '0');
+    for (size_t index = 0; index < 16U; ++index) {
+        out[15U - index] = digits[value & 0xFU];
+        value >>= 4U;
+    }
+    return out;
+}
+
+} // namespace
+
 HirLowerModern::HirLowerModern(memory::Arena &arena, diagnostics::DiagnosticEngine &diags,
                                const session::CompilationSnapshot &snapshot, SemaPipeline &sema,
                                const symbols::SymbolTable &symbols, types::TypeIntern &types,
@@ -560,14 +576,11 @@ bool HirLowerModern::predeclareFunctions() {
             std::string fn_name = decl.externalSymbol.empty() ? decl.name : decl.externalSymbol;
             if (!decl.isExtern && decl.name != "main") {
                 if (decl.externalSymbol.empty()) {
-                    const auto name_space = moduleNamespace(module.key, snapshot_.cacheKey());
-                    std::string qualified;
-                    if (!name_space.empty())
-                        qualified = name_space + ".";
-                    if (!decl.ownerName.empty())
-                        qualified += decl.ownerName + ".";
-                    if (!decl.parentName.empty())
-                        qualified += decl.parentName + "$local.";
+                    // An explicit trait-implementation method is qualified by
+                    // the trait's defining module and name, so `implement S as
+                    // A { fn v }` and `implement S as B { fn v }` stay distinct
+                    // (ADR-0066 D1, C2).
+                    std::string qualified = functionQualifierPrefix(module.key, decl);
                     qualified += decl.name;
                     qualified += frontend::functionSignature(*module.frontend, decl);
                     fn_name = std::move(qualified);
@@ -699,8 +712,17 @@ void HirLowerModern::predeclareInstantiation(session::ModuleKey module_key,
         return;
 
     const bool has_external_symbol = !decl->externalSymbol.empty();
-    auto &hir_fn =
-        hir_.addFn(interner_.intern(has_external_symbol ? decl->externalSymbol : instance.mangled));
+    // The symbol builder lowers concrete argument types and reads their
+    // canonical ids, so it needs the instance's module as the current type
+    // context (defining modules, generic-parameter origin resolution).
+    const auto *saved_module     = current_module_;
+    const auto saved_type_module = types_.currentModule();
+    current_module_              = module;
+    types_.setCurrentModule(module_key);
+
+    const std::string symbol =
+        has_external_symbol ? decl->externalSymbol : genericInstanceSymbol(module_key, *decl, instance);
+    auto &hir_fn = hir_.addFn(interner_.intern(symbol));
     hir_fn.fnSpan     = memory::Span{0, decl->span.start, decl->span.end};
     hir_fn.isVariadic = decl->isVariadic;
     hir_fn.isState    = decl->functionKind == frontend::FunctionKind::State;
@@ -713,15 +735,11 @@ void HirLowerModern::predeclareInstantiation(session::ModuleKey module_key,
     const auto *template_fn   = sema_.typeTable().function(template_type);
     const auto *instantiation = sema_.instantiations();
     const auto instance_type  = template_fn != nullptr && instantiation != nullptr
-                                    ? instantiation->substituteFunction(*template_fn, instance.args)
+                                    ? instantiation->substituteFunctionSplit(*template_fn,
+                                                                             instance.substitution())
                                     : kInvalidTypeId;
     const auto *fn            = sema_.typeTable().function(instance_type);
     if (fn != nullptr) {
-        const auto *saved_module     = current_module_;
-        const auto saved_type_module = types_.currentModule();
-        current_module_              = module;
-        types_.setCurrentModule(module_key);
-
         hir_fn.return_type = lowerType(fn->result);
         if (hir_fn.isState) {
             hir_fn.machineId         = module_sema->stateMachineIdOf(*decl);
@@ -733,10 +751,10 @@ void HirLowerModern::predeclareInstantiation(session::ModuleKey module_key,
             hir_fn.params.push(lowerType(fn->params[index]));
             hir_fn.param_names.push(interner_.intern(decl->parameters[index].name));
         }
-
-        current_module_ = saved_module;
-        types_.setCurrentModule(saved_type_module);
     }
+
+    current_module_ = saved_module;
+    types_.setCurrentModule(saved_type_module);
 
     const auto key = internFunctionKey(interner_, module_key, instance.decl);
     // The first lowered concrete symbol for a generic decl is the canonical
@@ -749,12 +767,108 @@ void HirLowerModern::predeclareInstantiation(session::ModuleKey module_key,
                           hir_.getFnCount() - 1U});
 }
 
+std::string HirLowerModern::traitDefiningNamespace(session::ModuleKey module_key,
+                                                   const frontend::Declaration &decl) const {
+    // An explicit trait implementation is `implement Owner as Trait { fn m }`:
+    // the method carries the owner name and a distinct trait name. A trait's own
+    // method (`trait A { fn m }`) has owner == trait and is already qualified by
+    // `A`, so it needs no extra trait qualifier.
+    if (decl.traitName.empty() || decl.ownerName.empty() || decl.traitName == decl.ownerName)
+        return {};
+    const auto find_trait_namespace = [&](const session::ModuleArtifact &module) {
+        for (const auto &candidate : module.frontend->declarations()) {
+            if (candidate.name != decl.traitName)
+                continue;
+            if (candidate.kind != frontend::DeclKind::Trait &&
+                candidate.kind != frontend::DeclKind::Interface)
+                continue;
+            return moduleNamespace(module.key, snapshot_.cacheKey());
+        }
+        return std::string{};
+    };
+    // Prefer the method's own module: a local trait is the common case and its
+    // namespace is the module the method is written in.
+    if (const auto *module = snapshot_.findModule(module_key); module != nullptr)
+        if (std::string local = find_trait_namespace(*module); !local.empty())
+            return local;
+    for (const auto &module_ptr : snapshot_.modules()) {
+        if (module_ptr->key == module_key || module_ptr->frontend == nullptr)
+            continue;
+        if (std::string other = find_trait_namespace(*module_ptr); !other.empty())
+            return other;
+    }
+    return {};
+}
+
+std::string HirLowerModern::functionQualifierPrefix(session::ModuleKey module_key,
+                                                    const frontend::Declaration &decl) const {
+    std::string qualified;
+    const auto name_space = moduleNamespace(module_key, snapshot_.cacheKey());
+    if (!name_space.empty())
+        qualified = name_space + ".";
+    // The owner distinguishes impls of the same method for different owners
+    // (`implement i32 as ParseInput` vs `implement bool as ParseInput`).
+    if (!decl.ownerName.empty())
+        qualified += decl.ownerName + ".";
+    // An explicit trait-implementation method also carries the trait's defining
+    // module and name, so two impls of the same method name for the same owner
+    // stay distinct (`implement S as A` vs `implement S as B`, ADR-0066 D1, C2).
+    // The trait namespace is added only when it differs from the owner's module,
+    // so a same-module trait does not repeat the module namespace.
+    if (const std::string trait_namespace = traitDefiningNamespace(module_key, decl);
+        !trait_namespace.empty()) {
+        if (trait_namespace != name_space)
+            qualified += trait_namespace + ".";
+        qualified += decl.traitName + ".";
+    }
+    if (!decl.parentName.empty())
+        qualified += decl.parentName + "$local.";
+    return qualified;
+}
+
+std::string HirLowerModern::genericInstanceSymbol(session::ModuleKey module_key,
+                                                  const frontend::Declaration &decl,
+                                                  const comptime::InstantiationInstance &instance) {
+    // Non-generic functions keep their existing linkage; this builder only
+    // spells a concrete generic instance (ADR-0066 D1).
+    std::string symbol = functionQualifierPrefix(module_key, decl);
+    symbol += decl.name;
+    // Signature context from the template's declared parameter types (the
+    // implicit `self` is written `*Owner` and the return type is excluded). It
+    // distinguishes overloads sharing a name and owner.
+    symbol += frontend::functionSignature(*snapshot_.findModule(module_key)->frontend, decl);
+
+    // Concrete arguments: owner arguments first, then the function's own. Each
+    // is the two 64-bit words of its 128-bit canonical type id in hex.
+    const auto append_args = [&](const std::vector<sema::modern::TypeId> &args) {
+        for (const auto arg : args) {
+            const auto sema_type = sema_.typeTable().canonical(arg);
+            const types::TypeId lowered = lowerType(sema_type);
+            const types::TypeCanonicalId id = canonicalTypeId(lowered);
+            symbol += "@";
+            symbol += hexWord(id.hi);
+            symbol += ":";
+            symbol += hexWord(id.lo);
+        }
+    };
+    append_args(instance.owner_args);
+    append_args(instance.method_args);
+    return symbol;
+}
+
 std::vector<sema::modern::TypeId>
 HirLowerModern::concreteInstanceArgs(const comptime::InstantiationInstance &instance) const {
     const auto *instantiations = sema_.instantiations();
     if (instantiations == nullptr || current_instance_ == nullptr)
         return instance.args;
     return instantiations->substituteArgs(instance.args, current_instance_->args);
+}
+
+sema::modern::TypeId
+HirLowerModern::substituteCurrentInstance(const sema::modern::TypeId type) const {
+    if (current_instantiation_ == nullptr || current_instance_ == nullptr)
+        return type;
+    return current_instantiation_->substituteTypeSplit(type, current_instance_->substitution());
 }
 
 hir::HirFunctionId
@@ -805,10 +919,7 @@ bool HirLowerModern::lowerFunctionBody(FunctionInfo &info) {
             // instance body must coerce against the reified result (`?i64`),
             // otherwise optional-return wrapping never fires and the bare
             // value fails IR verification against the aggregate return type.
-            current_fn_return_sema_type_ =
-                current_instantiation_ != nullptr && current_instance_ != nullptr
-                    ? current_instantiation_->substituteType(fn->result, current_instance_->args)
-                    : fn->result;
+            current_fn_return_sema_type_ = substituteCurrentInstance(fn->result);
     }
     info_decl_parent_scope_ = info.decl != nullptr ? info.decl->parentScope : frontend::ScopeId{};
     current_fn_is_state_ =

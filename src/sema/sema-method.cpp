@@ -1049,7 +1049,7 @@ TypeId PerModuleSema::resolveStructMethodCall(const frontend::Expression &call,
             owner_template = findOwnerTemplate(method_sema->snapshot);
         const size_t call_generic_degree = method_decl->genericParams.size();
         const size_t owner_generic_count =
-            owner_template != nullptr ? owner_template->genericParams.size() : call_generic_degree;
+            owner_template != nullptr ? owner_template->genericParams.size() : 0U;
         std::vector<TypeId> inherited_args;
         if (owner_template != nullptr) {
             if (const auto *owner_ut = type_table.union_type(pointee)) {
@@ -1120,16 +1120,22 @@ TypeId PerModuleSema::resolveStructMethodCall(const frontend::Expression &call,
         }
         const bool inherited_resolved =
             !inherited_args.empty() && inherited_args.size() == owner_generic_count &&
-            owner_generic_count == call_generic_degree && all_inherited_valid;
+            all_inherited_valid;
+
+        const bool owner_known = owner_generic_count == 0U || inherited_resolved;
+        // The method's own generic parameters are inferred separately from the
+        // owner's. A method that declares no `<...>` inherits the owner's
+        // parameters and has none of its own (ADR-0066 D1).
+        const size_t method_generic_count =
+            method_decl->inheritsOwnerGenericParams ? 0U : method_decl->genericParams.size();
 
         std::vector<TypeId> argument_types;
-        if (has_receiver_entry) {
+        if (has_receiver_entry && !owner_known) {
             const TypeId self_type =
                 method_decl->parameters.front().type
                     ? methodSelfParamType(method_decl->parameters.front())
                     : (is_pointer ? base_type : type_table.internPointer(pointee));
-            if (!inherited_resolved)
-                argument_types.push_back(self_type);
+            argument_types.push_back(self_type);
         }
         size_t explicit_argument_index = 0U;
         for (size_t index = has_receiver_entry ? 1U : 0U;
@@ -1160,15 +1166,47 @@ TypeId PerModuleSema::resolveStructMethodCall(const frontend::Expression &call,
         std::vector<TypeId> inferred_args;
         comptime::GenericResolveStatus resolved = comptime::GenericResolveStatus::CannotInfer;
         if (method_fn != nullptr) {
-            resolved = inherited_resolved ? comptime::GenericResolveStatus::Ok
-                       : instantiations != nullptr
-                           ? instantiations->resolveArgs(
-                                 *method_fn, call_generic_degree, method_decl->id.value,
-                                 explicit_types, argument_types, expected_result, {}, inferred_args)
-                           : comptime::GenericResolveStatus::CannotInfer;
+            if (owner_known && method_generic_count == 0U) {
+                // The owner's arguments are the whole instance (a method that
+                // inherits the owner's parameters), or the method has none.
+                resolved = comptime::GenericResolveStatus::Ok;
+            } else if (owner_known && instantiations != nullptr) {
+                // Substitute the owner's concrete arguments into the declared
+                // signature, then infer only the method's own parameters from
+                // the explicit call arguments and the expected result.
+                const std::vector<TypeId> owner_list =
+                    owner_generic_count == 0U ? std::vector<TypeId>{} : inherited_args;
+                const auto *owner_template_ptr = owner_template;
+                const auto substitute_owner = [&](TypeId type) {
+                    if (owner_template_ptr == nullptr || owner_list.empty())
+                        return type;
+                    const comptime::GenericSubstitution subst{
+                        owner_template_ptr->id.value, &owner_list, &owner_list};
+                    return instantiations->substituteTypeSplit(type, subst);
+                };
+                std::vector<TypeId> declared_types;
+                declared_types.reserve(method_fn->params.size());
+                for (size_t index = 0; index < method_fn->params.size(); ++index) {
+                    if (has_receiver_entry && index == 0U)
+                        continue; // `self` is not part of the method's inference.
+                    declared_types.push_back(substitute_owner(method_fn->params[index]));
+                }
+                std::vector<TypeId> explicit_method_types;
+                explicit_method_types.reserve(explicit_types.size());
+                for (const TypeId type : explicit_types)
+                    explicit_method_types.push_back(type);
+                resolved = instantiations->resolveMethodArgs(
+                    method_generic_count, method_decl->id.value, declared_types, argument_types,
+                    substitute_owner(method_fn->result), expected_result, explicit_method_types,
+                    inferred_args);
+            } else if (instantiations != nullptr) {
+                resolved = instantiations->resolveArgs(
+                    *method_fn, call_generic_degree, method_decl->id.value, explicit_types,
+                    argument_types, expected_result, {}, inferred_args);
+            }
         }
-        if (inherited_resolved)
-            inferred_args = inherited_args;
+        if (owner_known && method_generic_count == 0U)
+            inferred_args.clear();
         currentDeclId_       = saved_decl_id;
         currentFunctionKind_ = saved_kind;
         switch (resolved) {
@@ -1213,18 +1251,30 @@ TypeId PerModuleSema::resolveStructMethodCall(const frontend::Expression &call,
         }
 
         if (method_fn != nullptr) {
+            comptime::GenericInstantiationPass::InstanceArgs instance_args;
+            instance_args.owner_decl = owner_generic_count > 0U && owner_template != nullptr
+                                           ? owner_template->id.value
+                                           : 0U;
+            instance_args.owner_args =
+                owner_generic_count > 0U ? inherited_args : std::vector<TypeId>{};
+            instance_args.method_args = inferred_args;
             const size_t instance_index =
                 instantiations != nullptr
                     ? instantiations->bindCall(module, callee.id, method_module, method_decl->id,
-                                               inferred_args)
+                                               std::move(instance_args))
                     : ~size_t{0};
             if (instance_index == ~size_t{0}) {
                 report(call.span, "too many generic instantiations",
                        diagnostics::err::GenericExplosion);
                 return error_type;
             }
-            const TypeId instance_type =
-                instantiations->substituteFunction(*method_fn, inferred_args);
+            const auto &bound_instance = *instantiations->at(instance_index);
+            const auto subst           = bound_instance.substitution();
+            auto &instance_params      = type_table.makeTypeStorage();
+            for (const TypeId param : method_fn->params)
+                instance_params.push(instantiations->substituteTypeSplit(param, subst));
+            const TypeId instance_type = type_table.internFunction(
+                instance_params, instantiations->substituteTypeSplit(method_fn->result, subst));
             setExprType(callee.id, instance_type);
             setResolvedCallTarget(callee.id, method_module, method_decl->id);
             const auto *instance_fn_for_plan = type_table.function(instance_type);

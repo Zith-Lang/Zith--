@@ -615,13 +615,14 @@ TypeId PerModuleSema::inferCall(frontend::ExprId id, TypeId expected_result) {
             checkGenericConstraints(*generic_decl, args, expr.span);
 
         const size_t instance_index =
-            instantiations->bindCall(module, callee.id, target_module, decl_id, args);
+            instantiations->bindCall(module, callee.id, target_module, decl_id,
+                                     {0U, {}, args});
         if (instance_index == ~size_t{0}) {
             report(expr.span, "too many generic instantiations",
                    diagnostics::err::GenericExplosion);
             return error_type;
         }
-        const TypeId instance_type           = instantiations->substituteFunction(*fn, args);
+        const TypeId instance_type = instantiations->substituteFunction(*fn, args);
         const auto *instance_fn              = type_table.function(instance_type);
         const VariadicCallPlan instance_plan = makeVariadicCallPlan(
             expr.span, expr.operands, instance_fn, is_variadic_slice, slice_index,

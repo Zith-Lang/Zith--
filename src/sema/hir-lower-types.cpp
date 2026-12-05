@@ -428,9 +428,8 @@ sema::modern::TypeId HirLowerModern::lowerTypeExprConcrete(frontend::TypeExprId 
                 lowered = findGenericParam(*current_fn_decl_);
         }
     }
-    if (lowered && current_instantiation_ != nullptr && current_instance_ != nullptr) {
-        lowered = current_instantiation_->substituteType(lowered, current_instance_->args);
-    }
+    if (lowered && current_instantiation_ != nullptr && current_instance_ != nullptr)
+        lowered = substituteCurrentInstance(lowered);
     return lowered;
 }
 
@@ -531,10 +530,7 @@ types::TypeId HirLowerModern::typeOfExpr(frontend::ExprId id) {
     const auto *type = current_types_->exprTypes.get(id.value);
     if (type == nullptr)
         return types::kErrorType;
-    const sema::modern::TypeId sema_type =
-        current_instantiation_ != nullptr && current_instance_ != nullptr
-            ? current_instantiation_->substituteType(*type, current_instance_->args)
-            : *type;
+    const sema::modern::TypeId sema_type = substituteCurrentInstance(*type);
     return lowerType(sema_type);
 }
 
@@ -544,10 +540,7 @@ types::TypeId HirLowerModern::typeOfLocal(frontend::LocalId id) {
     const auto *type = current_types_->localTypes.get(id.value);
     if (type == nullptr)
         return types::kErrorType;
-    const sema::modern::TypeId sema_type =
-        current_instantiation_ != nullptr && current_instance_ != nullptr
-            ? current_instantiation_->substituteType(*type, current_instance_->args)
-            : *type;
+    const sema::modern::TypeId sema_type = substituteCurrentInstance(*type);
     return lowerType(sema_type);
 }
 
@@ -557,9 +550,7 @@ sema::modern::TypeId HirLowerModern::semaTypeOfLocal(frontend::LocalId id) {
     const auto *type = current_types_->localTypes.get(id.value);
     if (type == nullptr)
         return kInvalidTypeId;
-    return current_instantiation_ != nullptr && current_instance_ != nullptr
-               ? current_instantiation_->substituteType(*type, current_instance_->args)
-               : *type;
+    return substituteCurrentInstance(*type);
 }
 
 sema::modern::TypeId HirLowerModern::semaTypeOfExpr(frontend::ExprId id) {
@@ -568,9 +559,7 @@ sema::modern::TypeId HirLowerModern::semaTypeOfExpr(frontend::ExprId id) {
     const auto *sema_id_ptr = current_types_->exprTypes.get(id.value);
     if (!sema_id_ptr)
         return kInvalidTypeId;
-    return current_instantiation_ != nullptr && current_instance_ != nullptr
-               ? current_instantiation_->substituteType(*sema_id_ptr, current_instance_->args)
-               : *sema_id_ptr;
+    return substituteCurrentInstance(*sema_id_ptr);
 }
 
 types::TypeCanonicalId HirLowerModern::canonicalTypeId(types::TypeId type) const {

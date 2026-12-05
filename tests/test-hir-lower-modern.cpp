@@ -70,6 +70,26 @@ std::string_view sourceName(std::string_view linkage_name) {
     return linkage_name;
 }
 
+/// True when a linkage name spells a concrete generic instance: it carries at
+/// least one canonical-id argument, written `@<16 hex>:<16 hex>` (ADR-0066 D1).
+bool isGenericInstanceName(std::string_view linkage_name) {
+    const auto at = linkage_name.find('@');
+    if (at == std::string_view::npos || at + 34U > linkage_name.size())
+        return false;
+    const auto is_hex = [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    };
+    for (size_t i = at + 1U; i < at + 17U; ++i)
+        if (!is_hex(linkage_name[i]))
+            return false;
+    if (linkage_name[at + 17U] != ':')
+        return false;
+    for (size_t i = at + 18U; i < at + 34U; ++i)
+        if (!is_hex(linkage_name[i]))
+            return false;
+    return true;
+}
+
 const hir::HirFunction *findFunction(const hir::HirModule &hir, memory::StringInterner &interner,
                                      std::string_view name) {
     for (size_t i = 0; i < hir.getFnCount(); ++i) {
@@ -1830,7 +1850,7 @@ void test_generic_function_lowers_to_concrete_instances() {
     CHECK(resolved != hir::kInvalidHirFunction,
           "at least one generic call resolves to the instance");
 
-    const auto *identity = findFunction(hir, session.interner(), "identity<i32>");
+    const auto *identity = findFunction(hir, session.interner(), "identity");
     CHECK(identity != nullptr,
           "the generic function is monomorphized into an identity<i32> instance");
     if (identity != nullptr) {
@@ -2014,7 +2034,7 @@ void test_interface_method_bound_lower_to_hir() {
     CHECK(session.runTo(session::Stage::HirLowered),
           "interface method in a generic bound lowers to HIR");
     const auto &hir       = session.hirModule();
-    const auto *transform = findFunction(hir, session.interner(), "transform<Point>");
+    const auto *transform = findFunction(hir, session.interner(), "transform");
     CHECK(transform != nullptr, "generic transform instance is present");
     bool calls_point_getx = false;
     for (size_t index = 0; index < hir.exprCount(); ++index) {
@@ -2616,7 +2636,7 @@ void test_generic_instance_deduplication() {
     for (size_t i = 0; i < session.hirModule().getFnCount(); ++i) {
         const auto &fn  = session.hirModule().getFn(i);
         const auto name = internedName(session.interner(), fn.name);
-        if (name.find("same<i32>") != std::string_view::npos)
+        if (sourceName(name) == "same" && isGenericInstanceName(name))
             ++same_count;
     }
     CHECK_EQ(same_count, 1u, "the same concrete instance appears only once in HIR");
@@ -2769,22 +2789,20 @@ void test_distinct_generic_instances_have_distinct_symbols() {
           "two generic instances with different type arguments lower to HIR");
 
     const auto &hir           = session.hirModule();
-    size_t pick_i32           = 0;
-    size_t pick_f64           = 0;
+    size_t pick_instances     = 0;
     hir::HirFunctionId first_function  = hir::kInvalidHirFunction;
     hir::HirFunctionId second_function = hir::kInvalidHirFunction;
     for (size_t i = 0; i < hir.getFnCount(); ++i) {
         const auto name = internedName(session.interner(), hir.getFn(i).name);
-        if (name.find("pick<i32>") != std::string_view::npos) {
-            ++pick_i32;
+        if (sourceName(name) != "pick" || !isGenericInstanceName(name))
+            continue;
+        ++pick_instances;
+        if (first_function == hir::kInvalidHirFunction)
             first_function = static_cast<hir::HirFunctionId>(i);
-        } else if (name.find("pick<f64>") != std::string_view::npos) {
-            ++pick_f64;
+        else
             second_function = static_cast<hir::HirFunctionId>(i);
-        }
     }
-    CHECK_EQ(pick_i32, 1u, "one pick<i32> instance is lowered");
-    CHECK_EQ(pick_f64, 1u, "one pick<f64> instance is lowered");
+    CHECK_EQ(pick_instances, 2u, "one pick<i32> and one pick<f64> instance are lowered");
     CHECK(first_function != hir::kInvalidHirFunction &&
               second_function != hir::kInvalidHirFunction &&
               first_function != second_function,

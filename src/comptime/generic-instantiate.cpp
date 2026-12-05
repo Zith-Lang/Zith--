@@ -139,6 +139,18 @@ uint64_t GenericInstantiationPass::callKey(const session::ModuleKey &module,
 }
 
 GenericResolveStatus
+GenericInstantiationPass::resolveMethodArgs(
+    const size_t method_degree, const uint32_t method_decl_id,
+    const std::vector<sema::modern::TypeId> &declared_types,
+    const std::vector<sema::modern::TypeId> &argument_types,
+    const sema::modern::TypeId declared_result, const sema::modern::TypeId expected_result,
+    const std::vector<sema::modern::TypeId> &explicit_args,
+    std::vector<sema::modern::TypeId> &out_args) const {
+    return resolveTypes(method_degree, method_decl_id, explicit_args, declared_types,
+                        argument_types, true, declared_result, expected_result, {}, out_args);
+}
+
+GenericResolveStatus
 GenericInstantiationPass::resolveArgs(const sema::modern::FunctionType &fn, const size_t degree,
                                       const uint32_t decl_id,
                                       const std::vector<sema::modern::TypeId> &explicit_args,
@@ -662,8 +674,7 @@ GenericInstantiationPass::resolveTypes(const size_t degree, const uint32_t decl_
 
 size_t GenericInstantiationPass::bindCall(const session::ModuleKey &module, frontend::ExprId callee,
                                           const session::ModuleKey &target_module,
-                                          frontend::DeclId decl,
-                                          std::vector<sema::modern::TypeId> args) {
+                                          frontend::DeclId decl, InstanceArgs args) {
     const size_t index = ensureInstance(target_module, decl, std::move(args));
     if (index == ~size_t{0})
         return index;
@@ -673,21 +684,30 @@ size_t GenericInstantiationPass::bindCall(const session::ModuleKey &module, fron
 }
 
 size_t GenericInstantiationPass::ensureInstance(const session::ModuleKey &target_module,
-                                                frontend::DeclId decl,
-                                                std::vector<sema::modern::TypeId> args) {
+                                                frontend::DeclId decl, InstanceArgs args) {
     for (size_t i = 0; i < instances_.size(); ++i) {
         const auto &existing = instances_[i];
-        if (existing.module == target_module && existing.decl == decl && existing.args == args) {
+        if (existing.module == target_module && existing.decl == decl &&
+            existing.owner_decl == args.owner_decl && existing.owner_args == args.owner_args &&
+            existing.method_args == args.method_args) {
             return i;
         }
     }
     if (instances_.size() >= kMaxInstances)
         return ~size_t{0};
     InstantiationInstance instance;
-    instance.module  = target_module;
-    instance.decl    = decl;
-    instance.args    = std::move(args);
-    instance.mangled = mangledName(target_module, decl, instance.args);
+    instance.module     = target_module;
+    instance.decl       = decl;
+    instance.owner_decl = args.owner_decl;
+    instance.owner_args = std::move(args.owner_args);
+    instance.method_args = std::move(args.method_args);
+    // The combined list is the instance identity: owner arguments first, then
+    // the function's own arguments (ADR-0066 D1).
+    instance.args.reserve(instance.owner_args.size() + instance.method_args.size());
+    instance.args.insert(instance.args.end(), instance.owner_args.begin(),
+                         instance.owner_args.end());
+    instance.args.insert(instance.args.end(), instance.method_args.begin(),
+                         instance.method_args.end());
     instances_.push_back(std::move(instance));
     return instances_.size() - 1U;
 }
@@ -695,19 +715,47 @@ size_t GenericInstantiationPass::ensureInstance(const session::ModuleKey &target
 sema::modern::TypeId
 GenericInstantiationPass::substituteType(const sema::modern::TypeId type,
                                          const std::vector<sema::modern::TypeId> &args) const {
+    // A single combined list is treated as the method list: this preserves the
+    // legacy behavior for callers that have no owner/method split (free generic
+    // functions, type-expression substitution, nested-argument substitution).
+    const GenericSubstitution subst{0U, nullptr, &args};
+    return substituteTypeSplit(type, subst);
+}
+
+sema::modern::TypeId
+GenericInstantiationPass::substituteTypeSplit(const sema::modern::TypeId type,
+                                              const GenericSubstitution &subst) const {
     if (!type)
         return type;
+
+    const auto recurse = [&](sema::modern::TypeId inner) {
+        return substituteTypeSplit(inner, subst);
+    };
+    // The combined order is owner args followed by method args, matching the
+    // instance's `args` list. Used for concrete-name spelling (diagnostics and
+    // cache only, never the symbol).
+    const std::vector<sema::modern::TypeId> combined = [&]() {
+        std::vector<sema::modern::TypeId> merged;
+        if (subst.owner_args != nullptr) {
+            merged.reserve(subst.owner_args->size() +
+                           (subst.method_args != nullptr ? subst.method_args->size() : 0U));
+            merged.insert(merged.end(), subst.owner_args->begin(), subst.owner_args->end());
+        }
+        if (subst.method_args != nullptr)
+            merged.insert(merged.end(), subst.method_args->begin(), subst.method_args->end());
+        return merged;
+    }();
 
     // Preserve memory qualifiers while substituting their inner type. The
     // switch below intentionally reaches the bare entry after peeling aliases
     // and nominals that may hide a generic parameter.
     if (const auto *qualified = type_table_.qualified(type))
-        return type_table_.internQualified(substituteType(qualified->inner, args),
-                                           qualified->ownership, qualified->isMut);
+        return type_table_.internQualified(recurse(qualified->inner), qualified->ownership,
+                                           qualified->isMut);
     if (const auto *alias = type_table_.alias(type)) {
         if (const auto named = type_table_.namedTypeName(type); !named.empty()) {
-            const sema::modern::TypeId substituted = substituteType(alias->target, args);
-            const std::string concrete             = concreteTypeName(named, args, type_table_);
+            const sema::modern::TypeId substituted = recurse(alias->target);
+            const std::string concrete             = concreteTypeName(named, combined, type_table_);
             const sema::modern::TypeId existing    = type_table_.lookupNamed(concrete);
             if (existing)
                 return sema::modern::TypeId{existing};
@@ -716,12 +764,12 @@ GenericInstantiationPass::substituteType(const sema::modern::TypeId type,
             type_table_.registerNamed(concrete, reified);
             return reified;
         }
-        return type_table_.internAlias(substituteType(alias->target, args));
+        return type_table_.internAlias(recurse(alias->target));
     }
     if (const auto *nominal = type_table_.nominal(type)) {
         if (const auto named = type_table_.namedTypeName(type); !named.empty()) {
-            const sema::modern::TypeId substituted = substituteType(nominal->target, args);
-            const std::string concrete             = concreteTypeName(named, args, type_table_);
+            const sema::modern::TypeId substituted = recurse(nominal->target);
+            const std::string concrete             = concreteTypeName(named, combined, type_table_);
             const sema::modern::TypeId existing    = type_table_.lookupNamed(concrete);
             if (existing)
                 return sema::modern::TypeId{existing};
@@ -730,40 +778,45 @@ GenericInstantiationPass::substituteType(const sema::modern::TypeId type,
             type_table_.registerNamed(concrete, reified);
             return reified;
         }
-        return type_table_.internNominal(nominal->name, substituteType(nominal->target, args));
+        return type_table_.internNominal(nominal->name, recurse(nominal->target));
     }
 
     const sema::modern::TypeId resolved = type_table_.stripQualifiers(type);
     uint32_t origin_decl                = 0;
     uint32_t origin_index               = 0;
     type_table_.genericParamOrigin(resolved, &origin_decl, &origin_index);
-    if (origin_decl != 0 && origin_index < args.size())
-        return args[origin_index];
+    if (origin_decl != 0) {
+        const std::vector<sema::modern::TypeId> *list =
+            (subst.owner_args != nullptr && origin_decl == subst.owner_decl) ? subst.owner_args
+                                                                             : subst.method_args;
+        if (list != nullptr && origin_index < list->size())
+            return (*list)[origin_index];
+    }
 
     switch (type_table_.kindOf(resolved)) {
     case sema::modern::TypeKind::Pointer:
         if (const auto *ptr = type_table_.pointer(resolved))
-            return type_table_.internPointer(substituteType(ptr->pointee, args));
+            return type_table_.internPointer(recurse(ptr->pointee));
         break;
     case sema::modern::TypeKind::Optional:
         if (const auto *opt = type_table_.optional(resolved))
-            return type_table_.internOptional(substituteType(opt->inner, args));
+            return type_table_.internOptional(recurse(opt->inner));
         break;
     case sema::modern::TypeKind::Array:
         if (const auto *array = type_table_.array(resolved))
-            return type_table_.internArray(substituteType(array->element, args), array->size);
+            return type_table_.internArray(recurse(array->element), array->size);
         break;
     case sema::modern::TypeKind::Slice:
         if (const auto *slice = type_table_.slice(resolved))
-            return type_table_.internSlice(substituteType(slice->element, args));
+            return type_table_.internSlice(recurse(slice->element));
         break;
     case sema::modern::TypeKind::Function: {
         const auto *fn = type_table_.function(resolved);
         if (fn != nullptr) {
             auto &params = type_table_.makeTypeStorage();
             for (const auto param : fn->params)
-                params.push(substituteType(param, args));
-            return type_table_.internFunction(params, substituteType(fn->result, args));
+                params.push(recurse(param));
+            return type_table_.internFunction(params, recurse(fn->result));
         }
         break;
     }
@@ -771,7 +824,7 @@ GenericInstantiationPass::substituteType(const sema::modern::TypeId type,
         if (const auto *sum = type_table_.sum(resolved)) {
             auto &members = type_table_.makeTypeStorage();
             for (const auto member : sum->members)
-                members.push(substituteType(member, args));
+                members.push(recurse(member));
             return type_table_.internSum(members);
         }
         break;
@@ -781,7 +834,7 @@ GenericInstantiationPass::substituteType(const sema::modern::TypeId type,
             auto &fields = type_table_.makeTypeStorage();
             auto &meta   = type_table_.makeFieldMetaStorage();
             for (const auto field : st->fields)
-                fields.push(substituteType(field, args));
+                fields.push(recurse(field));
             if (st->field_meta.size() >= fields.size()) {
                 for (size_t field_index = 0; field_index < fields.size(); ++field_index)
                     meta.push(sema::modern::FieldMeta{st->field_meta[field_index].visibility,
@@ -789,12 +842,12 @@ GenericInstantiationPass::substituteType(const sema::modern::TypeId type,
                                                       st->field_meta[field_index].owner});
             }
             const std::string_view base = baseTypeName(st->name);
-            const std::string concrete  = concreteTypeName(base, args, type_table_);
+            const std::string concrete  = concreteTypeName(base, combined, type_table_);
             if (const sema::modern::TypeId existing =
-                    type_table_.lookupReifiedStruct(concrete, args))
+                    type_table_.lookupReifiedStruct(concrete, combined))
                 return existing;
             const sema::modern::TypeId reified =
-                type_table_.internStruct(concrete, fields, &st->field_names, &meta, &args,
+                type_table_.internStruct(concrete, fields, &st->field_names, &meta, &combined,
                                          st->explicit_alignment, st->isComponent);
             type_table_.setDefiningModule(reified, type_table_.definingModule(resolved));
             type_table_.registerNamed(concrete, reified);
@@ -805,7 +858,7 @@ GenericInstantiationPass::substituteType(const sema::modern::TypeId type,
     case sema::modern::TypeKind::Enum: {
         if (const auto *et = type_table_.enum_type(resolved)) {
             const std::string concrete =
-                concreteTypeName(baseTypeName(et->name), args, type_table_);
+                concreteTypeName(baseTypeName(et->name), combined, type_table_);
             if (const sema::modern::TypeId existing = type_table_.lookupNamed(concrete))
                 return existing;
             auto &variant_names = type_table_.makeStringStorage();
@@ -815,7 +868,7 @@ GenericInstantiationPass::substituteType(const sema::modern::TypeId type,
             for (const auto disc : et->discriminants)
                 discs.push(disc);
             const sema::modern::TypeId reified = type_table_.internEnum(
-                concrete, substituteType(et->underlying, args), variant_names, discs);
+                concrete, recurse(et->underlying), variant_names, discs);
             type_table_.setDefiningModule(reified, type_table_.definingModule(resolved));
             type_table_.registerNamed(concrete, reified);
             return reified;
@@ -826,7 +879,7 @@ GenericInstantiationPass::substituteType(const sema::modern::TypeId type,
         if (const auto *ut = type_table_.union_type(resolved)) {
             auto &members = type_table_.makeTypeStorage();
             for (const auto member : ut->members)
-                members.push(substituteType(member, args));
+                members.push(recurse(member));
             // The concrete name must come from the substituted members, not the
             // template's `T`/`E` spellings, or every instance would collapse to
             // `Result<T,E>` and share one (wrong) concrete union.
@@ -844,7 +897,7 @@ GenericInstantiationPass::substituteType(const sema::modern::TypeId type,
     }
     case sema::modern::TypeKind::Failable:
         if (const auto *failable = type_table_.failable(resolved))
-            return type_table_.internFailable(substituteType(failable->inner, args));
+            return type_table_.internFailable(recurse(failable->inner));
         break;
     default:
         break;
@@ -855,10 +908,16 @@ GenericInstantiationPass::substituteType(const sema::modern::TypeId type,
 sema::modern::TypeId
 GenericInstantiationPass::substituteFunction(const sema::modern::FunctionType &fn,
                                              const std::vector<sema::modern::TypeId> &args) const {
+    return substituteFunctionSplit(fn, GenericSubstitution{0U, nullptr, &args});
+}
+
+sema::modern::TypeId
+GenericInstantiationPass::substituteFunctionSplit(const sema::modern::FunctionType &fn,
+                                                  const GenericSubstitution &subst) const {
     auto &params = type_table_.makeTypeStorage();
     for (const auto param : fn.params)
-        params.push(substituteType(param, args));
-    return type_table_.internFunction(params, substituteType(fn.result, args));
+        params.push(substituteTypeSplit(param, subst));
+    return type_table_.internFunction(params, substituteTypeSplit(fn.result, subst));
 }
 
 bool GenericInstantiationPass::typeMentionsGeneric(const sema::modern::TypeId type) const {
@@ -927,6 +986,20 @@ GenericInstantiationPass::substituteArgs(const std::vector<sema::modern::TypeId>
     return result;
 }
 
+GenericInstantiationPass::InstanceArgs
+GenericInstantiationPass::substituteInstanceArgs(const InstanceArgs &args,
+                                                 const GenericSubstitution &enclosing) const {
+    InstanceArgs result;
+    result.owner_decl = args.owner_decl;
+    result.owner_args.reserve(args.owner_args.size());
+    for (const auto arg : args.owner_args)
+        result.owner_args.push_back(substituteTypeSplit(arg, enclosing));
+    result.method_args.reserve(args.method_args.size());
+    for (const auto arg : args.method_args)
+        result.method_args.push_back(substituteTypeSplit(arg, enclosing));
+    return result;
+}
+
 bool GenericInstantiationPass::instanceIsAbstract(
     const InstantiationInstance &instance) const {
     for (const auto arg : instance.args)
@@ -968,38 +1041,21 @@ void GenericInstantiationPass::concretizeNestedInstances() {
             const auto *bound = at(binding->instance);
             if (bound == nullptr || !instanceIsAbstract(*bound))
                 continue;
-            std::vector<sema::modern::TypeId> concrete =
-                substituteArgs(bound->args, source.args);
+            const InstanceArgs bound_args{bound->owner_decl, bound->owner_args, bound->method_args};
+            InstanceArgs concrete = substituteInstanceArgs(bound_args, source.substitution());
             bool still_abstract = false;
-            for (const auto arg : concrete) {
-                if (typeMentionsGeneric(arg)) {
-                    still_abstract = true;
-                    break;
-                }
-            }
+            const auto mentions = [&](const std::vector<sema::modern::TypeId> &list) {
+                for (const auto arg : list)
+                    if (typeMentionsGeneric(arg))
+                        return true;
+                return false;
+            };
+            still_abstract = mentions(concrete.owner_args) || mentions(concrete.method_args);
             if (still_abstract)
                 continue;
             (void)ensureInstance(bound->module, bound->decl, std::move(concrete));
         }
     }
-}
-
-std::string
-GenericInstantiationPass::mangledName(const session::ModuleKey &module, frontend::DeclId decl,
-                                      const std::vector<sema::modern::TypeId> &args) const {
-    std::string name;
-    if (const auto *declaration = declarationFor(snapshot_, module, decl);
-        declaration != nullptr && !declaration->name.empty()) {
-        name = declaration->name;
-    }
-    std::string result = name + "<";
-    for (size_t i = 0; i < args.size(); ++i) {
-        if (i != 0)
-            result += ",";
-        result += type_table_.typeToString(args[i]);
-    }
-    result += ">";
-    return result;
 }
 
 } // namespace zith::comptime

@@ -107,13 +107,48 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
             if (base.kind == frontend::ExprKind::Name && current_instance_ != nullptr &&
                 current_fn_decl_ != nullptr) {
                 for (size_t index = 0; index < current_fn_decl_->genericParams.size(); ++index) {
-                    if (current_fn_decl_->genericParams[index].name == base.text &&
-                        index < current_instance_->args.size()) {
-                        concrete_owner = sema_.typeTable().typeToString(
-                            sema_.typeTable().stripQualifiers(current_instance_->args[index]));
-                        static_type_receiver = true;
-                        break;
+                    if (current_fn_decl_->genericParams[index].name != base.text)
+                        continue;
+                    // The name may belong to the owner's parameters (a method
+                    // that inherits them) or to the method's own. Resolve it
+                    // through the same origin the instance splits on, so the
+                    // owner's arguments are never read from the method's list.
+                    uint32_t origin_decl = current_fn_decl_->id.value;
+                    if (current_fn_decl_->inheritsOwnerGenericParams) {
+                        const auto find_owner = [&](const frontend::FrontendSnapshot &snap) {
+                            for (const auto &owner_decl : snap.declarations()) {
+                                if (owner_decl.name != current_fn_decl_->ownerName ||
+                                    owner_decl.genericParams.empty())
+                                    continue;
+                                return owner_decl.id.value;
+                            }
+                            return 0U;
+                        };
+                        origin_decl = find_owner(*current_module_->frontend);
+                        if (origin_decl == 0U) {
+                            for (const auto &module_ptr : snapshot_.modules()) {
+                                if (module_ptr->frontend == nullptr ||
+                                    module_ptr->key == current_module_->key)
+                                    continue;
+                                origin_decl = find_owner(*module_ptr->frontend);
+                                if (origin_decl != 0U)
+                                    break;
+                            }
+                        }
+                        if (origin_decl == 0U)
+                            origin_decl = current_fn_decl_->id.value;
                     }
+                    const sema::modern::TypeId param_type =
+                        sema_.typeTable().internGenericParam(origin_decl,
+                                                             static_cast<uint32_t>(index));
+                    const sema::modern::TypeId concrete = substituteCurrentInstance(param_type);
+                    if (concrete != param_type && concrete != sema::modern::kInvalidTypeId) {
+                        concrete_owner = std::string(baseTypeName(
+                            sema_.typeTable().typeToString(sema_.typeTable().stripQualifiers(
+                                concrete))));
+                        static_type_receiver = true;
+                    }
+                    break;
                 }
             }
             if (concrete_owner.empty() && current_instance_ != nullptr) {

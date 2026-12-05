@@ -569,6 +569,12 @@ struct Declaration {
     ImportDecl import;
     std::vector<Parameter> parameters;
     std::vector<GenericParam> genericParams;
+    /// True when `genericParams` were inherited from a generic owner because the
+    /// declaration wrote no `<...>` of its own. This distinguishes the owner's
+    /// parameters from a method's own parameters for instantiation (ADR-0066
+    /// D1): an inherited list contributes no method arguments, and only a
+    /// method's own parameters are inferred from the call site.
+    bool inheritsOwnerGenericParams = false;
     TypeExprId declaredType;
     ExprId initializer;
     ExprId body;

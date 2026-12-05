@@ -621,7 +621,8 @@ DeclId AstLowerer::lowerDeclaration(uint32_t start, DeclKind kind, Visibility vi
         else
             snapshot_.diagnostics_.push_back({range(start, index_), "expected '>'"});
     } else if (!inheritedParams.empty()) {
-        declaration.genericParams = inheritedParams;
+        declaration.genericParams            = inheritedParams;
+        declaration.inheritsOwnerGenericParams = true;
     }
 
     if (kind == DeclKind::Function && punctuation(index_, '(')) {

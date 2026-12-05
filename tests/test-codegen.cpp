@@ -1845,9 +1845,9 @@ static void test_generic_bound_by_value_parameter_runs_without_borrow_attrs() {
     CHECK(r.ok, "generic bound declarations compile and execute");
     CHECK_EQ(r.exitCode, 8, "generic value parameters produce the expected result");
     CHECK_EQ(r.errorCount, 0u, "the emitted module passes LLVM verification");
-    CHECK(r.output.find("define i32 @\"foolish<Temple>\"(%zith.struct.") != std::string::npos,
+    CHECK(r.output.find("define i32 @\"main.foolish(T)@") != std::string::npos,
           "the generic by-value instance is emitted");
-    CHECK(r.output.find("define i32 @\"interLab<Point>\"(%zith.struct.") != std::string::npos,
+    CHECK(r.output.find("define i32 @\"main.interLab(T)@") != std::string::npos,
           "the generic interface by-value instance is emitted");
     CHECK(countOccurrences(r.output, "readonly") == 0u ||
               r.output.find("noalias nocapture") == std::string::npos,

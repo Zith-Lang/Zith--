@@ -1420,6 +1420,7 @@ hir::HirExprId HirLowerModern::lowerCoerceToDyn(sema::modern::TypeId target,
     if (dyn_decl == nullptr)
         return value;
 
+    const frontend::Declaration *owner_template_decl = nullptr;
     const auto concreteArgs = [&]() -> std::vector<sema::modern::TypeId> {
         std::vector<sema::modern::TypeId> args;
         if (concrete_enum != nullptr &&
@@ -1429,6 +1430,7 @@ hir::HirExprId HirLowerModern::lowerCoerceToDyn(sema::modern::TypeId target,
                                       frontend::DeclKind::Enum);
             if (template_decl == nullptr)
                 return args;
+            owner_template_decl         = template_decl;
             const size_t degree         = template_decl->genericParams.size();
             const std::string_view name = concrete_enum->name;
             const char *open            = name.data();
@@ -1621,9 +1623,18 @@ hir::HirExprId HirLowerModern::lowerCoerceToDyn(sema::modern::TypeId target,
                                 }
                                 return false;
                             }();
-                            instance_index =
-                                instantiations->bindCall(current_module_->key, frontend::ExprId{},
-                                                         info.fn_module, info.fn->id, info.fn_args);
+                            // The dyn-coercion args are recovered from the
+                            // concrete owner name (`Status<i32>`), so they are
+                            // the owner's arguments, not the method's. Bind them
+                            // as such so the instance key matches the one sema
+                            // creates for the same method call (ADR-0066 D1).
+                            comptime::GenericInstantiationPass::InstanceArgs dyn_args;
+                            dyn_args.owner_decl =
+                                owner_template_decl != nullptr ? owner_template_decl->id.value : 0U;
+                            dyn_args.owner_args = info.fn_args;
+                            instance_index = instantiations->bindCall(
+                                current_module_->key, frontend::ExprId{}, info.fn_module,
+                                info.fn->id, std::move(dyn_args));
                             if (!existed) {
                                 const auto *instance = instantiations->at(instance_index);
                                 if (instance != nullptr)
@@ -1712,10 +1723,7 @@ hir::HirExprId HirLowerModern::lowerCoerceToOpaque(sema::modern::TypeId target,
     const auto *source_id = current_types_->opaqueSourceTypes.get(expression.value);
     if (source_id == nullptr)
         return value;
-    const sema::modern::TypeId source_sema =
-        current_instantiation_ != nullptr && current_instance_ != nullptr
-            ? current_instantiation_->substituteType(*source_id, current_instance_->args)
-            : *source_id;
+    const sema::modern::TypeId source_sema = substituteCurrentInstance(*source_id);
     const types::TypeId source_type = lowerType(source_sema);
     if (source_type == types::kErrorType || source_type == types::kInvalidType)
         return value;

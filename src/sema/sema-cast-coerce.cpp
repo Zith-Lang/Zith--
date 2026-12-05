@@ -1053,8 +1053,13 @@ void PerModuleSema::primeDynImplementations(TypeId target, TypeId source) {
             continue;
         if (type_table.function(typeOfDecl(candidate.id)) == nullptr)
             continue;
+        // The recovered arguments describe the generic *owner* (`Status<i32>`),
+        // not the method, so bind them as the owner's arguments (ADR-0066 D1).
+        comptime::GenericInstantiationPass::InstanceArgs enum_args;
+        enum_args.owner_decl = template_decl->id.value;
+        enum_args.owner_args = concrete_args;
         if (instantiations->bindCall(module, frontend::ExprId{}, module, candidate.id,
-                                     concrete_args) == ~size_t{0})
+                                     std::move(enum_args)) == ~size_t{0})
             report(candidate.span, "too many generic instantiations",
                    diagnostics::err::GenericExplosion);
     }

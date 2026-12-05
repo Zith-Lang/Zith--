@@ -28,10 +28,7 @@ hir::HirExprId HirLowerModern::lowerExpr(frontend::ExprId id) {
         const auto *source = current_types_->opaqueSourceTypes.get(id.value);
         if (source == nullptr)
             return fallback;
-        const sema::modern::TypeId source_sema =
-            current_instantiation_ != nullptr && current_instance_ != nullptr
-                ? current_instantiation_->substituteType(*source, current_instance_->args)
-                : *source;
+        const sema::modern::TypeId source_sema = substituteCurrentInstance(*source);
         const types::TypeId lowered = lowerType(source_sema);
         return lowered != types::kErrorType && lowered != types::kInvalidType ? lowered : fallback;
     };

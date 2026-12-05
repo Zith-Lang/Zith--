@@ -191,6 +191,33 @@ private:
     void populateHirDeclarations();
     void predeclareInstantiation(session::ModuleKey module_key,
                                  const comptime::InstantiationInstance &instance);
+    /// Builds the target-safe symbol for a generic instance (ADR-0066 D1). The
+    /// symbol is `namespace.Owner.name(signature)` followed by one `hi:lo` pair
+    /// per concrete generic argument, where each word is the 64-bit half of the
+    /// argument's 128-bit canonical type id in hex, owner arguments before the
+    /// function's own. The implicit `self` and the return type are excluded. For
+    /// a method of an explicit trait implementation the trait's defining module
+    /// and name are included. Only called during HIR lowering, where the
+    /// canonical type id exists; the instantiation pass supplies structured
+    /// arguments only.
+    [[nodiscard]] std::string genericInstanceSymbol(session::ModuleKey module_key,
+                                                    const frontend::Declaration &decl,
+                                                    const comptime::InstantiationInstance &instance);
+    /// Namespace of the trait/interface a method implements, resolved to the
+    /// module that declares it (preferring the method's own module). Empty when
+    /// the method is not part of a trait implementation or the trait cannot be
+    /// located. Used to qualify a trait implementation's symbol so two impls of
+    /// the same method name stay distinct (ADR-0066 D1).
+    [[nodiscard]] std::string traitDefiningNamespace(session::ModuleKey module_key,
+                                                     const frontend::Declaration &decl) const;
+    /// Builds the linkage-name qualifier that precedes a function's own name:
+    /// the module namespace, then a trait-implementation qualifier or the owner
+    /// name, then the local-parent segment. For a trait implementation the trait
+    /// qualifier replaces the module namespace when the trait lives in the same
+    /// module (never duplicates it) and is followed by the trait name, so two
+    /// impls of the same method name stay distinct (ADR-0066 D1, C2).
+    [[nodiscard]] std::string functionQualifierPrefix(session::ModuleKey module_key,
+                                                      const frontend::Declaration &decl) const;
     /// Resolves the concrete HIR symbol for a nested generic call whose
     /// call-site binding still carries the enclosing instance's type
     /// parameters. Substitutes `current_instance_->args`, creates (or reuses)
@@ -208,6 +235,12 @@ private:
     /// instance is already concrete.
     [[nodiscard]] std::vector<sema::modern::TypeId>
     concreteInstanceArgs(const comptime::InstantiationInstance &instance) const;
+    /// Substitutes the current instance's split arguments (owner then method)
+    /// into `type`. A no-op outside a generic body. This is the single entry
+    /// point for reifying a generic parameter inside an instance body, so the
+    /// owner's arguments are never confused with the method's (ADR-0066 D1).
+    [[nodiscard]] sema::modern::TypeId
+    substituteCurrentInstance(sema::modern::TypeId type) const;
     bool lowerFunctionBodies();
     bool lowerFunctionBody(FunctionInfo &info);
     /// Adds the deferred expressions from `first` to the current block before
