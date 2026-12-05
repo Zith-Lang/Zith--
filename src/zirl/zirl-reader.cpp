@@ -338,7 +338,7 @@ bool readFrontendIdentity(ByteReader &reader, cache::FrontendIdentity &identity)
 
 } // namespace
 
-std::optional<cache::Artifact> Reader::read(std::string_view bytes) {
+static std::optional<cache::Artifact> decodeArtifact(std::string_view bytes) {
     if (bytes.size() < kFixedHeaderSize)
         return std::nullopt;
 
@@ -346,7 +346,7 @@ std::optional<cache::Artifact> Reader::read(std::string_view bytes) {
     uint32_t magic = 0, container_version = 0, hir_schema_version = 0;
     uint8_t endianness = 0, reserved = 0;
     uint16_t section_count = 0;
-    uint32_t header_size = 0, checksum = 0;
+    uint32_t header_size = 0, checksum = 0, abi_version = 0;
     uint64_t required_features = 0, optional_features = 0;
     uint64_t source_fp_primary = 0, source_fp_secondary = 0;
     uint32_t semantic_profile_version = 0, public_abi_hi = 0, public_abi_lo = 0;
@@ -357,6 +357,7 @@ std::optional<cache::Artifact> Reader::read(std::string_view bytes) {
         !reader.readU32(hir_schema_version) || !reader.readU8(endianness) ||
         !reader.readU8(reserved) || !reader.readU16(section_count) ||
         !reader.readU32(header_size) || !reader.readU32(checksum) ||
+        !reader.readU32(abi_version) ||
         !reader.readU64(required_features) || !reader.readU64(optional_features) ||
         !reader.readU64(source_fp_primary) || !reader.readU64(source_fp_secondary) ||
         !reader.readU32(semantic_profile_version) || !reader.readU32(public_abi_hi) ||
@@ -368,6 +369,7 @@ std::optional<cache::Artifact> Reader::read(std::string_view bytes) {
         return std::nullopt;
 
     if (magic != kMagic || container_version != kContainerVersion ||
+        abi_version != kCompilerAbiVersion ||
         hir_schema_version != cache::kHirSchemaVersion || endianness != kEndianLittle ||
         reserved != 0 || header_size > bytes.size() || header_size < kFixedHeaderSize ||
         (required_features & cache::kRequiredHirFeatures) != cache::kRequiredHirFeatures ||
@@ -532,6 +534,72 @@ std::optional<cache::Artifact> Reader::read(std::string_view bytes) {
     if (!validateArtifactReferences(artifact))
         return std::nullopt;
     return artifact;
+}
+
+namespace {
+
+// Reads only the fixed header fields needed to tell a version mismatch apart
+// from a structural problem, without decoding any section.
+struct HeaderProbe {
+    bool readable            = false;
+    bool magic_ok            = false;
+    uint32_t container_version = 0;
+    uint32_t abi_version       = 0;
+};
+
+HeaderProbe probeHeader(std::string_view bytes) {
+    HeaderProbe probe;
+    // Only the fixed prefix through the compiler ABI revision is needed
+    // (4+4+4+1+1+2+4+4+4 = 28 bytes). An older, shorter artifact is still probed
+    // so its version mismatch is reported instead of being a silent miss.
+    constexpr size_t kProbeBytes = 28;
+    if (bytes.size() < kProbeBytes)
+        return probe;
+    ByteReader reader(bytes);
+    uint32_t magic = 0, container_version = 0, hir_schema_version = 0, header_size = 0,
+             checksum = 0, abi_version = 0;
+    uint8_t endianness = 0, reserved = 0;
+    uint16_t section_count = 0;
+    if (!reader.readU32(magic) || !reader.readU32(container_version) ||
+        !reader.readU32(hir_schema_version) || !reader.readU8(endianness) ||
+        !reader.readU8(reserved) || !reader.readU16(section_count) ||
+        !reader.readU32(header_size) || !reader.readU32(checksum) ||
+        !reader.readU32(abi_version))
+        return probe;
+    probe.readable          = true;
+    probe.magic_ok          = magic == kMagic;
+    probe.container_version = container_version;
+    probe.abi_version       = abi_version;
+    return probe;
+}
+
+} // namespace
+
+std::optional<cache::Artifact> Reader::read(std::string_view bytes) {
+    return decodeArtifact(bytes);
+}
+
+ReadResult Reader::readDetailed(std::string_view bytes) {
+    ReadResult result;
+    if (auto artifact = decodeArtifact(bytes)) {
+        result.status   = ReadStatus::Ok;
+        result.artifact = std::move(artifact);
+        return result;
+    }
+
+    // Distinguish a well-formed artifact whose version differs (reject with a
+    // diagnostic, then rebuild) from a structural problem (a silent miss). Only
+    // the version gate is inspected here; any other failure stays Invalid.
+    const HeaderProbe probe = probeHeader(bytes);
+    if (probe.readable && probe.magic_ok &&
+        (probe.container_version != kContainerVersion || probe.abi_version != kCompilerAbiVersion)) {
+        result.status                   = ReadStatus::VersionMismatch;
+        result.artifact_abi_version     = probe.abi_version;
+        result.artifact_container_version = probe.container_version;
+        return result;
+    }
+    result.status = ReadStatus::Invalid;
+    return result;
 }
 
 } // namespace zith::zirl

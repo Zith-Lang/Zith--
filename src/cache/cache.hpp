@@ -125,6 +125,17 @@ public:
     // the same parse/check work. Best-effort and reflected in metrics.
     void dropInvalid(std::string_view canonical_path);
 
+    // Describes a well-formed artifact whose compiler ABI revision or container
+    // format did not match this build (ADR-0066 D4/I6). Reported by the session
+    // as a diagnostic; the module is then rebuilt. Set by the most recent
+    // load/loadEntry, and cleared when that load does not hit a version mismatch.
+    struct AbiMismatch {
+        bool present                      = false;
+        uint32_t artifact_abi_version     = 0;
+        uint32_t artifact_container_version = 0;
+    };
+    [[nodiscard]] AbiMismatch lastAbiMismatch() const;
+
     // Persist `artifact` to disk and update the manifest.  Best-effort: disk
     // write failures are swallowed and only reflected in metrics.
     void store(const Artifact &artifact);
@@ -173,6 +184,8 @@ private:
     // Fingerprint recorded in the registry file, validated against the
     // recomputed listing on load and refreshed on every save (D5).
     uint64_t stored_fingerprint_ = 0;
+    // Most recent version-mismatch observation (ADR-0066 D4/I6).
+    AbiMismatch last_abi_mismatch_;
     mutable std::mutex metrics_mutex_;
     StoreMetrics metrics_;
 

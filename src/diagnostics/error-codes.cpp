@@ -282,6 +282,12 @@ memory::Optional<ErrorInfo> lookupError(ErrCode code) noexcept {
         return ErrorInfo{code, 'E', "mir", "Unreachable code",
                          "Remove the dead code or add a condition guard"};
 
+    // Cache / artifacts
+    case err::CacheAbiVersionMismatch:
+        return ErrorInfo{code, 'W', "cache", "Cached artifact ABI version mismatch",
+                         "The cached artifact was built by an incompatible compiler "
+                         "ABI revision; it is rebuilt from source"};
+
     // Runtime
     case err::IndexOutOfBounds:
         return ErrorInfo{code, 'R', "runtime", "Index out of bounds",

@@ -2807,6 +2807,26 @@ void test_distinct_generic_instances_have_distinct_symbols() {
               second_function != hir::kInvalidHirFunction &&
               first_function != second_function,
           "distinct type-argument tuples map to distinct HIR function ids");
+
+    // ADR-0066 I5: lowering must fill the structured instantiation identity on a
+    // real generic instance (not only in hand-built cache fixtures), so the
+    // artifact builder never has to parse the symbol text.
+    const auto &first = hir.getFn(first_function);
+    CHECK(first.isGenericInstance, "a lowered generic instance is marked isGenericInstance");
+    CHECK_EQ(sourceName(internedName(session.interner(), first.instanceTemplateName)), "pick",
+             "a lowered generic instance records its template name");
+    CHECK_EQ(first.instanceOwnerArgIds.size(), 0u,
+             "a free generic function has no owner-argument ids");
+    CHECK_EQ(first.instanceMethodArgIds.size(), 1u,
+             "a pick<i32>/pick<f64> instance records one method-argument id");
+    const auto &second = hir.getFn(second_function);
+    CHECK(second.isGenericInstance, "the second generic instance is marked isGenericInstance");
+    if (first.instanceMethodArgIds.size() == 1u && second.instanceMethodArgIds.size() == 1u) {
+        const auto a = first.instanceMethodArgIds[0];
+        const auto b = second.instanceMethodArgIds[0];
+        CHECK(a.hi != b.hi || a.lo != b.lo,
+              "pick<i32> and pick<f64> record distinct canonical argument ids");
+    }
 }
 
 void test_defer_lowers_to_cleanup_nodes() {

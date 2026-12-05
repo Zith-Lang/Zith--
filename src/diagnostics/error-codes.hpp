@@ -99,6 +99,12 @@ inline constexpr ErrCode const PointerEscapesScope       = 4008;
 inline constexpr ErrCode const InvalidIR   = 5001;
 inline constexpr ErrCode const Unreachable = 5002;
 
+// Cache / artifacts (6001-6999)
+// A well-formed cached artifact whose compiler ABI revision (or container
+// format) does not match this build (ADR-0066 D4/I6). It is reported as a note
+// and the module is rebuilt; it is not a hard error.
+inline constexpr ErrCode const CacheAbiVersionMismatch = 6001;
+
 // Runtime (10001+)
 inline constexpr ErrCode const IndexOutOfBounds = 10001;
 inline constexpr ErrCode const DivisionByZero   = 10002;

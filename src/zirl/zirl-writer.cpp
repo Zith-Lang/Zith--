@@ -181,6 +181,9 @@ uint32_t Writer::write(const cache::Artifact &artifact, ByteWriter &out) {
     out.writeU16(static_cast<uint16_t>(sections.size()));
     out.writeU32(static_cast<uint32_t>(header_size));
     out.writeU32(checksum);
+    // Compiler ABI revision (ADR-0066 D4/I6). Written right after the checksum;
+    // the reader rejects a well-formed artifact whose value differs.
+    out.writeU32(kCompilerAbiVersion);
     out.writeU64(artifact.required_features);
     out.writeU64(optional_features);
     out.writeU64(artifact.source_fingerprint.primary);

@@ -301,11 +301,22 @@ std::optional<Artifact> Store::load(const CanonicalModuleIdentity &module_identi
         return std::nullopt;
     }
     std::string bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-    auto artifact = zith::zirl::Reader::read(bytes);
-    if (!artifact) {
+    // A well-formed artifact whose compiler ABI revision or container format
+    // differs is rejected with a diagnostic and rebuilt (ADR-0066 D4/I6); only
+    // structural problems are treated as a silent miss.
+    const auto read_result = zith::zirl::Reader::readDetailed(bytes);
+    if (read_result.status == zith::zirl::ReadStatus::VersionMismatch) {
+        last_abi_mismatch_ = AbiMismatch{true, read_result.artifact_abi_version,
+                                         read_result.artifact_container_version};
         dropInvalid(module_identity.path);
         return std::nullopt;
     }
+    last_abi_mismatch_ = AbiMismatch{};
+    if (!read_result.artifact) {
+        dropInvalid(module_identity.path);
+        return std::nullopt;
+    }
+    auto artifact = std::move(read_result.artifact);
     if (!validateArtifact(*artifact, module_identity, semantic_profile_, fingerprint)) {
         dropInvalid(module_identity.path);
         return std::nullopt;
@@ -409,6 +420,10 @@ StoreMetrics Store::metrics() const {
 
 std::optional<ManifestEntry> Store::manifestEntry(std::string_view canonical_path) const {
     return manifest_.find(canonical_path);
+}
+
+Store::AbiMismatch Store::lastAbiMismatch() const {
+    return last_abi_mismatch_;
 }
 
 } // namespace zith::cache

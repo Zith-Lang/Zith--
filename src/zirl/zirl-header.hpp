@@ -24,7 +24,15 @@ inline constexpr uint32_t kMagic = 0x5A49524Cu; // "ZIRL"
 // Version 23 adds the canonical tag-listing fingerprint to the fixed header.
 // Version 24 stores generic-instantiation identity as structured canonical ids
 // (ADR-0066 I5) instead of recovering it from the emitted symbol text.
-inline constexpr uint32_t kContainerVersion = 24;
+// Version 25 adds the compiler ABI revision to the fixed header (ADR-0066 I6).
+inline constexpr uint32_t kContainerVersion = 25;
+// Compiler ABI revision (ADR-0066 D4): bumped by hand when public symbols, the
+// calling convention, or public layout change incompatibly. Distinct from the
+// container format version (layout of the artifact) and from the per-module
+// `public_abi` hash. A well-formed artifact whose value differs is rejected
+// with a diagnostic and rebuilt; a hard error is reserved for the D5 trust
+// boundary.
+inline constexpr uint32_t kCompilerAbiVersion = 1;
 inline constexpr uint8_t kEndianLittle   = 1;
 inline constexpr uint16_t kSectionSchemaVersion = 1;
 inline constexpr uint16_t kMetadataSectionSchemaVersion = 4;
@@ -37,7 +45,9 @@ inline constexpr uint16_t kAttrsSectionSchemaVersion = 4;
 inline constexpr uint16_t kInstantiationSectionSchemaVersion = 2;
 inline constexpr uint16_t kSectionFlagRequired = 1;
 inline constexpr uint16_t kKnownSectionFlags = kSectionFlagRequired;
-inline constexpr uint16_t kFixedHeaderSize = 104;
+// 104 bytes through container version 24, plus 4 for the compiler ABI revision
+// added in version 25 (ADR-0066 I6).
+inline constexpr uint16_t kFixedHeaderSize = 108;
 inline constexpr uint16_t kSectionEntrySize = 24;
 
 enum class SectionId : uint16_t {
@@ -71,6 +81,9 @@ struct FileHeader {
     uint16_t section_count      = 0;
     uint32_t header_size        = 0; // bytes from file start to end of section table
     uint32_t checksum           = 0; // FNV-1a fold over identity, dependencies, and sections
+    // Compiler ABI revision (ADR-0066 D4). Distinct from container_version and
+    // from the per-module public_abi hash.
+    uint32_t abi_version        = kCompilerAbiVersion;
     uint64_t required_features   = 0;
     uint64_t optional_features   = 0;
     uint64_t source_fp_primary   = 0;

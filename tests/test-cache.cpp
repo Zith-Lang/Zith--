@@ -952,8 +952,8 @@ static void test_artifact_header_carries_canonical_fingerprint() {
 
     // Flip a bit inside the fingerprint field: the checksum must catch it.
     std::string corrupted(reinterpret_cast<const char *>(writer.ptr()), writer.size());
-    const size_t fingerprint_offset = 68u; // magic,version,hir,endian,reserved,sections,
-                                           // header_size,checksum,required,optional,
+    const size_t fingerprint_offset = 72u; // magic,version,hir,endian,reserved,sections,
+                                           // header_size,checksum,abi_version,required,optional,
                                            // source_fp_primary,source_fp_secondary,
                                            // profile_version,abi_hi,abi_lo -> fingerprint
     corrupted[fingerprint_offset] ^= 0xFF;
@@ -1092,8 +1092,9 @@ static void test_format_version_bump() {
     (void)Writer::write(art, writer);
 
     std::string bytes(reinterpret_cast<const char *>(writer.ptr()), writer.size());
-    CHECK_EQ(kContainerVersion, 24u, "container version rejects legacy layouts");
+    CHECK_EQ(kContainerVersion, 25u, "container version rejects legacy layouts");
     CHECK_EQ(kHirSchemaVersion, 3u, "HIR schema has its own independent version");
+    CHECK_EQ(kCompilerAbiVersion, 1u, "compiler ABI revision is tracked independently");
 
     // Simulate an old reader by treating the container version as v3.
     bytes[4]        = 3;
@@ -2093,6 +2094,110 @@ static void test_artifact_builder() {
     }
 }
 
+// ── ABI version in the header (ADR-0066 D4/I6) ────────────────────
+static void test_header_carries_compiler_abi_version() {
+    auto art = makeMinimalArtifact("/test/abi.zithm", "abi");
+    ByteWriter writer;
+    CHECK(Writer::write(art, writer) != 0, "ABI-version fixture is encoded");
+
+    // The compiler ABI revision sits right after the checksum in the fixed
+    // header: magic(4) container(4) hir(4) endian(1) reserved(1) sections(2)
+    // header_size(4) checksum(4) -> offset 24.
+    zirl::ByteReader r(writer.ptr(), writer.size());
+    uint32_t magic = 0, container = 0, hir = 0, header_size = 0, checksum = 0, abi = 0;
+    uint8_t e = 0, res = 0;
+    uint16_t sections = 0;
+    CHECK(r.readU32(magic) && r.readU32(container) && r.readU32(hir) && r.readU8(e) &&
+              r.readU8(res) && r.readU16(sections) && r.readU32(header_size) &&
+              r.readU32(checksum) && r.readU32(abi),
+          "fixed header exposes the compiler ABI revision");
+    CHECK_EQ(abi, kCompilerAbiVersion, "artifact records the current compiler ABI revision");
+    CHECK_EQ(kFixedHeaderSize, 108u, "fixed header grew by the ABI revision field");
+}
+
+static void test_abi_version_mismatch_is_reported_not_silent() {
+    auto art = makeMinimalArtifact("/test/abimismatch.zithm", "abi");
+    ByteWriter writer;
+    CHECK(Writer::write(art, writer) != 0, "ABI-mismatch fixture is encoded");
+
+    std::string bytes(reinterpret_cast<const char *>(writer.ptr()), writer.size());
+    // Bump only the compiler ABI revision in the header (offset 24).
+    constexpr size_t kAbiOffset = 24;
+    bytes[kAbiOffset] = static_cast<char>(kCompilerAbiVersion + 1U);
+
+    const auto result = Reader::readDetailed(bytes);
+    CHECK(result.status == ReadStatus::VersionMismatch,
+          "a differing compiler ABI revision is a version mismatch, not a silent miss");
+    CHECK_EQ(result.artifact_abi_version, kCompilerAbiVersion + 1U,
+             "the mismatch names the artifact ABI revision");
+    CHECK(!result.artifact.has_value(), "a version-mismatched artifact is not decoded");
+
+    // A plain read still rejects it (so ordinary callers stay a clean miss).
+    CHECK(!Reader::read(bytes), "Reader::read rejects a mismatched ABI revision");
+}
+
+static void test_container_version_mismatch_is_reported() {
+    auto art = makeMinimalArtifact("/test/container.zithm", "abi");
+    ByteWriter writer;
+    CHECK(Writer::write(art, writer) != 0, "container-mismatch fixture is encoded");
+
+    std::string bytes(reinterpret_cast<const char *>(writer.ptr()), writer.size());
+    bytes[4] = static_cast<char>(kContainerVersion - 1U); // old container version
+    const auto result = Reader::readDetailed(bytes);
+    CHECK(result.status == ReadStatus::VersionMismatch,
+          "a differing container version is a version mismatch");
+    CHECK_EQ(result.artifact_container_version, kContainerVersion - 1U,
+             "the mismatch names the artifact container version");
+}
+
+static void test_store_surfaces_abi_mismatch() {
+    const auto root = fs::temp_directory_path() / "zith-cache-abi-mismatch";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    Store store(root.string(), sharedHirProfile());
+    auto art = makeMinimalArtifact("/test/abistore.zithm", "abi");
+    store.store(art);
+
+    // Find the single persisted artifact and rewrite it with a bumped compiler
+    // ABI revision in the fixed header.
+    fs::path path;
+    for (const auto &entry : fs::directory_iterator(root / "modules")) {
+        if (entry.path().extension() == ".zirl") {
+            path = entry.path();
+            break;
+        }
+    }
+    CHECK(!path.empty(), "stored artifact file is present");
+    std::ifstream input(path, std::ios::binary);
+    std::string bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    input.close();
+    CHECK(!bytes.empty(), "stored artifact file is readable");
+    if (bytes.size() > 24) {
+        bytes[24] = static_cast<char>(kCompilerAbiVersion + 1U);
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        out.close();
+    }
+
+    const auto loaded =
+        store.load(CanonicalModuleIdentity{"/test/abistore.zithm"}, art.source_fingerprint);
+    CHECK(!loaded.has_value(), "a version-mismatched artifact is not served as a hit");
+    const auto mismatch = store.lastAbiMismatch();
+    CHECK(mismatch.present, "the store records the version mismatch for a diagnostic");
+    CHECK_EQ(mismatch.artifact_abi_version, kCompilerAbiVersion + 1U,
+             "the recorded mismatch names the artifact ABI revision");
+
+    // A clean load clears the recorded mismatch.
+    store.store(art);
+    const auto clean = store.load(CanonicalModuleIdentity{"/test/abistore.zithm"},
+                                  art.source_fingerprint);
+    CHECK(clean.has_value(), "a matching artifact loads again after the mismatch");
+    CHECK(!store.lastAbiMismatch().present, "a matching load clears the recorded mismatch");
+
+    fs::remove_all(root);
+}
+
 } // namespace
 
 static void test_cache() {
@@ -2122,6 +2227,10 @@ static void test_cache() {
     test_manifest_load_skips_malformed_record();
     test_byte_stability();
     test_format_version_bump();
+    test_header_carries_compiler_abi_version();
+    test_abi_version_mismatch_is_reported_not_silent();
+    test_container_version_mismatch_is_reported();
+    test_store_surfaces_abi_mismatch();
     test_artifact_builder();
 }
 

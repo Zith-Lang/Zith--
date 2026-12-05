@@ -95,6 +95,21 @@ bool CompilationSession::tryLoadPersistentCache() {
     mHydratedEntry = mCacheStore->loadEntry(cache::CanonicalModuleIdentity{mCanonicalPath},
                                             cacheFingerprint(mSourceFingerprint));
     if (!mHydratedEntry) {
+        // A well-formed artifact from an incompatible compiler ABI revision is
+        // rejected with a diagnostic naming the versions, then rebuilt
+        // (ADR-0066 D4/I6). A structural miss stays a silent miss.
+        const auto mismatch = mCacheStore->lastAbiMismatch();
+        if (mismatch.present) {
+            mDiags.report(diagnostics::Severity::Note, diagnostics::err::CacheAbiVersionMismatch,
+                          "cached artifact for " + mCanonicalPath + " has ABI revision " +
+                              std::to_string(mismatch.artifact_abi_version) +
+                              " (container " +
+                              std::to_string(mismatch.artifact_container_version) +
+                              "); expected ABI " +
+                              std::to_string(zirl::kCompilerAbiVersion) + " (container " +
+                              std::to_string(zirl::kContainerVersion) + "); rebuilding",
+                          memory::Span{});
+        }
         if (mOpts.get().flags.verbose())
             writeOutput("  [cache] miss for %s\n", mCanonicalPath.c_str());
         return false;

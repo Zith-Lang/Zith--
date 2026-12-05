@@ -1035,7 +1035,9 @@ static void test_unknown_required_feature_is_rejected() {
     CHECK(Writer::write(artifact, writer) != 0, "required-feature fixture is encoded");
 
     std::string bytes(reinterpret_cast<const char *>(writer.ptr()), writer.size());
-    constexpr size_t kRequiredFeaturesOffset = 24;
+    // magic(4) container(4) hir(4) endian(1) reserved(1) sections(2)
+    // header_size(4) checksum(4) abi_version(4) -> required_features at 28.
+    constexpr size_t kRequiredFeaturesOffset = 28;
     bytes[kRequiredFeaturesOffset] =
         static_cast<char>(static_cast<uint8_t>(bytes[kRequiredFeaturesOffset]) | 0x80u);
     CHECK(!Reader::read(bytes), "unknown required feature bit is rejected");
