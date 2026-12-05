@@ -262,16 +262,17 @@ void addAttrs(Artifact &art) {
 void addInstantiations(Artifact &art) {
     InstantiationRecord first;
     first.canonical_module = "/test/main.zithm";
-    first.mangled          = "main.id<i32>";
+    first.mangled          = "main.id@aaaa:bbbb";
     first.template_name    = "id";
-    first.arg_types        = {"i32"};
+    first.owner_arg_ids    = {{0x1111222233334444ULL, 0x5555666677778888ULL}};
     art.instantiations.push_back(first);
 
     InstantiationRecord second;
     second.canonical_module = "/test/main.zithm";
-    second.mangled          = "main.pair<i32,f64>";
+    second.mangled          = "main.pair@0000:0001@0002:0003";
     second.template_name    = "pair";
-    second.arg_types        = {"i32", "f64"};
+    second.method_arg_ids   = {{0x0000000000000001ULL, 0x0000000000000002ULL},
+                               {0x0000000000000003ULL, 0x0000000000000004ULL}};
     art.instantiations.push_back(second);
 }
 
@@ -615,16 +616,18 @@ static void test_instantiation_section_round_trip() {
     CHECK_EQ(decoded.instantiations.size(), 2u, "instance count preserved");
     CHECK_EQ(decoded.instantiations[0].canonical_module, std::string("/test/main.zithm"),
              "canonical module identity is preserved");
-    CHECK_EQ(decoded.instantiations[0].mangled, std::string("main.id<i32>"),
+    CHECK_EQ(decoded.instantiations[0].mangled, std::string("main.id@aaaa:bbbb"),
              "first mangled instance name preserved");
-    CHECK_EQ(decoded.instantiations[0].arg_types.size(), 1u,
-             "first instance type-argument count preserved");
-    CHECK_EQ(decoded.instantiations[0].arg_types[0], std::string("i32"),
-             "first instance type argument preserved");
-    CHECK_EQ(decoded.instantiations[1].arg_types.size(), 2u,
-             "second instance type-argument count preserved");
-    CHECK_EQ(decoded.instantiations[1].arg_types[1], std::string("f64"),
-             "second instance second type argument preserved");
+    CHECK_EQ(decoded.instantiations[0].owner_arg_ids.size(), 1u,
+             "first instance owner type-argument count preserved");
+    CHECK((decoded.instantiations[0].owner_arg_ids[0] ==
+           CompactCanonicalId{0x1111222233334444ULL, 0x5555666677778888ULL}),
+          "first instance owner canonical id preserved");
+    CHECK_EQ(decoded.instantiations[1].method_arg_ids.size(), 2u,
+             "second instance method type-argument count preserved");
+    CHECK((decoded.instantiations[1].method_arg_ids[1] ==
+           CompactCanonicalId{0x0000000000000003ULL, 0x0000000000000004ULL}),
+          "second instance second method canonical id preserved");
 }
 
 // ── Debug section round-trip (empty table is a valid zero count) ──

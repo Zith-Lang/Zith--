@@ -960,6 +960,19 @@ void CompilationSession::hydrateFromArtifact(const cache::Artifact &art) {
         fn.machineReturnType  = cfn.machine_return_type_id != 0
                                     ? compactType(cfn.machine_return_type_id)
                                     : fn.return_type;
+        // Restore the structured instantiation identity (ADR-0066 I5). The
+        // identity comes from the recorded canonical ids, never from parsing
+        // `cfn_name`, so a warm-hydrated generic instance keeps the exact same
+        // metadata as a cold build.
+        if (cfn.instance_index != ~uint32_t{0} && cfn.instance_index < art.instantiations.size()) {
+            const auto &record = art.instantiations[cfn.instance_index];
+            fn.isGenericInstance    = true;
+            fn.instanceTemplateName = mInterner->intern(record.template_name);
+            for (const auto &id : record.owner_arg_ids)
+                fn.instanceOwnerArgIds.push(types::TypeCanonicalId{id.hi, id.lo});
+            for (const auto &id : record.method_arg_ids)
+                fn.instanceMethodArgIds.push(types::TypeCanonicalId{id.hi, id.lo});
+        }
         if (cfn.discardable)
             mHirModule.attrs().fn(fi).discardable = true;
         for (size_t pi = 0; pi < cfn.param_type_ids.size() && pi < cfn.param_name_ids.size();

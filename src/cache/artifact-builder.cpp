@@ -10,32 +10,6 @@ namespace zith::cache {
 
 namespace {
 
-std::vector<std::string> genericArgsFromName(std::string_view mangled) {
-    std::vector<std::string> args;
-    const auto open = mangled.find('<');
-    if (open == std::string_view::npos || mangled.empty() || mangled.back() != '>')
-        return args;
-
-    size_t start      = open + 1U;
-    size_t depth      = 0;
-    const size_t last = mangled.size() - 1U;
-    for (size_t i = start; i < last; ++i) {
-        const char current = mangled[i];
-        if (current == '<') {
-            ++depth;
-        } else if (current == '>') {
-            if (depth > 0)
-                --depth;
-        } else if (current == ',' && depth == 0) {
-            args.emplace_back(mangled.substr(start, i - start));
-            start = i + 1U;
-        }
-    }
-    if (start < last)
-        args.emplace_back(mangled.substr(start, last - start));
-    return args;
-}
-
 CompactSymKind mapDeclKind(hir::HirDeclarationKind kind) {
     switch (kind) {
     case hir::HirDeclarationKind::Function:
@@ -801,13 +775,18 @@ Artifact ArtifactBuilder::build(std::string_view canonical_path, std::string_vie
         cfn.machine_return_type_id = fn.machineReturnType != types::kInvalidType
                                          ? internType(fn.machineReturnType)
                                          : cfn.return_type_id;
-        const auto angle           = cfn.name.find('<');
-        if (angle != std::string::npos) {
+        if (fn.isGenericInstance) {
+            // Structured instantiation metadata (ADR-0066 I5): the identity is
+            // read from the HIR function's recorded canonical argument ids, never
+            // recovered by parsing the symbol string.
             InstantiationRecord rec;
             rec.canonical_module = art.canonical_path;
             rec.mangled          = cfn.name;
-            rec.template_name    = cfn.name.substr(0, angle);
-            rec.arg_types      = genericArgsFromName(cfn.name);
+            rec.template_name    = std::string(interner_.lookup(fn.instanceTemplateName));
+            for (const auto &id : fn.instanceOwnerArgIds)
+                rec.owner_arg_ids.push_back(CompactCanonicalId{id.hi, id.lo});
+            for (const auto &id : fn.instanceMethodArgIds)
+                rec.method_arg_ids.push_back(CompactCanonicalId{id.hi, id.lo});
             cfn.instance_index = static_cast<uint32_t>(art.instantiations.size());
             art.instantiations.push_back(std::move(rec));
         }

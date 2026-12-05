@@ -501,7 +501,7 @@ std::optional<cache::Artifact> Reader::read(std::string_view bytes) {
 
     for (const auto &section : sections) {
         if (section.entry.id == static_cast<uint16_t>(SectionId::Instantiations)) {
-            if (section.entry.schema_version != kSectionSchemaVersion)
+            if (section.entry.schema_version != kInstantiationSectionSchemaVersion)
                 continue;
             ByteReader section_reader(section.payload);
             if (!decodeInstantiations(section_reader, artifact) || !section_reader.empty())

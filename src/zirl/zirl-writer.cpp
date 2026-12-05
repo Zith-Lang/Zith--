@@ -75,7 +75,7 @@ uint32_t Writer::write(const cache::Artifact &artifact, ByteWriter &out) {
                          [&](ByteWriter &w) { return encodeCode(artifact, w); }) ||
         !addKnownSection(SectionId::Attrs, kSectionFlagRequired, kAttrsSectionSchemaVersion,
                          [&](ByteWriter &w) { return encodeAttrs(artifact, w); }) ||
-        !addKnownSection(SectionId::Instantiations, 0, kSectionSchemaVersion,
+        !addKnownSection(SectionId::Instantiations, 0, kInstantiationSectionSchemaVersion,
                          [&](ByteWriter &w) { return encodeInstantiations(artifact, w); }))
         return 0;
 

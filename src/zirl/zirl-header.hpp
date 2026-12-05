@@ -22,7 +22,9 @@ inline constexpr uint32_t kMagic = 0x5A49524Cu; // "ZIRL"
 // Version 20 introduced the canonical HIR compatibility header.
 // Version 22 stores binding alignment on each alloca expression.
 // Version 23 adds the canonical tag-listing fingerprint to the fixed header.
-inline constexpr uint32_t kContainerVersion = 23;
+// Version 24 stores generic-instantiation identity as structured canonical ids
+// (ADR-0066 I5) instead of recovering it from the emitted symbol text.
+inline constexpr uint32_t kContainerVersion = 24;
 inline constexpr uint8_t kEndianLittle   = 1;
 inline constexpr uint16_t kSectionSchemaVersion = 1;
 inline constexpr uint16_t kMetadataSectionSchemaVersion = 4;
@@ -30,6 +32,9 @@ inline constexpr uint16_t kDeclsSectionSchemaVersion = 2;
 inline constexpr uint16_t kTemplatesSectionSchemaVersion = 2;
 inline constexpr uint16_t kCodeSectionSchemaVersion = 3;
 inline constexpr uint16_t kAttrsSectionSchemaVersion = 4;
+// Version 2 replaces the string type-argument spellings with the two 64-bit
+// words of each concrete canonical type id, split into owner and method lists.
+inline constexpr uint16_t kInstantiationSectionSchemaVersion = 2;
 inline constexpr uint16_t kSectionFlagRequired = 1;
 inline constexpr uint16_t kKnownSectionFlags = kSectionFlagRequired;
 inline constexpr uint16_t kFixedHeaderSize = 104;

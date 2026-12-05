@@ -1,6 +1,32 @@
-#include "zirl-instantiation-section.hpp"
+#include "zirl/zirl-instantiation-section.hpp"
 
 namespace zith::zirl {
+
+namespace {
+
+void writeCanonicalIds(const std::vector<cache::CompactCanonicalId> &ids, ByteWriter &w) {
+    w.writeU32(static_cast<uint32_t>(ids.size()));
+    for (const auto &id : ids) {
+        w.writeU64(id.hi);
+        w.writeU64(id.lo);
+    }
+}
+
+bool readCanonicalIds(ByteReader &r, std::vector<cache::CompactCanonicalId> &out) {
+    uint32_t count = 0;
+    if (!r.readU32(count))
+        return false;
+    // Each id is 16 bytes; reject an absurd count before resizing.
+    if (!r.canReadU32Count(count, 16U))
+        return false;
+    out.resize(count);
+    for (auto &id : out)
+        if (!r.readU64(id.hi) || !r.readU64(id.lo))
+            return false;
+    return true;
+}
+
+} // namespace
 
 bool encodeInstantiations(const cache::Artifact &artifact, ByteWriter &w) {
     w.writeU32(static_cast<uint32_t>(artifact.instantiations.size()));
@@ -8,9 +34,11 @@ bool encodeInstantiations(const cache::Artifact &artifact, ByteWriter &w) {
         w.writeBlob(instance.canonical_module);
         w.writeBlob(instance.mangled);
         w.writeBlob(instance.template_name);
-        w.writeU32(static_cast<uint32_t>(instance.arg_types.size()));
-        for (const auto &arg : instance.arg_types)
-            w.writeBlob(arg);
+        // Structured canonical identities (ADR-0066 I5): owner arguments before
+        // the function's own, each as two 64-bit words. The symbol text above is
+        // inspection-only and is never read back to reconstruct the identity.
+        writeCanonicalIds(instance.owner_arg_ids, w);
+        writeCanonicalIds(instance.method_arg_ids, w);
     }
     return true;
 }
@@ -26,15 +54,9 @@ bool decodeInstantiations(ByteReader &r, cache::Artifact &out) {
         if (!r.readBlob(instance.canonical_module) || !r.readBlob(instance.mangled) ||
             !r.readBlob(instance.template_name))
             return false;
-        uint32_t count = 0;
-        if (!r.readU32(count))
+        if (!readCanonicalIds(r, instance.owner_arg_ids) ||
+            !readCanonicalIds(r, instance.method_arg_ids))
             return false;
-        if (!r.canReadU32Count(count))
-            return false;
-        instance.arg_types.resize(count);
-        for (auto &arg : instance.arg_types)
-            if (!r.readBlob(arg))
-                return false;
     }
     return true;
 }

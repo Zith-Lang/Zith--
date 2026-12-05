@@ -1092,7 +1092,7 @@ static void test_format_version_bump() {
     (void)Writer::write(art, writer);
 
     std::string bytes(reinterpret_cast<const char *>(writer.ptr()), writer.size());
-    CHECK_EQ(kContainerVersion, 23u, "container version rejects legacy layouts");
+    CHECK_EQ(kContainerVersion, 24u, "container version rejects legacy layouts");
     CHECK_EQ(kHirSchemaVersion, 3u, "HIR schema has its own independent version");
 
     // Simulate an old reader by treating the container version as v3.
@@ -1457,6 +1457,26 @@ static void test_artifact_builder() {
     auto &declaration             = hir.addFn(interner.intern("external"));
     declaration.return_type       = i32;
 
+    // A concrete generic instance carries its structured identity on the HIR
+    // function (ADR-0066 I5): the artifact builder must record it from these
+    // canonical ids, not by parsing the symbol text.
+    auto &generic_fn            = hir.addFn(interner.intern("main.id@1111:2222"));
+    generic_fn.hasBody          = true;
+    generic_fn.return_type      = i32;
+    generic_fn.isGenericInstance    = true;
+    generic_fn.instanceTemplateName = interner.intern("id");
+    generic_fn.instanceOwnerArgIds.push(
+        types::TypeCanonicalId{0x1111222233334444ULL, 0x5555666677778888ULL});
+    generic_fn.instanceMethodArgIds.push(
+        types::TypeCanonicalId{0x0000000000000001ULL, 0x0000000000000002ULL});
+
+    // A non-instance function whose name looks like an old-style generic symbol.
+    // The builder must NOT derive an instance from the spelling: identity comes
+    // from the structured metadata only (ADR-0066 I5).
+    auto &looks_generic      = hir.addFn(interner.intern("main.looks<i32,f64>"));
+    looks_generic.hasBody    = true;
+    looks_generic.return_type = i32;
+
     // Private composite types and explicit non-series enum discriminants must
     // survive the artifact writer so hydration does not depend on exported decl
     // surface or rederive discriminants from variant position.
@@ -1520,11 +1540,42 @@ static void test_artifact_builder() {
     CHECK_EQ(art.canonical_path, "/test/builder.zithm", "builder sets canonical path");
     CHECK(art.decls.size() >= 1, "builder extracts exported declarations");
     CHECK_EQ(art.decls[0].name, "main", "builder extracts function name");
-    CHECK_EQ(art.functions.size(), 3u, "builder extracts HIR functions");
+    CHECK_EQ(art.functions.size(), 5u, "builder extracts HIR functions");
     CHECK(!art.functions[0].is_extern,
           "artifact builder reads the explicit HIR definition classification");
     CHECK(art.functions[2].is_extern,
           "artifact builder preserves the explicit declaration classification");
+    CHECK_EQ(art.instantiations.size(), 1u,
+             "only the recorded instance produces an instantiation record");
+    // Structured instantiation metadata (ADR-0066 I5): the generic instance is
+    // recorded from its canonical argument ids, and its symbol text is only
+    // inspection data.
+    CHECK(art.functions[3].instance_index != ~uint32_t{0},
+          "builder assigns an instance index to a generic instance");
+    if (art.functions[3].instance_index < art.instantiations.size()) {
+        const auto &record = art.instantiations[art.functions[3].instance_index];
+        CHECK_EQ(record.template_name, std::string("id"),
+                 "instance record stores the template name structurally");
+        CHECK_EQ(record.owner_arg_ids.size(), 1u,
+                 "instance record stores the owner canonical ids");
+        CHECK_EQ(record.method_arg_ids.size(), 1u,
+                 "instance record stores the method canonical ids");
+        if (record.owner_arg_ids.size() == 1u)
+            CHECK((record.owner_arg_ids[0] ==
+                   CompactCanonicalId{0x1111222233334444ULL, 0x5555666677778888ULL}),
+                  "instance record stores the owner canonical id words");
+        if (record.method_arg_ids.size() == 1u)
+            CHECK((record.method_arg_ids[0] ==
+                   CompactCanonicalId{0x0000000000000001ULL, 0x0000000000000002ULL}),
+                  "instance record stores the method canonical id words");
+    }
+    // A non-instance function is never recorded as an instance, even when its
+    // name still carries an old-style `<...>` spelling: the builder no longer
+    // parses the symbol text to recover generic arguments.
+    CHECK(art.functions[0].instance_index == ~uint32_t{0},
+          "a non-instance function carries no instance index");
+    CHECK(art.functions[4].instance_index == ~uint32_t{0},
+          "a generic-looking name is not an instance without structured metadata");
     CHECK_EQ(art.exprs.size(), hir.exprCount(), "builder serializes module expression pool");
     CHECK_EQ(art.source_fingerprint.primary, 0xCAFEBABEu,
              "builder stores the complete source fingerprint");
@@ -1834,6 +1885,17 @@ static void test_artifact_builder() {
     CHECK(!round->functions[0].is_extern && !round->functions[1].is_extern &&
               round->functions[2].is_extern,
           "ZIRL round-trip preserves definition and declaration classifications");
+    // The instantiation identity survives as structured metadata: a reader that
+    // never inspects the symbol text still sees the exact canonical ids.
+    CHECK_EQ(round->instantiations.size(), art.instantiations.size(),
+             "round-trip preserves the instantiation records");
+    if (!round->instantiations.empty() && !art.instantiations.empty()) {
+        CHECK(round->instantiations[0].owner_arg_ids == art.instantiations[0].owner_arg_ids &&
+                  round->instantiations[0].method_arg_ids == art.instantiations[0].method_arg_ids,
+              "round-trip preserves the structured canonical argument ids");
+        CHECK_EQ(round->instantiations[0].template_name, art.instantiations[0].template_name,
+                 "round-trip preserves the instance template name");
+    }
     CHECK_EQ(round->exprs.size(), art.exprs.size(), "round-trip preserves expression pool size");
     CHECK_EQ(round->attrs_slots.size(), art.attrs_slots.size(), "round-trip preserves slot attrs");
     const auto round_aligned_alloca =

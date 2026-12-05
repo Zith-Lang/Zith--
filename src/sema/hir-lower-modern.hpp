@@ -200,9 +200,15 @@ private:
     /// and name are included. Only called during HIR lowering, where the
     /// canonical type id exists; the instantiation pass supplies structured
     /// arguments only.
+    /// When `owner_ids`/`method_ids` are non-null they receive the concrete
+    /// canonical type ids of the owner's and the function's own generic
+    /// arguments, so the artifact builder can persist the instantiation as
+    /// structured cache metadata instead of parsing the symbol (ADR-0066 I5).
     [[nodiscard]] std::string genericInstanceSymbol(session::ModuleKey module_key,
                                                     const frontend::Declaration &decl,
-                                                    const comptime::InstantiationInstance &instance);
+                                                    const comptime::InstantiationInstance &instance,
+                                                    std::vector<types::TypeCanonicalId> *owner_ids = nullptr,
+                                                    std::vector<types::TypeCanonicalId> *method_ids = nullptr);
     /// Namespace of the trait/interface a method implements, resolved to the
     /// module that declares it (preferring the method's own module). Empty when
     /// the method is not part of a trait implementation or the trait cannot be

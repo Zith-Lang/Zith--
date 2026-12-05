@@ -720,9 +720,26 @@ void HirLowerModern::predeclareInstantiation(session::ModuleKey module_key,
     current_module_              = module;
     types_.setCurrentModule(module_key);
 
-    const std::string symbol =
-        has_external_symbol ? decl->externalSymbol : genericInstanceSymbol(module_key, *decl, instance);
+    std::string symbol;
+    std::vector<types::TypeCanonicalId> instance_owner_arg_ids;
+    std::vector<types::TypeCanonicalId> instance_method_arg_ids;
+    if (has_external_symbol) {
+        symbol = decl->externalSymbol;
+    } else {
+        symbol = genericInstanceSymbol(module_key, *decl, instance, &instance_owner_arg_ids,
+                                       &instance_method_arg_ids);
+    }
     auto &hir_fn = hir_.addFn(interner_.intern(symbol));
+    // Record the structured instantiation identity on the HIR function so the
+    // artifact builder persists it directly and never parses the symbol text
+    // (ADR-0066 I5). The canonical argument ids are produced by the same call
+    // that spells the symbol, so the two can never disagree.
+    hir_fn.isGenericInstance    = true;
+    hir_fn.instanceTemplateName = interner_.intern(decl->name);
+    for (const auto &id : instance_owner_arg_ids)
+        hir_fn.instanceOwnerArgIds.push(id);
+    for (const auto &id : instance_method_arg_ids)
+        hir_fn.instanceMethodArgIds.push(id);
     hir_fn.fnSpan     = memory::Span{0, decl->span.start, decl->span.end};
     hir_fn.isVariadic = decl->isVariadic;
     hir_fn.isState    = decl->functionKind == frontend::FunctionKind::State;
@@ -828,7 +845,9 @@ std::string HirLowerModern::functionQualifierPrefix(session::ModuleKey module_ke
 
 std::string HirLowerModern::genericInstanceSymbol(session::ModuleKey module_key,
                                                   const frontend::Declaration &decl,
-                                                  const comptime::InstantiationInstance &instance) {
+                                                  const comptime::InstantiationInstance &instance,
+                                                  std::vector<types::TypeCanonicalId> *owner_ids,
+                                                  std::vector<types::TypeCanonicalId> *method_ids) {
     // Non-generic functions keep their existing linkage; this builder only
     // spells a concrete generic instance (ADR-0066 D1).
     std::string symbol = functionQualifierPrefix(module_key, decl);
@@ -839,8 +858,11 @@ std::string HirLowerModern::genericInstanceSymbol(session::ModuleKey module_key,
     symbol += frontend::functionSignature(*snapshot_.findModule(module_key)->frontend, decl);
 
     // Concrete arguments: owner arguments first, then the function's own. Each
-    // is the two 64-bit words of its 128-bit canonical type id in hex.
-    const auto append_args = [&](const std::vector<sema::modern::TypeId> &args) {
+    // is the two 64-bit words of its 128-bit canonical type id in hex. The same
+    // ids are recorded structurally for the cache artifact (ADR-0066 I5), so the
+    // symbol text is never the source of truth for the instantiation.
+    const auto append_args = [&](const std::vector<sema::modern::TypeId> &args,
+                                 std::vector<types::TypeCanonicalId> *out_ids) {
         for (const auto arg : args) {
             const auto sema_type = sema_.typeTable().canonical(arg);
             const types::TypeId lowered = lowerType(sema_type);
@@ -849,10 +871,12 @@ std::string HirLowerModern::genericInstanceSymbol(session::ModuleKey module_key,
             symbol += hexWord(id.hi);
             symbol += ":";
             symbol += hexWord(id.lo);
+            if (out_ids != nullptr)
+                out_ids->push_back(id);
         }
     };
-    append_args(instance.owner_args);
-    append_args(instance.method_args);
+    append_args(instance.owner_args, owner_ids);
+    append_args(instance.method_args, method_ids);
     return symbol;
 }
 

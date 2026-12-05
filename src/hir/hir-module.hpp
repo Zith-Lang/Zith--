@@ -122,9 +122,24 @@ struct HirFunction {
     /// Source span of the `fn` declaration; empty for foreign/synthesized functions.
     memory::Span fnSpan{};
     memory::DynArray<HirBasicBlock> blocks;
+    /// True when this function is one concrete generic instance. The structured
+    /// identity below is what the artifact builder records (ADR-0066 D1/I5): the
+    /// cache preserves the instantiation as metadata and never recovers generic
+    /// arguments by parsing the emitted symbol string.
+    bool isGenericInstance = false;
+    /// Template (source) name of the instantiated generic declaration.
+    memory::InternedId instanceTemplateName = memory::kInvalidInternedId;
+    /// Concrete canonical type ids of the owner's generic arguments, in
+    /// declaration order. Empty for a free generic function or a method whose
+    /// owner is not generic.
+    memory::DynArray<types::TypeCanonicalId> instanceOwnerArgIds;
+    /// Concrete canonical type ids of the function's own generic arguments, in
+    /// declaration order.
+    memory::DynArray<types::TypeCanonicalId> instanceMethodArgIds;
 
     explicit HirFunction(memory::Arena &arena)
-        : params(arena), param_names(arena), param_slots(arena), blocks(arena) {}
+        : params(arena), param_names(arena), param_slots(arena), blocks(arena),
+          instanceOwnerArgIds(arena), instanceMethodArgIds(arena) {}
 };
 
 /// A module-scoped `const` global declaration. The initializer is a HIR

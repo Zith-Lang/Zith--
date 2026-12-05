@@ -362,14 +362,32 @@ struct HirSafetyProofRecord {
     uint32_t operand_c = ~uint32_t{0};
 };
 
+// One 128-bit canonical type identity inside an artifact. Stored as two
+// explicit 64-bit words so the instantiation metadata is independent of the
+// in-memory TypeIntern and never derived from a symbol string (ADR-0066 I5).
+struct CompactCanonicalId {
+    uint64_t hi = 0;
+    uint64_t lo = 0;
+
+    bool operator==(const CompactCanonicalId &) const = default;
+};
+
 // Monomorphized instances produced by the comptime pass. The HIR bodies already
-// carry the concrete names and call targets, so this record is a stable summary
-// for cache inspection and future re-instantiation without rerunning sema.
+// carry the concrete names and call targets; this record preserves the
+// instantiation identity as structured cache metadata so hydration never
+// recovers generic arguments by parsing the emitted symbol (ADR-0066 I5).
+// `mangled` is the human-readable symbol, kept for cache inspection only and
+// never read back to reconstruct the identity.
 struct InstantiationRecord {
     std::string canonical_module;
     std::string mangled;
     std::string template_name;
-    std::vector<std::string> arg_types;
+    // Concrete canonical type ids of the owner's generic arguments, in
+    // declaration order.
+    std::vector<CompactCanonicalId> owner_arg_ids;
+    // Concrete canonical type ids of the function's own generic arguments, in
+    // declaration order.
+    std::vector<CompactCanonicalId> method_arg_ids;
 };
 
 // One assert/check site inside a `#[test]` function. The runner resolves a
