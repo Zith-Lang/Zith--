@@ -359,6 +359,130 @@ static void test_store_invalidation() {
     fs::remove_all(root);
 }
 
+// ABI-I1 (ADR-0066 D2/D3): on a clean durable registry, the initial tag
+// assignment is independent of the order in which canonical ids are observed
+// (and therefore of module compilation order). Two stores fed the same id set in
+// opposite orders must produce the same id -> tag map.
+static void test_canonical_assignment_is_order_independent() {
+    const std::vector<types::TypeCanonicalId> ids = {
+        {0x3000000000000000ULL, 0x0000000000000001ULL},
+        {0x1000000000000000ULL, 0x0000000000000002ULL},
+        {0x2000000000000000ULL, 0x0000000000000003ULL},
+        {0x1000000000000000ULL, 0x0000000000000001ULL},
+    };
+    std::vector<types::TypeCanonicalId> reversed(ids.rbegin(), ids.rend());
+
+    auto forward_root  = fs::temp_directory_path() / "zith-cache-test-order-forward";
+    auto backward_root = fs::temp_directory_path() / "zith-cache-test-order-backward";
+    fs::remove_all(forward_root);
+    fs::remove_all(backward_root);
+    fs::create_directories(forward_root);
+    fs::create_directories(backward_root);
+
+    Store forward(forward_root.string(), sharedHirProfile());
+    Store backward(backward_root.string(), sharedHirProfile());
+    const auto forward_tags  = forward.assignCanonicalIds(ids);
+    const auto backward_tags = backward.assignCanonicalIds(reversed);
+
+    CHECK_EQ(forward_tags.size(), 4u, "every distinct canonical id receives a tag");
+    CHECK(forward_tags == backward_tags,
+          "compilation order does not change tags on a clean durable registry");
+
+    // The sequential tags follow canonical `(hi, lo)` order, not observation order.
+    CHECK_EQ(forward_tags.at({0x1000000000000000ULL, 0x0000000000000001ULL}), 1u,
+             "smallest canonical id takes the first tag");
+    CHECK_EQ(forward_tags.at({0x3000000000000000ULL, 0x0000000000000001ULL}), 4u,
+             "largest canonical id takes the last tag");
+
+    fs::remove_all(forward_root);
+    fs::remove_all(backward_root);
+}
+
+// ABI-I1 (ADR-0066 D2): the durable identity registry lives outside the
+// disposable artifact directory, so clearing module artifacts (or `zithc
+// clean`, which removes the artifact root wholesale) does not erase it.
+static void test_clearing_artifacts_keeps_durable_registry() {
+    auto project       = fs::temp_directory_path() / "zith-cache-test-durable";
+    auto artifact_root = project / ".zith-cache";
+    auto identity_root = project / ".zith-identity";
+    fs::remove_all(project);
+    fs::create_directories(artifact_root);
+    fs::create_directories(identity_root);
+
+    const types::TypeCanonicalId canonical{0xDEADBEEFDEADBEEFULL, 0xCAFEBABECAFEBABEULL};
+
+    uint32_t tag = 0;
+    {
+        Store store(artifact_root.string(), sharedHirProfile(), identity_root.string());
+        tag = store.assignCanonicalId(canonical);
+        CHECK(tag != 0u, "durable registry assigns a tag");
+        CHECK(fs::exists(identity_root / "canonical-any"),
+              "registry file is written to the durable identity root");
+        CHECK(!fs::exists(artifact_root / "canonical-any"),
+              "registry is not written into the disposable artifact root");
+    }
+
+    // Simulate `zithc clean`: wipe the disposable artifact directory only.
+    fs::remove_all(artifact_root);
+    CHECK(!fs::exists(artifact_root), "artifact directory is cleared");
+    CHECK(fs::exists(identity_root / "canonical-any"),
+          "clearing artifacts does not erase the durable registry");
+
+    Store reopened(artifact_root.string(), sharedHirProfile(), identity_root.string());
+    CHECK_EQ(reopened.assignCanonicalId(canonical), tag,
+             "tag survives clearing the disposable artifacts");
+
+    fs::remove_all(project);
+}
+
+// ABI-I1 (ADR-0066 D2): adding, removing, and reintroducing modules does not
+// renumber tags that were already assigned. New ids append after the current
+// maximum tag, and a reintroduced id keeps its original tag.
+static void test_module_lifecycle_does_not_renumber_tags() {
+    auto project       = fs::temp_directory_path() / "zith-cache-test-lifecycle";
+    auto artifact_root = project / ".zith-cache";
+    auto identity_root = project / ".zith-identity";
+    fs::remove_all(project);
+    fs::create_directories(artifact_root);
+    fs::create_directories(identity_root);
+
+    const types::TypeCanonicalId module_a{0x0000000000000001ULL, 0x0000000000000001ULL};
+    const types::TypeCanonicalId module_b{0x0000000000000002ULL, 0x0000000000000002ULL};
+    const types::TypeCanonicalId module_c{0x0000000000000003ULL, 0x0000000000000003ULL};
+    const types::TypeCanonicalId module_d{0x0000000000000004ULL, 0x0000000000000004ULL};
+
+    Store store(artifact_root.string(), sharedHirProfile(), identity_root.string());
+    const uint32_t tag_a = store.assignCanonicalId(module_a);
+    const uint32_t tag_b = store.assignCanonicalId(module_b);
+    const uint32_t tag_c = store.assignCanonicalId(module_c);
+    CHECK(tag_a != 0u && tag_b != 0u && tag_c != 0u && tag_a != tag_b && tag_b != tag_c,
+          "initial modules receive distinct tags");
+
+    // Remove module B: only A and C are observed again. Neither may renumber.
+    const auto after_removal = store.assignCanonicalIds({module_a, module_c});
+    CHECK_EQ(after_removal.at(module_a), tag_a, "removing a module keeps another module's tag");
+    CHECK_EQ(after_removal.at(module_c), tag_c, "surviving module keeps its tag after a removal");
+
+    // Add module D: it appends after the existing maximum tag.
+    const uint32_t tag_d = store.assignCanonicalId(module_d);
+    CHECK(tag_d != tag_a && tag_d != tag_b && tag_d != tag_c,
+          "a newly added module receives a fresh tag");
+    CHECK(tag_d > tag_a && tag_d > tag_b && tag_d > tag_c,
+          "a new tag appends after every already-assigned tag");
+
+    // Reintroduce module B: it must keep its original tag, not renumber.
+    CHECK_EQ(store.assignCanonicalId(module_b), tag_b,
+             "a reintroduced module keeps its original tag");
+
+    Store reopened(artifact_root.string(), sharedHirProfile(), identity_root.string());
+    CHECK_EQ(reopened.assignCanonicalId(module_a), tag_a,
+             "lifecycle changes survive reopening the durable registry");
+    CHECK_EQ(reopened.assignCanonicalId(module_b), tag_b,
+             "reintroduced tag survives reopening the durable registry");
+
+    fs::remove_all(project);
+}
+
 static void test_canonical_registry_persists_stable_tags() {
     auto root = fs::temp_directory_path() / "zith-cache-test-canonical";
     fs::remove_all(root);
@@ -456,9 +580,9 @@ static void test_bare_opaque_canonical_divergence_rejects_hydration() {
     first.setBuffered(true);
     CHECK(first.run(), "cold opaque session writes the persistent cache");
 
-    const auto registry_path = workspace.root / ".zith-cache" / "canonical-any";
+    const auto registry_path = workspace.root / ".zith-identity" / "canonical-any";
     std::ifstream input(registry_path, std::ios::binary);
-    CHECK(input.is_open(), "cold opaque session writes the project-local canonical registry");
+    CHECK(input.is_open(), "cold opaque session writes the durable project-local canonical registry");
     std::string line;
     std::getline(input, line);
     std::ofstream divergent(registry_path, std::ios::binary | std::ios::trunc);
@@ -614,6 +738,7 @@ static void test_canonical_field_order_is_shared_and_detected() {
 
     fs::remove_all(root);
 }
+
 
 static void test_variadic_slice_param_round_trip() {
     auto original = makeMinimalArtifact("/test/variadic.zithm", "main");
@@ -1697,6 +1822,9 @@ static void test_cache() {
     test_store_hit_miss();
     test_frontend_provenance_does_not_gate_shared_hir();
     test_store_invalidation();
+    test_canonical_assignment_is_order_independent();
+    test_clearing_artifacts_keeps_durable_registry();
+    test_module_lifecycle_does_not_renumber_tags();
     test_canonical_registry_persists_stable_tags();
     test_canonical_registry_reports_actionable_divergence();
     test_bare_opaque_canonical_divergence_rejects_hydration();

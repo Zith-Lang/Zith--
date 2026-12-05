@@ -158,6 +158,12 @@ private:
     std::vector<std::vector<frontend::StmtId>> pending_defers_;
     const session::ModuleArtifact *current_module_ = nullptr;
     cache::Store *cache_store_                     = nullptr;
+    /// Canonical ids requested by opaque HIR nodes during lowering. They are
+    /// resolved in one deterministic batch after lowering (`resolveCanonicalTags`)
+    /// so a clean durable registry assigns the same tag regardless of the order
+    /// the ids were observed (ADR-0066 D2/D3). Mutable because the recording
+    /// accessor is `const` to match the existing lowering call sites.
+    mutable std::vector<types::TypeCanonicalId> canonical_id_requests_;
     std::string test_module_;
     std::string test_filter_;
     const session::ModuleResolution *current_resolution_             = nullptr;
@@ -264,9 +270,16 @@ private:
     /// from module namespace, ordered fields, and type name.
     types::TypeCanonicalId canonicalTypeId(types::TypeId type) const;
     /// Project-local runtime tag assigned by the persistent cache registry for
-    /// `canonical_id`. Falls back to a session-local TypeIntern tag when no
-    /// cache store is attached (unit tests and non-cached compilations).
+    /// `canonical_id`. The assignment is deferred: the id is recorded and the
+    /// tag is patched into every opaque HIR node by `resolveCanonicalTags` once
+    /// the full set of ids is known, so a clean durable registry assigns tags in
+    /// canonical-id order rather than in lowering order (ADR-0066 D2/D3).
     uint32_t runtimeTagForCanonicalType(const types::TypeCanonicalId &canonical_id) const;
+    /// Resolves every recorded canonical id in one deterministic batch (sorted
+    /// by `(hi, lo)`), stores the project-local tag in the `TypeIntern` snapshot,
+    /// and patches the `type_id` of every opaque HIR node. Falls back to the
+    /// session-local `TypeIntern` registry when no cache store is attached.
+    void resolveCanonicalTags();
 
     types::TypeId lowerType(sema::modern::TypeId type);
     sema::modern::TypeId lowerTypeExprConcrete(frontend::TypeExprId id);

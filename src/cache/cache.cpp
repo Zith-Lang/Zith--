@@ -5,6 +5,7 @@
 #include "zirl/zirl-reader.hpp"
 #include "zirl/zirl-writer.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <filesystem>
@@ -39,11 +40,13 @@ bool parseDecimalU32(std::string_view text, uint32_t &out) {
 
 } // namespace
 
-Store::Store(std::string cache_root, SemanticCompatibilityProfile semantic_profile)
-    : root_(std::move(cache_root)), semantic_profile_(std::move(semantic_profile)),
-      manifest_(root_ + "/modules") {
+Store::Store(std::string cache_root, SemanticCompatibilityProfile semantic_profile,
+             std::string identity_root)
+    : cache_root_(std::move(cache_root)),
+      identity_root_(identity_root.empty() ? cache_root_ : std::move(identity_root)),
+      semantic_profile_(std::move(semantic_profile)), manifest_(cache_root_ + "/modules") {
     std::error_code ec;
-    fs::create_directories(root_ + "/modules", ec);
+    fs::create_directories(cache_root_ + "/modules", ec);
     manifest_.load();
     loadCanonicalRegistry();
 }
@@ -60,6 +63,44 @@ uint32_t Store::assignCanonicalId(const types::TypeCanonicalId &canonical_id) {
     canonical_by_tag_[tag]            = canonical_id;
     saveCanonicalRegistryLocked();
     return tag;
+}
+
+std::map<types::TypeCanonicalId, uint32_t, CanonicalIdLess>
+Store::assignCanonicalIds(const std::vector<types::TypeCanonicalId> &canonical_ids) {
+    std::lock_guard<std::mutex> lock(canonical_mutex_);
+
+    std::map<types::TypeCanonicalId, uint32_t, CanonicalIdLess> assigned;
+    // Already-known ids keep their persisted tag; only genuinely new ids are
+    // appended, so adding/removing modules never renumbers an existing tag.
+    std::set<types::TypeCanonicalId, CanonicalIdLess> pending;
+    uint32_t next_tag = 1U;
+    for (const auto &[id, tag] : canonical_registry_)
+        next_tag = std::max(next_tag, tag + 1U);
+    for (const auto &canonical_id : canonical_ids) {
+        if (const auto existing = canonical_registry_.find(canonical_id);
+            existing != canonical_registry_.end()) {
+            assigned[canonical_id] = existing->second;
+            continue;
+        }
+        pending.insert(canonical_id);
+    }
+
+    // Deterministic first assignment: sort the new canonical ids by `(hi, lo)`
+    // before the sequential assignment so a clean registry produces the same
+    // tags independent of the order the ids were observed (D2/D3).
+    bool changed = false;
+    for (const auto &canonical_id : pending) {
+        const uint32_t tag = next_tag++;
+        if (tag == 0U || canonical_by_tag_.contains(tag))
+            return {};
+        canonical_registry_[canonical_id] = tag;
+        canonical_by_tag_[tag]            = canonical_id;
+        assigned[canonical_id]            = tag;
+        changed                           = true;
+    }
+    if (changed)
+        saveCanonicalRegistryLocked();
+    return assigned;
 }
 
 std::optional<uint32_t> Store::lookupCanonicalId(const types::TypeCanonicalId &canonical_id) const {
@@ -86,7 +127,7 @@ CanonicalDivergence Store::checkCanonicalMapping(const types::TypeCanonicalId &c
         divergence.current_tag != 0U &&
         (divergence.current_tag != persisted_tag || divergence.field_order_changed);
     divergence.recovery_command =
-        "delete " + root_ + "/canonical-any and the cached .zirl artifacts, then rebuild";
+        "delete " + identity_root_ + "/canonical-any and the cached .zirl artifacts, then rebuild";
     return divergence;
 }
 
@@ -110,12 +151,12 @@ std::string canonicalDivergenceMessage(const CanonicalDivergence &divergence,
 
 std::string Store::artifactPath(std::string_view canonical_path) const {
     std::ostringstream oss;
-    oss << root_ << "/modules/" << std::hex << pathHash(canonical_path) << ".zirl";
+    oss << cache_root_ << "/modules/" << std::hex << pathHash(canonical_path) << ".zirl";
     return oss.str();
 }
 
 std::string Store::canonicalRegistryPath() const {
-    return root_ + "/canonical-any";
+    return identity_root_ + "/canonical-any";
 }
 
 void Store::loadCanonicalRegistry() {
@@ -150,7 +191,7 @@ void Store::loadCanonicalRegistry() {
 
 void Store::saveCanonicalRegistryLocked() {
     std::error_code ec;
-    fs::create_directories(root_, ec);
+    fs::create_directories(identity_root_, ec);
     const auto path = fs::path(canonicalRegistryPath());
     const auto tmp  = fs::path(canonicalRegistryPath() + ".tmp");
     std::ofstream output(tmp, std::ios::binary | std::ios::trunc);

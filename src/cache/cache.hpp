@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -59,12 +60,28 @@ struct CanonicalIdLess {
 // Manifest for reverse-dependency invalidation.  Thread-safe.
 class Store {
 public:
-    Store(std::string cache_root, SemanticCompatibilityProfile semantic_profile);
+    /// `cache_root` owns the disposable artifacts (`modules/`, the manifest).
+    /// `identity_root` owns the durable `canonical-any` registry; when empty it
+    /// falls back to `cache_root`, which keeps direct Store users (and tests)
+    /// working while production callers pass the durable identity directory
+    /// (ADR-0066 D2), outside the disposable artifact directory.
+    Store(std::string cache_root, SemanticCompatibilityProfile semantic_profile,
+          std::string identity_root = {});
 
     /// Return the project-local opaque tag for `canonical_id`, assigning a new
     /// stable tag when the id is seen for the first time and persisting it to
-    /// `<cacheRoot>/canonical-any`.
+    /// the durable registry (`canonical-any`).
     uint32_t assignCanonicalId(const types::TypeCanonicalId &canonical_id);
+
+    /// Deterministic batch assignment (ADR-0066 D2/D3). Every requested id is
+    /// resolved in a single pass: ids already in the durable registry keep their
+    /// tag, and genuinely new ids are sorted by `(hi, lo)` and appended after the
+    /// current maximum tag. A clean registry therefore yields the same tag for a
+    /// canonical type regardless of the order in which the ids are observed (and
+    /// hence of module compilation order). Returns the full id -> tag map for the
+    /// requested ids, which is empty when any id could not be assigned.
+    [[nodiscard]] std::map<types::TypeCanonicalId, uint32_t, CanonicalIdLess>
+    assignCanonicalIds(const std::vector<types::TypeCanonicalId> &canonical_ids);
 
     /// Returns the currently assigned canonical tag, without assigning a new
     /// id when the canonical is not present.  Used by hydration checks.
@@ -105,11 +122,17 @@ public:
     [[nodiscard]] std::optional<ManifestEntry> manifestEntry(std::string_view canonical_path) const;
 
     [[nodiscard]] const std::string &root() const noexcept {
-        return root_;
+        return cache_root_;
+    }
+
+    /// Durable identity directory that owns the `canonical-any` registry.
+    [[nodiscard]] const std::string &identityRoot() const noexcept {
+        return identity_root_;
     }
 
 private:
-    std::string root_;
+    std::string cache_root_;
+    std::string identity_root_;
     SemanticCompatibilityProfile semantic_profile_;
     Manifest manifest_;
     mutable std::mutex canonical_mutex_;

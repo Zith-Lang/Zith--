@@ -141,9 +141,10 @@ void CompilationSession::writePersistentCache() {
 
     namespace fs          = std::filesystem;
     const auto cache_root = (fs::path(mProjectRoot) / cache::kPersistentCacheDirName).string();
+    const auto identity_root = (fs::path(mProjectRoot) / cache::kDurableIdentityDirName).string();
     if (!mCacheStore || mCacheStore->root() != cache_root) {
-        mCacheStore =
-            std::make_unique<cache::Store>(cache_root, cache::sharedHirProfile());
+        mCacheStore = std::make_unique<cache::Store>(cache_root, cache::sharedHirProfile(),
+                                                     identity_root);
     }
 
     cache::FrontendIdentity frontend_identity{

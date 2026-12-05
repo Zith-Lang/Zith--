@@ -363,7 +363,10 @@ bool CompilationSession::lexStage() {
 #ifndef ZITH_IS_WASM
     if (!mCacheStore && !mOpts.get().noCache) {
         const auto cache_root = (fs::path(mProjectRoot) / cache::kPersistentCacheDirName).string();
-        mCacheStore = std::make_unique<cache::Store>(cache_root, cache::sharedHirProfile());
+        const auto identity_root =
+            (fs::path(mProjectRoot) / cache::kDurableIdentityDirName).string();
+        mCacheStore = std::make_unique<cache::Store>(cache_root, cache::sharedHirProfile(),
+                                                     identity_root);
     }
     if (!mOpts.get().noCache)
         (void)tryLoadPersistentCache();

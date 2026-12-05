@@ -67,6 +67,10 @@ bool HirLowerModern::run() {
     if (!predeclareGlobalConsts() || !predeclareFunctions() || !lowerFunctionBodies() ||
         !buildTestDriver() || diags_.hasErrors())
         return false;
+    // Assign the project-local opaque tags in one canonical-order batch now that
+    // every opaque HIR node exists, so a clean durable registry is independent
+    // of module compilation order (ADR-0066 D2/D3).
+    resolveCanonicalTags();
     populateHirDeclarations();
     return !diags_.hasErrors();
 }

@@ -8,6 +8,10 @@
 #include "types/type-canonical.hpp"
 #include "types/type-kind.hpp"
 
+#include <algorithm>
+#include <map>
+#include <vector>
+
 namespace zith::sema {
 namespace modern {
 
@@ -574,10 +578,52 @@ types::TypeCanonicalId HirLowerModern::canonicalTypeId(types::TypeId type) const
 
 uint32_t
 HirLowerModern::runtimeTagForCanonicalType(const types::TypeCanonicalId &canonical_id) const {
-    const uint32_t tag = cache_store_ != nullptr ? cache_store_->assignCanonicalId(canonical_id)
-                                                 : types_.canonicalTag(canonical_id, 0U);
-    types_.setCanonicalTag(canonical_id, tag);
-    return tag;
+    // Defer the tag: record the id and let `resolveCanonicalTags` assign every
+    // requested id in one canonical-order batch once lowering is complete, so a
+    // clean durable registry is independent of module compilation order. The
+    // placeholder is patched into the opaque HIR nodes before codegen.
+    canonical_id_requests_.push_back(canonical_id);
+    return 0U;
+}
+
+void HirLowerModern::resolveCanonicalTags() {
+    if (canonical_id_requests_.empty())
+        return;
+
+    std::vector<types::TypeCanonicalId> unique(canonical_id_requests_.begin(),
+                                               canonical_id_requests_.end());
+    std::sort(unique.begin(), unique.end(), cache::CanonicalIdLess{});
+    unique.erase(std::unique(unique.begin(), unique.end()), unique.end());
+
+    std::map<types::TypeCanonicalId, uint32_t, cache::CanonicalIdLess> assigned;
+    if (cache_store_ != nullptr) {
+        assigned = cache_store_->assignCanonicalIds(unique);
+    } else {
+        // No persistent store (unit tests / non-cached compilations): assign
+        // session-local tags in the same canonical order so the result is still
+        // order-independent. `canonicalTag` stores the id on first use.
+        for (const auto &canonical_id : unique)
+            assigned[canonical_id] = types_.canonicalTag(canonical_id, 0U);
+    }
+
+    for (const auto &[canonical_id, tag] : assigned)
+        types_.setCanonicalTag(canonical_id, tag);
+
+    // Patch every opaque HIR node that was lowered with a deferred tag.
+    for (hir::HirExprId id = 0; id < hir_.exprCount(); ++id) {
+        auto &expr = hir_.getExprMut(id);
+        const auto tag_for = [&](const types::TypeCanonicalId &canonical_id) -> uint32_t {
+            const auto it = assigned.find(canonical_id);
+            return it != assigned.end() ? it->second : 0U;
+        };
+        if (auto *make = std::get_if<hir::HirMakeOpaque>(&expr)) {
+            make->type_id = tag_for(make->canonical_id);
+        } else if (auto *cast = std::get_if<hir::HirOpaqueCast>(&expr)) {
+            cast->type_id = tag_for(cast->canonical_id);
+        } else if (auto *check = std::get_if<hir::HirOpaqueCheck>(&expr)) {
+            check->type_id = tag_for(check->canonical_id);
+        }
+    }
 }
 
 /// `x is null` lowers to a tag/pointer comparison; no dedicated HIR node is needed.
