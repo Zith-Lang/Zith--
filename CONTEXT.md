@@ -2,6 +2,14 @@
 
 This context defines the relationship between the sibling languages Zith and Zith-- and the terms used in their compiler repository.
 
+## Project Identity
+
+**Zith organization**:
+The `Zith-Lang` GitHub organization that serves as the umbrella for the Zith
+project and related tools. It owns repositories, not language or compiler
+identity. Its exact repository membership is not yet settled.
+_Avoid_: Zith-- organization
+
 ## Language
 
 **Zith**:
@@ -408,6 +416,9 @@ destroying it or terminating the child. `revoke x;` revokes access to `x` from
 every unbounded thread in the statement's scope that holds revocable access to
 it. `revoke h1;` revokes all revocable resources passed to the thread
 represented by handle `h1`.
+The proposed ADR-0065 removes `revoke` because unbounded flows no longer
+borrow. This entry describes the current accepted surface until that ADR is
+accepted.
 _Avoid_: invalidation, cancellation, destruction
 
 **Thread spawn**:
@@ -610,6 +621,15 @@ _Avoid_: random range
 **Primitive trait**:
 A stdlib contract implemented for primitives, `?T`, or `[]T`, such as `Hashable`, `ParseInput`, or `Formatable`, so built-in values participate in the same traits as structs.
 _Avoid_: primitive interface, builtin capability, intrinsic trait
+
+**Intrinsic trait**:
+A trait the compiler provides together with compiler intrinsics. Its methods
+must be completely implemented with the intrinsic operations, and the
+compiler checks that a method uses only those operations. It is distinct from
+a primitive trait, which is an ordinary stdlib trait with implementations for
+built-in types. The proposed `Atomicity` contract is ordinary and proved by the
+type system; the atomic machine operations remain compiler-provided primitives.
+_Avoid_: primitive trait, builtin capability, compiler magic trait
 
 **Resource**:
 A value that owns storage or another runtime handle and requires an explicit cleanup path. In the current stdlib that path is `destroy(self: lend Self)`; the target path is `InPlace.clean` through `new`/`delete` or `make`/`release`.
@@ -880,13 +900,92 @@ An execution flow whose lifetime is scoped by its parent and whose resources can
 _Avoid_: normal thread, scoped task
 
 **Unbounded flow**:
-An execution flow that may outlive its parent. Borrowed resources crossing into it require an explicit revocable contract.
+An execution flow that may outlive its parent. Under proposed ADR-0065 it does
+not borrow from the parent; what crosses is decided by the region kind of the
+resource. Until that ADR is accepted, the current revocable-access contract
+remains the accepted surface.
 _Avoid_: detached ownership, background task
+
+**Weak identity**:
+A proposed derived type property: a type has weak identity when it has no
+`drop`, so it carries no logical destruction obligation. The compiler derives
+it, so a user cannot declare it or lie about it. Under proposed ADR-0065, a
+weak-identity value may leave a scope without a destructor call, and a
+weak-identity erased payload may be owned even though it still depends on its
+originating region.
+_Avoid_: trivial type, POD, no-op drop, copy type
+
+**Strong identity**:
+A proposed derived type property: a type has strong identity when it has a
+`drop`, so it carries a logical destruction obligation. Under proposed
+ADR-0065, function-return metadata must identify captured values with strong
+identity so the receiver can discharge their `drop` obligations.
+Weak-identity captures need no such metadata, but still depend on their
+originating region.
+_Avoid_: owner type, destructor type, heavy type
+
+**Atomicity**:
+The proposed contract that reads and writes through an atomic slot are atomic,
+and that methods promising the contract use only atomic operations. The name
+is a candidate, not settled. The contract is ordinary and proved by the type
+system; atomic machine operations are compiler-provided primitives.
+_Avoid_: lock capability, `SyncWrite`
+
+**Atomic slot**:
+The proposed `Atomic<T>` wrapper accepts references, primitive values, and POD
+values. Reference payloads such as `&T` and `lend T` are admitted directly but
+are not thereby POD. Bounded flows use `swap` to replace the slot's value or
+reference, not the referent. Every reference observed while the fork exists
+must remain valid through its operation boundary. It replaces the lock-based
+multi-writer capability. Only writes require atomic access, and a read of an
+atomic field is itself an atomic read. Data that must change together is
+grouped into one atomic field, not split across fields. The wrapper need not be
+a core type.
+_Avoid_: mutex, Arc, lock, shared cell
+
+**Atomic access group**:
+The proposed set of structured forks that receive access to the same atomic
+cell, including nested recipients and aliases of that cell. Its collective
+`merge` waits for every member before invalidating the cell's prior views.
+_Avoid_: per-argument fork set, hazard-pointer list
+
+**Atomic view generation**:
+A proposed compile-time identity for the interval between collective merges of
+the access group for one atomic cell. A collective merge invalidates views
+derived from that cell in the previous generation. The generation is analyser
+state, not a runtime counter.
+_Avoid_: epoch counter, runtime hazard record
+
+**Regions-and-permissions model**:
+The proposed framing for the full-Zith design: regions describe where storage
+lives and permissions describe which flows may access or mutate it. Ownership
+remains a mechanism for tracking resource identity and destruction obligations,
+not the name of the whole model.
+_Avoid_: ownership-only model
+
+**Region promotion**:
+The proposed MRA intrinsic that turns a buffer, array, or arena into a region
+with a dynamic lifetime domain that an unbounded move can carry. The promoted
+region can be reset as a region-state transition even when the operation
+touches no memory directly. `@regionPromote(buffer)` consumes the buffer and
+reuses its backing allocation where possible; elements with strong identity
+move with their destruction obligations.
+_Avoid_: allocation, buffer cast, arena wrap
+
+**Region reset**:
+The proposed no-op region-state transition that signals the compiler to
+invalidate references into the previous region state. It does not write
+memory, only the region guardian performs it, and the next access observes the
+new state. It is spelled `@regionReset(region)`.
+_Avoid_: clear, free, zero, wipe
 
 **Revokable access**:
 The full-Zith resource-access contract whose availability may be revoked by its
 parent flow. It is a reference whose access can be revoked, not a revocable
 value.
+The proposed ADR-0065 removes this contract, the `'`/`grant` prefix, and the
+`.hold()` guard, because unbounded flows move instead of borrowing. This entry
+describes the current accepted surface until that ADR is accepted.
 ADR-0034 fixes the source spelling as a type qualifier, not a wrapper type. The
 sigil `'` or the long form `grant` precedes any ownership qualifier except a
 bare `T`, so `'&T`, `'&mut T`, `'^T`, `'^mut T`, `'%T`, and `'%mut T` all
@@ -897,7 +996,9 @@ carries no revocable annotation.
 _Avoid_: revocable pointer, nullable borrow, cancellable reference
 
 **Waiter**:
-The minimal synchronization contract passed to a thread flow. It exposes `wait()`; the thread implementation decides whether waiting means joining, merging, or waiting for revocation completion.
+The minimal synchronization contract passed to a thread flow. Under proposed
+ADR-0065 it exposes `wait()` and can be used for merge and channels; the exact
+implementation is owned by the thread or channel type.
 _Avoid_: thread handle, future, join token
 
 **Node provenance**:

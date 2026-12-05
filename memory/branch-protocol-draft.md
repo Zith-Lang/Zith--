@@ -32,11 +32,18 @@ The full-Zith reference is `docs/Zith-spec.md`, and the older single-file aggreg
   through a context such as `use threading.pthread`.
 - `Thread<T>` is the minimum owned handle contract; concrete backend handles may
   expose extra methods such as priority, affinity, cancel, or `detach`.
-- `detach` consumes the handle but still counts as an unmerged `forkCount`.
+- `detach` consumes the handle but still leaves the fork pending.
 
 ## NRA
 
-`forkCount` remains the core share-node rule: 0 is owned, 1 is pending merge,
-and more than one pending fork on the same source is rejected. `merge` returns
-the entry result and does not pretend to reclaim a `share` value. Live handles at
+The `forkCount` counter and the `MultiShare<T>` transport are superseded by
+ADR-0035. Threads are proven per flow: a bounded flow is merged before the
+creating scope ends and an unbounded flow is revoked at scope end. `merge`
+returns the entry result and does not reclaim a `share` value. Live handles at
 scope exit are ownership errors.
+
+> The `revoke` path in this note is itself superseded by the proposed
+> [ADR-0065](../docs/adr/0065-atomic-writers-and-region-carrying-unbounded-threads.md):
+> unbounded threads move instead of borrow, so the `'`/`grant` prefix, `revoke`,
+> and `.hold()` are removed. See
+> `memory/weak-identity-and-atomic-writers.md`.

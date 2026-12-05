@@ -33,6 +33,12 @@ contracts, decisions, and gotchas that are not discoverable from the source alon
   the pitfalls that keep the pre-HIR SRA contract intact.
 - [nra-design.md](nra-design.md): future `Zith` NRA design decisions and link to
   the full `docs/nra-spec.md` contract.
+- [nia-design.md](nia-design.md): design and evaluation criteria for future
+  NIA, focused on RRA disjointness, actionable diagnostics, Zith state
+  transitions, and representative performance measurement.
+- [full-zith-capability-effect-contracts.md](full-zith-capability-effect-contracts.md):
+  discussion decisions for capability clauses, declared global ghost
+  parameters, purity, and conditional NRA effect summaries.
 - [platform-imports.md](platform-imports.md): implemented `Zith--` platform
   variants for `foo.<arch>.<os>.zithm` plus cache/target decisions.
 - [build-c-compile.md](build-c-compile.md): companion `.c` discovery/link flow,
@@ -63,8 +69,9 @@ contracts, decisions, and gotchas that are not discoverable from the source alon
 - [agent-scheduler.md](agent-scheduler.md): scheduler/agent-wait contract,
   `.awt/agent-state` writer rules, merge/test flow, and Sequenta bridge status.
 - [flat-containers-cache.md](flat-containers-cache.md): FlatMap/FlatSet API
-  contracts, hot-map migrations, cache/CLI `--no-cache`, and validation checks
-  landed during the consolidation pass.
+  contracts including bounded tombstone probes, hot-map migrations,
+  cache/CLI `--no-cache`, and validation checks landed during the consolidation
+  pass.
 - [hir-lowering-call-targets.md](hir-lowering-call-targets.md): distinguish a
   resolved call target from receiver-call syntax when lowering explicit `self`
   parameters.
@@ -73,6 +80,10 @@ contracts, decisions, and gotchas that are not discoverable from the source alon
   `docs/plans/archive/release-*.old.md`.
 - [branch-protocol-draft.md](branch-protocol-draft.md): short pointer to the
   full-Zith thread-model draft in `docs/plans/branch-protocol.md`.
+- [weak-identity-and-atomic-writers.md](weak-identity-and-atomic-writers.md):
+  proposed full-Zith direction that removes `MultiWrite` and the `'`/`grant`
+  prefix, adds the bounded `Atomic<&T>` swap slot, moves unbounded threads by
+  region carry, and introduces the new weak-identity concept.
 - [discord-mcp.md](discord-mcp.md): ByteAsk Discord MCP server registration,
   the stdio-only limitation of the v1.0.0 release JAR, and the env-var/token
   requirements to run it.
