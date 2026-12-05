@@ -48,14 +48,16 @@ class FlatSet {
     }
 
     template <typename LK> size_t find_slot(LK &&key, size_t hash) const {
-        if (capacity() == 0)
+        const size_t cap = capacity();
+        if (cap == 0)
             return SIZE_MAX;
-        size_t idx = probe(hash, capacity());
-        while (metadata_[idx] != FM_EMPTY) {
-            if (metadata_[idx] == FM_OCCUPIED && hashes_[idx] == hash &&
-                eq_(keys_[idx], std::forward<LK>(key)))
+        size_t idx = probe(hash, cap);
+        for (size_t probes = 0; probes < cap; ++probes) {
+            if (metadata_[idx] == FM_EMPTY)
+                return SIZE_MAX;
+            if (metadata_[idx] == FM_OCCUPIED && hashes_[idx] == hash && eq_(keys_[idx], key))
                 return idx;
-            idx = (idx + 1) & (capacity() - 1);
+            idx = (idx + 1) & (cap - 1);
         }
         return SIZE_MAX;
     }
@@ -65,7 +67,7 @@ class FlatSet {
             rehash(capacity() ? capacity() * 2 : 16);
         size_t idx = probe(hash, capacity());
         while (metadata_[idx] == FM_OCCUPIED) {
-            if (hashes_[idx] == hash && eq_(keys_[idx], std::forward<LK>(key)))
+            if (hashes_[idx] == hash && eq_(keys_[idx], key))
                 return false;
             idx = (idx + 1) & (capacity() - 1);
         }

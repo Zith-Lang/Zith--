@@ -30,6 +30,11 @@ already exists, do not add new compiler features or rewrite architectures.
 - Do not erase while iterating a flat container. Collect keys/values into a
   vector first, then erase after the loop.
 - `FlatMap::erase` accepts a key, not an iterator.
+- `FlatMap::find_slot` and `FlatSet::find_slot` probe at most one full table
+  cycle. Tombstones are retained until rehash, so a table filled by insert/erase
+  churn can have no `FM_EMPTY` slot even when its live size is zero; an
+  unbounded lookup for a missing key would otherwise loop forever. Regression
+  tests live in `tests/test-memory.cpp`.
 - The string hash is transparent, so `FlatMap<std::string, ...>::get("literal")`
   and related string_view lookups work without converting to `std::string` first.
 

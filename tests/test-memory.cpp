@@ -49,6 +49,12 @@ struct CustomKeyHash {
     }
 };
 
+struct IdentityHash {
+    size_t operator()(size_t key) const noexcept {
+        return key;
+    }
+};
+
 void test_arena_destroys_owned_objects() {
     Tracked::reset();
     {
@@ -197,6 +203,28 @@ void test_flat_map_custom_key_hash() {
     CHECK(!values.contains(CustomKey{9, 9}), "FlatMap misses absent custom keys");
 }
 
+void test_flat_map_lookup_terminates_with_only_tombstones() {
+    memory::FlatMap<size_t, int, IdentityHash> values(16);
+    for (size_t key = 0; key < 16; ++key) {
+        values.insert(key, static_cast<int>(key));
+        values.erase(key);
+    }
+
+    CHECK_EQ(values.size(), 0u, "FlatMap size excludes erased slots");
+    CHECK(values.get(16) == nullptr, "FlatMap misses when every slot is a tombstone");
+}
+
+void test_flat_set_lookup_terminates_with_only_tombstones() {
+    memory::FlatSet<size_t, IdentityHash> values(16);
+    for (size_t key = 0; key < 16; ++key) {
+        values.insert(key);
+        values.erase(key);
+    }
+
+    CHECK_EQ(values.size(), 0u, "FlatSet size excludes erased slots");
+    CHECK(!values.contains(16), "FlatSet misses when every slot is a tombstone");
+}
+
 } // namespace
 
 static void test_memory() {
@@ -210,6 +238,8 @@ static void test_memory() {
     test_flat_set_insert_contains_erase();
     test_flat_set_string_and_iteration();
     test_flat_map_custom_key_hash();
+    test_flat_map_lookup_terminates_with_only_tombstones();
+    test_flat_set_lookup_terminates_with_only_tombstones();
 }
 
 TEST_MAIN(memory)
