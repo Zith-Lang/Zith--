@@ -46,6 +46,8 @@ LLD_HAS_DRIVER(macho)
 #include <unistd.h>
 #endif
 
+#include "common/test-output-buffer.hpp"
+
 namespace zith::cc {
 
 namespace {
@@ -60,10 +62,14 @@ const char *compilerDriverPath() {
 #endif
 }
 
-int captureProgram(const std::vector<std::string> &arguments, std::string &output) {
+} // namespace
+
+int captureProgram(const std::vector<std::string> &arguments, std::string &output,
+                   const bool limitTestLogs) {
 #if defined(_WIN32) || defined(ZITH_IS_WASM)
     (void)arguments;
     (void)output;
+    (void)limitTestLogs;
     return -1;
 #else
     if (arguments.empty())
@@ -96,6 +102,7 @@ int captureProgram(const std::vector<std::string> &arguments, std::string &outpu
 
     close(pipefd[1]);
     std::array<char, 4096> buffer{};
+    common::TestOutputBuffer boundedOutput;
     while (true) {
         const ssize_t bytes = read(pipefd[0], buffer.data(), buffer.size());
         if (bytes == 0)
@@ -105,9 +112,15 @@ int captureProgram(const std::vector<std::string> &arguments, std::string &outpu
                 continue;
             break;
         }
-        output.append(buffer.data(), static_cast<size_t>(bytes));
+        const std::string_view chunk(buffer.data(), static_cast<size_t>(bytes));
+        if (limitTestLogs)
+            boundedOutput.append(chunk);
+        else
+            output.append(chunk);
     }
     close(pipefd[0]);
+    if (limitTestLogs)
+        output.append(boundedOutput.take());
 
     int status = 0;
     while (waitpid(child, &status, 0) < 0) {
@@ -117,6 +130,8 @@ int captureProgram(const std::vector<std::string> &arguments, std::string &outpu
     return status;
 #endif
 }
+
+namespace {
 
 int normalizeExitStatus(const int status) {
 #ifdef _WIN32

@@ -1,7 +1,6 @@
 #include "compilation-session.hpp"
 
 #include "cc/driver.hpp"
-#include "common/test-output-buffer.hpp"
 #include "memory/flat-set.hpp"
 #include "session/project-options-merge.hpp"
 
@@ -55,71 +54,6 @@ namespace {
         execvp(argv.front(), argv.data());
         _exit(127);
     }
-
-    int status = 0;
-    while (waitpid(child, &status, 0) < 0) {
-        if (errno != EINTR)
-            return -1;
-    }
-    return status;
-#endif
-}
-
-[[maybe_unused]] int captureProgram(const std::vector<std::string> &arguments,
-                                    std::string &output, const bool limitTestLogs) {
-#if defined(_WIN32) || defined(ZITH_IS_WASM)
-    (void)arguments;
-    (void)output;
-    (void)limitTestLogs;
-    return -1;
-#else
-    if (arguments.empty())
-        return -1;
-
-    int pipefd[2] = {-1, -1};
-    if (pipe(pipefd) != 0)
-        return -1;
-
-    std::vector<char *> argv;
-    argv.reserve(arguments.size() + 1U);
-    for (const auto &argument : arguments)
-        argv.push_back(const_cast<char *>(argument.c_str()));
-    argv.push_back(nullptr);
-
-    const pid_t child = fork();
-    if (child < 0) {
-        close(pipefd[0]);
-        close(pipefd[1]);
-        return -1;
-    }
-    if (child == 0) {
-        close(pipefd[0]);
-        dup2(pipefd[1], STDOUT_FILENO);
-        dup2(pipefd[1], STDERR_FILENO);
-        close(pipefd[1]);
-        execvp(argv.front(), argv.data());
-        _exit(127);
-    }
-
-    close(pipefd[1]);
-    common::TestOutputBuffer boundedOutput;
-    char buffer[4096];
-    ssize_t bytes = 0;
-    while ((bytes = read(pipefd[0], buffer, sizeof(buffer))) != 0) {
-        if (bytes < 0) {
-            if (errno == EINTR)
-                continue;
-            break;
-        }
-        const std::string_view chunk(buffer, static_cast<size_t>(bytes));
-        if (limitTestLogs)
-            boundedOutput.append(chunk);
-        else
-            output.append(chunk);
-    }
-    close(pipefd[0]);
-    if (limitTestLogs)
-        output.append(boundedOutput.take());
 
     int status = 0;
     while (waitpid(child, &status, 0) < 0) {
@@ -464,7 +398,7 @@ bool CompilationSession::execAfterLink(const bool capture) {
 
     // Avoid duplicating any pending parent stdio buffers into the forked child.
     std::fflush(nullptr);
-    const int execResult = capture ? captureProgram({exePath}, mChildOutput, mTestOutputCapture)
+    const int execResult = capture ? cc::captureProgram({exePath}, mChildOutput, mTestOutputCapture)
                                    : runProgram({exePath});
     if (execResult == -1) {
         writeOutput("%s[error]%s failed to launch executable\n", ansicolor("\033[31m"),

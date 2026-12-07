@@ -77,4 +77,11 @@ LinkResult linkNative(const LinkRequest &request);
 bool isValidLibraryName(std::string_view name);
 std::string displayCommand(const std::vector<std::string> &arguments);
 
+/// Run `arguments` as a child process, capturing merged stdout/stderr into
+/// `output`, and return its raw wait status (or -1 on spawn failure). When
+/// `limitTestLogs` is set, framed test-log bodies in the captured output are
+/// bounded through common::TestOutputBuffer instead of appended verbatim.
+int captureProgram(const std::vector<std::string> &arguments, std::string &output,
+                   bool limitTestLogs = false);
+
 } // namespace zith::cc
