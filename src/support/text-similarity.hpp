@@ -29,7 +29,7 @@ inline std::size_t levenshteinDistance(std::string_view a, std::string_view b) {
         curr[0] = i;
         for (std::size_t j = 1; j <= m; ++j) {
             const std::size_t cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
-            curr[j] = std::min({prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost});
+            curr[j]                = std::min({prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost});
         }
         std::swap(prev, curr);
     }

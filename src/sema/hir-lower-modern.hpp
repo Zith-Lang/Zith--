@@ -345,6 +345,43 @@ private:
 
     const frontend::Declaration *findDecl(const session::ModuleArtifact &module,
                                           frontend::DeclId id) const noexcept;
+    /// Returns the first Function declaration for which `match` holds, searching
+    /// the current module first and then every other module in snapshot order.
+    /// `module_out`, when non-null, receives the module that owns the returned
+    /// declaration; it is left untouched when nothing matches. Modules without a
+    /// frontend snapshot are skipped.
+    template <typename Match>
+    const frontend::Declaration *
+    findFunctionAcrossModules(const session::ModuleArtifact **module_out, Match match) const {
+        const auto firstIn = [&](const session::ModuleArtifact &module) {
+            if (module.frontend == nullptr)
+                return static_cast<const frontend::Declaration *>(nullptr);
+            for (const auto &candidate : module.frontend->declarations()) {
+                if (candidate.kind != frontend::DeclKind::Function)
+                    continue;
+                if (match(candidate))
+                    return &candidate;
+            }
+            return static_cast<const frontend::Declaration *>(nullptr);
+        };
+        if (current_module_ != nullptr) {
+            if (const auto *decl = firstIn(*current_module_)) {
+                if (module_out != nullptr)
+                    *module_out = current_module_;
+                return decl;
+            }
+        }
+        for (const auto &module_ptr : snapshot_.modules()) {
+            if (current_module_ != nullptr && module_ptr->key == current_module_->key)
+                continue;
+            if (const auto *decl = firstIn(*module_ptr)) {
+                if (module_out != nullptr)
+                    *module_out = module_ptr.get();
+                return decl;
+            }
+        }
+        return nullptr;
+    }
     const session::ResolvedName *findResolvedExpr(frontend::ExprId id) const noexcept;
     /// Declaration sema selected for an overloaded call at this callee, if any.
     const PerModuleSema::CallTarget *overloadTarget(frontend::ExprId callee) const noexcept;

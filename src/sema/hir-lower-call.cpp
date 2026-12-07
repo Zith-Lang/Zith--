@@ -47,34 +47,10 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
             owner_name = std::string(baseTypeName(owner_name));
             // Search the calling module first (same behavior as sema), then
             // fall back to the declaring module when the owner was imported.
-            const auto findIn = [&](const session::ModuleArtifact &module,
-                                    const frontend::Declaration **out) {
-                for (const auto &decl : module.frontend->declarations()) {
-                    if (decl.kind != frontend::DeclKind::Function)
-                        continue;
-                    if (decl.ownerName != owner_name || decl.name != callee_expr.text)
-                        continue;
-                    *out = &decl;
-                    return true;
-                }
-                return false;
-            };
-            const frontend::Declaration *candidate = nullptr;
-            if (findIn(*current_module_, &candidate)) {
-                method_decl    = candidate;
-                owner_artifact = current_module_;
-            } else {
-                for (const auto &module_ptr : snapshot_.modules()) {
-                    const auto &module = *module_ptr;
-                    if (module.key == current_module_->key || module.frontend == nullptr)
-                        continue;
-                    if (findIn(module, &candidate)) {
-                        method_decl    = candidate;
-                        owner_artifact = &module;
-                        break;
-                    }
-                }
-            }
+            method_decl =
+                findFunctionAcrossModules(&owner_artifact, [&](const frontend::Declaration &decl) {
+                    return decl.ownerName == owner_name && decl.name == callee_expr.text;
+                });
         }
     }
 
@@ -196,20 +172,18 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
             // monomorphization. Sema resolved the callee to the trait
             // requirement, but the executable target is the concrete
             // `implement Owner as Trait` method for the instantiated `T`.
-            const std::string owner_name = concrete_owner;
-            const auto findConcrete      = [&](const session::ModuleArtifact &module,
-                                               const frontend::Declaration **out) {
-                for (const auto &candidate : module.frontend->declarations()) {
-                    if (candidate.kind != frontend::DeclKind::Function ||
-                        candidate.ownerName != owner_name || candidate.name != callee_expr.text ||
+            const std::string owner_name          = concrete_owner;
+            const frontend::Declaration *concrete = findFunctionAcrossModules(
+                &owner_artifact, [&](const frontend::Declaration &candidate) {
+                    if (candidate.ownerName != owner_name || candidate.name != callee_expr.text ||
                         !candidate.body)
-                        continue;
+                        return false;
                     if (!bound_trait_name.empty() && candidate.traitName != bound_trait_name)
-                        continue;
-                    const bool candidate_has_receiver = !candidate.parameters.empty() &&
-                                                        candidate.parameters.front().name == "self";
-                    const size_t declared_fixed       = candidate.parameters.size();
-                    const size_t min_fixed            = candidate.parameters.empty() ? 0U : [&]() {
+                        return false;
+                    const bool candidate_has_receiver =
+                        !candidate.parameters.empty() && candidate.parameters.front().name == "self";
+                    const size_t declared_fixed = candidate.parameters.size();
+                    const size_t min_fixed      = candidate.parameters.empty() ? 0U : [&]() {
                         size_t count = candidate_has_receiver ? candidate.parameters.size() - 1U
                                                               : candidate.parameters.size();
                         for (size_t index = candidate.parameters.size(); index > 0U; --index) {
@@ -222,33 +196,13 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
                         }
                         return count;
                     }();
-                    const size_t provided_args        = expr.operands.size() - 1U;
-                    if (provided_args < min_fixed || provided_args > declared_fixed)
-                        continue;
-                    *out = &candidate;
-                    return true;
-                }
-                return false;
-            };
-            const frontend::Declaration *concrete = nullptr;
-            if (findConcrete(*current_module_, &concrete)) {
-                method_decl    = concrete;
-                owner_artifact = current_module_;
-            } else {
-                for (const auto &module_ptr : snapshot_.modules()) {
-                    const auto &module = *module_ptr;
-                    if (module.key == current_module_->key || module.frontend == nullptr)
-                        continue;
-                    if (findConcrete(module, &concrete)) {
-                        method_decl    = concrete;
-                        owner_artifact = &module;
-                        break;
-                    }
-                }
-            }
+                    const size_t provided_args = expr.operands.size() - 1U;
+                    return provided_args >= min_fixed && provided_args <= declared_fixed;
+                });
             static_generic_bound_call = concrete != nullptr;
             if (concrete == nullptr)
                 return hir::kInvalidHirExpr;
+            method_decl         = concrete;
             bound_impl_concrete = true;
             // A value receiver keeps the ordinary instance-call lowering so the
             // implicit `self` pointer is still injected; only the static
@@ -266,34 +220,12 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
             const auto *st = sema_.typeTable().struct_type(pointee);
             if (st != nullptr) {
                 std::string owner_name(st->name);
-                owner_name = std::string(baseTypeName(owner_name));
-                const auto findConcrete = [&](const session::ModuleArtifact &module,
-                                              const frontend::Declaration **out) {
-                    for (const auto &candidate : module.frontend->declarations()) {
-                        if (candidate.kind != frontend::DeclKind::Function ||
-                            candidate.ownerName != owner_name || candidate.name != callee_expr.text)
-                            continue;
-                        *out = &candidate;
-                        return true;
-                    }
-                    return false;
-                };
-                const frontend::Declaration *concrete = nullptr;
-                if (findConcrete(*current_module_, &concrete)) {
-                    method_decl    = concrete;
-                    owner_artifact = current_module_;
-                } else {
-                    for (const auto &module_ptr : snapshot_.modules()) {
-                        const auto &module = *module_ptr;
-                        if (module.key == current_module_->key || module.frontend == nullptr)
-                            continue;
-                        if (findConcrete(module, &concrete)) {
-                            method_decl    = concrete;
-                            owner_artifact = &module;
-                            break;
-                        }
-                    }
-                }
+                owner_name  = std::string(baseTypeName(owner_name));
+                method_decl = findFunctionAcrossModules(
+                    &owner_artifact, [&](const frontend::Declaration &candidate) {
+                        return candidate.ownerName == owner_name &&
+                               candidate.name == callee_expr.text;
+                    });
             }
         }
     }
