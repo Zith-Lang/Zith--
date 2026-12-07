@@ -251,6 +251,17 @@ void AstLowerer::parseImportSelectors(ImportDecl &import) {
     else
         snapshot_.diagnostics_.push_back({import.pathSpan, "expected '}' after import selectors"});
 }
+void AstLowerer::parseExternalSymbolAlias(Declaration &declaration, uint32_t start) {
+    if (index_ >= token_count_ || snapshot_.tokens_[index_].kind != TokenKind::Identifier) {
+        snapshot_.diagnostics_.push_back(
+            {range(start, index_), "external symbol alias requires an identifier after '= extern'",
+             false, diagnostics::err::ExpectedExpr});
+        return;
+    }
+    declaration.externalSymbol     = std::string(text(index_));
+    declaration.externalSymbolSpan = tokenSpan(index_);
+    ++index_;
+}
 void AstLowerer::lowerMacroDeclaration(uint32_t start, Visibility visibility, bool isRaw,
                                        const bool isTag, const std::vector<Attribute> &attributes) {
     ++index_; // consume `macro`
@@ -719,16 +730,7 @@ DeclId AstLowerer::lowerDeclaration(uint32_t start, DeclKind kind, Visibility vi
                      false, diagnostics::err::UnsupportedSyntax});
             }
             index_ += 2U; // consume `= extern`
-            if (index_ >= token_count_ || snapshot_.tokens_[index_].kind != TokenKind::Identifier) {
-                snapshot_.diagnostics_.push_back(
-                    {range(start, index_),
-                     "external symbol alias requires an identifier after '= extern'", false,
-                     diagnostics::err::ExpectedExpr});
-            } else {
-                declaration.externalSymbol     = std::string(text(index_));
-                declaration.externalSymbolSpan = tokenSpan(index_);
-                ++index_;
-            }
+            parseExternalSymbolAlias(declaration, start);
         } else if (text(index_) == "=") {
             snapshot_.diagnostics_.push_back(
                 {tokenSpan(index_), "function assignment syntax requires '= extern <identifier>'",
@@ -765,16 +767,7 @@ DeclId AstLowerer::lowerDeclaration(uint32_t start, DeclKind kind, Visibility vi
                      diagnostics::err::UnsupportedSyntax});
             }
             ++index_;
-            if (index_ >= token_count_ || snapshot_.tokens_[index_].kind != TokenKind::Identifier) {
-                snapshot_.diagnostics_.push_back(
-                    {range(start, index_),
-                     "external symbol alias requires an identifier after '= extern'", false,
-                     diagnostics::err::ExpectedExpr});
-            } else {
-                declaration.externalSymbol     = std::string(text(index_));
-                declaration.externalSymbolSpan = tokenSpan(index_);
-                ++index_;
-            }
+            parseExternalSymbolAlias(declaration, start);
         } else {
             if (isExtern) {
                 snapshot_.diagnostics_.push_back(

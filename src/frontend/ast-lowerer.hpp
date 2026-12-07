@@ -176,6 +176,10 @@ private:
     void parseImportPath(ImportDecl &import);
     void parseImportDepth(ImportDecl &import);
     void parseImportSelectors(ImportDecl &import);
+    /// Consumes the `<identifier>` after an `= extern` alias and stores it on
+    /// `declaration`; emits the "requires an identifier" diagnostic when the
+    /// next token is not an identifier. `start` anchors that diagnostic.
+    void parseExternalSymbolAlias(Declaration &declaration, uint32_t start);
     void lowerMacroDeclaration(uint32_t start, Visibility visibility, bool isRaw, bool isTag,
                                const std::vector<Attribute> &attributes);
     void lowerImplementBlock(uint32_t start, Visibility visibility,
