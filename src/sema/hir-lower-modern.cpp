@@ -1188,6 +1188,18 @@ hir::HirExprId HirLowerModern::emitSlotLoad(const hir::HirSlotId slot, const typ
     return addExpr(hir::HirSlotLoad{slot, type});
 }
 
+hir::HirExprId HirLowerModern::addressOfValue(const frontend::ExprId id,
+                                              const hir::HirExprId value) {
+    auto address = lowerLValueAddr(id);
+    if (address != hir::kInvalidHirExpr)
+        return address;
+    const auto inner_type = typeOfExpr(id);
+    const auto slot       = next_slot_++;
+    current_fn_->blocks[current_block_].insts.push(emitSlotAlloca(slot, inner_type));
+    current_fn_->blocks[current_block_].insts.push(emitSlotStore(slot, value));
+    return addExpr(hir::HirSlotAddr{slot, inner_type});
+}
+
 size_t HirLowerModern::newBlock() {
     const auto block = current_fn_->blocks.size();
     current_fn_->blocks.emplace(arena_);

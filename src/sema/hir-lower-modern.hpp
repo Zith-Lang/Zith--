@@ -550,6 +550,10 @@ private:
                                   uint32_t alignmentBytes = 0U);
     hir::HirExprId emitSlotStore(hir::HirSlotId slot, hir::HirExprId value);
     hir::HirExprId emitSlotLoad(hir::HirSlotId slot, types::TypeId type);
+    /// Address of `id` as an lvalue, or a freshly spilled slot holding `value`
+    /// when `id` is not addressable (a call result, literal, ...). Used where a
+    /// pointer to a by-value argument is required.
+    hir::HirExprId addressOfValue(frontend::ExprId id, hir::HirExprId value);
     size_t newBlock();
     /// Make `block` current and (re)initialize its instruction list. Every
     /// block starts empty in this lowering; centralizing the pair keeps the

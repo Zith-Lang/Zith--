@@ -1293,16 +1293,7 @@ hir::HirExprId HirLowerModern::lowerExpandedVariadicSliceTail(
             if (inner_is_borrow_pointer) {
                 argument = lowerExpr(inner_id);
             } else {
-                auto address = lowerLValueAddr(inner_id);
-                if (address == hir::kInvalidHirExpr) {
-                    const auto inner_type = typeOfExpr(inner_id);
-                    const auto slot       = next_slot_++;
-                    current_fn_->blocks[current_block_].insts.push(
-                        emitSlotAlloca(slot, inner_type));
-                    current_fn_->blocks[current_block_].insts.push(emitSlotStore(slot, argument));
-                    address = addExpr(hir::HirSlotAddr{slot, inner_type});
-                }
-                argument = address;
+                argument = addressOfValue(inner_id, argument);
             }
         }
         if (argument == hir::kInvalidHirExpr)
