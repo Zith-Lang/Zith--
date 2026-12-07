@@ -236,8 +236,7 @@ bool HirLowerModern::lowerStatement(frontend::StmtId id, hir::HirExprId &last_va
             emitCleanupFrom(target->cleanup_depth);
             emitJump(target->break_block);
         }
-        setCurrentBlock(newBlock());
-        current_fn_->blocks[current_block_].insts = memory::DynArray<hir::HirExprId>(arena_);
+        beginBlock(newBlock());
         return true;
     case frontend::StmtKind::Continue:
         if (loop_stack_.empty()) {
@@ -266,8 +265,7 @@ bool HirLowerModern::lowerStatement(frontend::StmtId id, hir::HirExprId &last_va
             emitCleanupFrom(target->cleanup_depth);
             emitJump(target->continue_block);
         }
-        setCurrentBlock(newBlock());
-        current_fn_->blocks[current_block_].insts = memory::DynArray<hir::HirExprId>(arena_);
+        beginBlock(newBlock());
         return true;
     case frontend::StmtKind::Jump: {
         if (!current_fn_is_state_) {

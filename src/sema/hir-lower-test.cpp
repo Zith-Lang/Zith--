@@ -110,19 +110,16 @@ void HirLowerModern::emitPrintI32(const hir::HirExprId value) {
     is_zero.else_block = static_cast<hir::HirBlockId>(scale_setup);
     setTerminator(addExpr(std::move(is_zero)));
 
-    setCurrentBlock(zero_block);
-    current_fn_->blocks[zero_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(zero_block);
     emit_putchar(emitI32Literal('0'));
     emitJump(done_block);
 
     // scale = 1; while (scale * 10 <= value) scale = scale * 10;
-    setCurrentBlock(scale_setup);
-    current_fn_->blocks[scale_setup].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(scale_setup);
     current_fn_->blocks[scale_setup].insts.push(emitSlotStore(scale_slot, emitI32Literal(1)));
     emitJump(scale_head);
 
-    setCurrentBlock(scale_head);
-    current_fn_->blocks[scale_head].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(scale_head);
     {
         const auto next =
             i32_binary(emitSlotLoad(scale_slot, i32), emitI32Literal(10), hir::HirBinaryOp::Mul);
@@ -136,19 +133,16 @@ void HirLowerModern::emitPrintI32(const hir::HirExprId value) {
         more.else_block = static_cast<hir::HirBlockId>(digit_setup);
         setTerminator(addExpr(std::move(more)));
         // The body reads the freshly computed scale from `next_slot`.
-        setCurrentBlock(scale_body);
-        current_fn_->blocks[scale_body].insts = memory::DynArray<hir::HirExprId>(arena_);
+        beginBlock(scale_body);
         current_fn_->blocks[scale_body].insts.push(
             emitSlotStore(scale_slot, emitSlotLoad(next_slot, i32)));
         emitJump(scale_head);
     }
 
-    setCurrentBlock(digit_setup);
-    current_fn_->blocks[digit_setup].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(digit_setup);
     emitJump(digit_head);
 
-    setCurrentBlock(digit_head);
-    current_fn_->blocks[digit_head].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(digit_head);
     {
         const auto digit = i32_binary(emitSlotLoad(value_slot, i32), emitSlotLoad(scale_slot, i32),
                                       hir::HirBinaryOp::Div);
@@ -167,8 +161,7 @@ void HirLowerModern::emitPrintI32(const hir::HirExprId value) {
         setTerminator(addExpr(std::move(digit_more)));
     }
 
-    setCurrentBlock(done_block);
-    current_fn_->blocks[done_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(done_block);
 }
 
 hir::HirExprId HirLowerModern::lowerTestAssert(const frontend::Expression &expr) {
@@ -188,14 +181,12 @@ hir::HirExprId HirLowerModern::lowerTestAssert(const frontend::Expression &expr)
         branch.else_block = static_cast<hir::HirBlockId>(fail_block);
         setTerminator(addExpr(std::move(branch)));
 
-        setCurrentBlock(fail_block);
-        current_fn_->blocks[fail_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+        beginBlock(fail_block);
         hir::HirRuntimePanic panic;
         panic.code = diagnostics::err::Panic;
         setTerminator(addExpr(std::move(panic)));
 
-        setCurrentBlock(pass_block);
-        current_fn_->blocks[pass_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+        beginBlock(pass_block);
         return hir::kInvalidHirExpr;
     }
 
@@ -220,15 +211,13 @@ hir::HirExprId HirLowerModern::lowerTestAssert(const frontend::Expression &expr)
     branch.else_block = static_cast<hir::HirBlockId>(fail_block);
     setTerminator(addExpr(std::move(branch)));
 
-    setCurrentBlock(fail_block);
-    current_fn_->blocks[fail_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(fail_block);
     emitCleanupFrom(0);
     hir::HirRet fail_ret;
     fail_ret.value = emitI32Literal(static_cast<int64_t>(failure_id));
     setTerminator(addExpr(std::move(fail_ret)));
 
-    setCurrentBlock(pass_block);
-    current_fn_->blocks[pass_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(pass_block);
     return hir::kInvalidHirExpr;
 }
 
@@ -260,8 +249,7 @@ hir::HirExprId HirLowerModern::lowerTestCheck(const frontend::Expression &expr) 
     branch.else_block = static_cast<hir::HirBlockId>(fail_block);
     setTerminator(addExpr(std::move(branch)));
 
-    setCurrentBlock(fail_block);
-    current_fn_->blocks[fail_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(fail_block);
     const std::string report_name =
         test_module_.empty() ? current_test_name_ : test_module_ + "::" + current_test_name_;
     emitPutcharLiteral(std::string(common::kTestCheckFailurePrefix) + report_name + " ");
@@ -269,12 +257,10 @@ hir::HirExprId HirLowerModern::lowerTestCheck(const frontend::Expression &expr) 
     emitPutcharLiteral("\n");
     emitJump(merge_block);
 
-    setCurrentBlock(pass_block);
-    current_fn_->blocks[pass_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(pass_block);
     emitJump(merge_block);
 
-    setCurrentBlock(merge_block);
-    current_fn_->blocks[merge_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(merge_block);
     return hir::kInvalidHirExpr;
 }
 

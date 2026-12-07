@@ -202,8 +202,7 @@ hir::HirExprId HirLowerModern::lowerIndex(const frontend::Expression &expr,
     branch.else_block = static_cast<hir::HirBlockId>(none_block);
     setTerminator(addExpr(std::move(branch)));
 
-    setCurrentBlock(some_block);
-    current_fn_->blocks[some_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(some_block);
     {
         hir::HirIndex ok_index;
         ok_index.object   = emitSlotLoad(object_slot, object_type);
@@ -220,8 +219,7 @@ hir::HirExprId HirLowerModern::lowerIndex(const frontend::Expression &expr,
         emitJump(merge_block);
     }
 
-    setCurrentBlock(none_block);
-    current_fn_->blocks[none_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(none_block);
     {
         hir::HirMakeNone none;
         none.type = type;
@@ -230,8 +228,7 @@ hir::HirExprId HirLowerModern::lowerIndex(const frontend::Expression &expr,
         emitJump(merge_block);
     }
 
-    setCurrentBlock(merge_block);
-    current_fn_->blocks[merge_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(merge_block);
     return emitSlotLoad(result_slot, type);
 }
 hir::HirExprId HirLowerModern::lowerSliceRange(const frontend::Expression &expr,
@@ -364,8 +361,7 @@ hir::HirExprId HirLowerModern::lowerSliceRange(const frontend::Expression &expr,
     branch.else_block = static_cast<hir::HirBlockId>(none_block);
     setTerminator(addExpr(std::move(branch)));
 
-    setCurrentBlock(some_block);
-    current_fn_->blocks[some_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(some_block);
     {
         hir::HirMakeSlice ok_slice;
         ok_slice.object      = emitSlotLoad(object_slot, object_type);
@@ -385,8 +381,7 @@ hir::HirExprId HirLowerModern::lowerSliceRange(const frontend::Expression &expr,
         emitJump(merge_block);
     }
 
-    setCurrentBlock(none_block);
-    current_fn_->blocks[none_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(none_block);
     {
         hir::HirMakeNone none;
         none.type = type;
@@ -395,8 +390,7 @@ hir::HirExprId HirLowerModern::lowerSliceRange(const frontend::Expression &expr,
         emitJump(merge_block);
     }
 
-    setCurrentBlock(merge_block);
-    current_fn_->blocks[merge_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(merge_block);
     return emitSlotLoad(result_slot, type);
 }
 

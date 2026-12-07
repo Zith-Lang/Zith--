@@ -514,7 +514,10 @@ private:
     hir::HirExprId emitSlotStore(hir::HirSlotId slot, hir::HirExprId value);
     hir::HirExprId emitSlotLoad(hir::HirSlotId slot, types::TypeId type);
     size_t newBlock();
-    void setCurrentBlock(size_t block);
+    /// Make `block` current and (re)initialize its instruction list. Every
+    /// block starts empty in this lowering; centralizing the pair keeps the
+    /// insts reset from being forgotten when a new block becomes current.
+    void beginBlock(size_t block);
     void setTerminator(hir::HirExprId term);
     void emitJump(size_t target);
 };

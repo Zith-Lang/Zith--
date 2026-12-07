@@ -976,8 +976,7 @@ bool HirLowerModern::lowerFunctionBody(FunctionInfo &info) {
     current_test_name_            = current_fn_is_test_ ? info.decl->name : std::string{};
     current_test_failure_id_      = 0;
 
-    current_fn_->blocks.emplace(arena_);
-    current_fn_->blocks[0].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(newBlock());
 
     for (size_t index = 0; index < info.decl->parameters.size(); ++index) {
         const auto &parameter = info.decl->parameters[index];
@@ -1195,8 +1194,9 @@ size_t HirLowerModern::newBlock() {
     return block;
 }
 
-void HirLowerModern::setCurrentBlock(const size_t block) {
-    current_block_ = block;
+void HirLowerModern::beginBlock(const size_t block) {
+    current_block_                   = block;
+    current_fn_->blocks[block].insts = memory::DynArray<hir::HirExprId>(arena_);
 }
 
 void HirLowerModern::setTerminator(const hir::HirExprId term) {

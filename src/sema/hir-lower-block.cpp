@@ -235,8 +235,7 @@ hir::HirExprId HirLowerModern::lowerIf(const frontend::Expression &expr, const t
         }
     }
 
-    setCurrentBlock(then_block);
-    current_fn_->blocks[then_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(then_block);
     cleanup_stack_.push_back(CleanupFrame(arena_));
     const size_t then_cleanup = cleanup_stack_.size() - 1U;
     if (narrowed_local && narrow_then) {
@@ -259,8 +258,7 @@ hir::HirExprId HirLowerModern::lowerIf(const frontend::Expression &expr, const t
     const frontend::ExprId else_value_id =
         has_else ? (has_else_condition ? expr.operands[3] : expr.operands[2]) : frontend::ExprId{};
     if (has_else) {
-        setCurrentBlock(else_block);
-        current_fn_->blocks[else_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+        beginBlock(else_block);
         cleanup_stack_.push_back(CleanupFrame(arena_));
         const size_t else_cleanup = cleanup_stack_.size() - 1U;
         if (narrowed_local && !narrow_then)
@@ -290,8 +288,7 @@ hir::HirExprId HirLowerModern::lowerIf(const frontend::Expression &expr, const t
             emitJump(merge_block);
     }
 
-    setCurrentBlock(merge_block);
-    current_fn_->blocks[merge_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(merge_block);
     return has_value ? emitSlotLoad(result_slot, type) : hir::kInvalidHirExpr;
 }
 
@@ -323,8 +320,7 @@ hir::HirExprId HirLowerModern::lowerWhen(const frontend::Expression &expr,
         const bool is_default   = i < expr.conditions.size() && !expr.conditions[i];
 
         if (i > 0U) {
-            setCurrentBlock(chain_block);
-            current_fn_->blocks[chain_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+            beginBlock(chain_block);
         }
 
         const auto body_block = newBlock();
@@ -344,8 +340,7 @@ hir::HirExprId HirLowerModern::lowerWhen(const frontend::Expression &expr,
             chain_block = else_block;
         }
 
-        setCurrentBlock(body_block);
-        current_fn_->blocks[body_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+        beginBlock(body_block);
         // An `(f is Member)` case narrows reads of `f` to the member type.
         frontend::LocalId narrowed_local = {};
         types::TypeId narrowed_type      = types::kInvalidType;
@@ -388,8 +383,7 @@ hir::HirExprId HirLowerModern::lowerWhen(const frontend::Expression &expr,
             emitJump(merge_block);
     }
 
-    setCurrentBlock(merge_block);
-    current_fn_->blocks[merge_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(merge_block);
     return has_value ? emitSlotLoad(result_slot, type) : hir::kInvalidHirExpr;
 }
 
@@ -569,8 +563,7 @@ hir::HirExprId HirLowerModern::lowerWhile(const frontend::Expression &expr) {
 
     emitJump(header_block);
 
-    setCurrentBlock(header_block);
-    current_fn_->blocks[header_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(header_block);
     const auto cond                         = lowerCondition(expr.operands[0]);
     hir::HirBranch branch;
     branch.cond       = cond;
@@ -579,8 +572,7 @@ hir::HirExprId HirLowerModern::lowerWhile(const frontend::Expression &expr) {
     setTerminator(addExpr(std::move(branch)));
 
     loop_stack_.push_back({header_block, exit_block, expr.label, 0U});
-    setCurrentBlock(body_block);
-    current_fn_->blocks[body_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(body_block);
     cleanup_stack_.push_back(CleanupFrame(arena_));
     loop_stack_.back().cleanup_depth = cleanup_stack_.size() - 1U;
     (void)lowerExpr(expr.operands[1]);
@@ -592,8 +584,7 @@ hir::HirExprId HirLowerModern::lowerWhile(const frontend::Expression &expr) {
         emitJump(header_block);
     loop_stack_.pop_back();
 
-    setCurrentBlock(exit_block);
-    current_fn_->blocks[exit_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(exit_block);
     return hir::kInvalidHirExpr;
 }
 
@@ -609,8 +600,7 @@ hir::HirExprId HirLowerModern::lowerFor(const frontend::Expression &expr) {
 
     emitJump(header_block);
 
-    setCurrentBlock(header_block);
-    current_fn_->blocks[header_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(header_block);
     const auto cond                         = lowerCondition(expr.operands[0]);
     hir::HirBranch branch;
     branch.cond       = cond;
@@ -620,8 +610,7 @@ hir::HirExprId HirLowerModern::lowerFor(const frontend::Expression &expr) {
 
     // `continue` runs the step, so the step is the continue target; `break` exits.
     loop_stack_.push_back({step_block, exit_block, expr.label, 0U});
-    setCurrentBlock(body_block);
-    current_fn_->blocks[body_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(body_block);
     cleanup_stack_.push_back(CleanupFrame(arena_));
     loop_stack_.back().cleanup_depth = cleanup_stack_.size() - 1U;
     (void)lowerExpr(expr.operands[1]);
@@ -633,8 +622,7 @@ hir::HirExprId HirLowerModern::lowerFor(const frontend::Expression &expr) {
         emitJump(step_block);
     loop_stack_.pop_back();
 
-    setCurrentBlock(step_block);
-    current_fn_->blocks[step_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(step_block);
     if (expr.operands.size() >= 3U && expr.operands[2]) {
         const auto step = lowerExpr(expr.operands[2]);
         if (step != hir::kInvalidHirExpr)
@@ -643,8 +631,7 @@ hir::HirExprId HirLowerModern::lowerFor(const frontend::Expression &expr) {
     if (current_fn_->blocks[step_block].terminator == hir::kInvalidHirExpr)
         emitJump(header_block);
 
-    setCurrentBlock(exit_block);
-    current_fn_->blocks[exit_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(exit_block);
     return hir::kInvalidHirExpr;
 }
 
@@ -702,8 +689,7 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         }
         emitJump(header_block);
 
-        setCurrentBlock(header_block);
-        current_fn_->blocks[header_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+        beginBlock(header_block);
         const auto counter                      = emitSlotLoad(counter_slot, loop_type);
         hir::HirBinary low;
         low.lhs           = counter;
@@ -729,8 +715,7 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         branch.else_block = static_cast<hir::HirBlockId>(exit_block);
         setTerminator(addExpr(std::move(branch)));
 
-        setCurrentBlock(body_block);
-        current_fn_->blocks[body_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+        beginBlock(body_block);
         const auto loop_slot                  = localSlot(expr.forInBinding);
         current_fn_->blocks[body_block].insts.push(
             emitSlotAlloca(loop_slot, loop_type, loop_alignment));
@@ -752,8 +737,7 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
             emitJump(step_block);
         loop_stack_.pop_back();
 
-        setCurrentBlock(step_block);
-        current_fn_->blocks[step_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+        beginBlock(step_block);
         hir::HirLiteral one_literal;
         one_literal.type = loop_type;
         one_literal.i    = 1;
@@ -769,8 +753,7 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         if (current_fn_->blocks[step_block].terminator == hir::kInvalidHirExpr)
             emitJump(header_block);
 
-        setCurrentBlock(exit_block);
-        current_fn_->blocks[exit_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+        beginBlock(exit_block);
         return hir::kInvalidHirExpr;
     }
 
@@ -846,8 +829,7 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
     emitJump(header_block);
 
     // Header: `let step = iter.next(); if (step is End) break;`.
-    setCurrentBlock(header_block);
-    current_fn_->blocks[header_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(header_block);
     const auto next_call                    = makeMethodCall(next_module, next_decl);
     if (next_call == hir::kInvalidHirExpr)
         return hir::kInvalidHirExpr;
@@ -895,8 +877,7 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
     setTerminator(addExpr(std::move(branch)));
 
     // Body: loop = step as Element; lower the user block.
-    setCurrentBlock(body_block);
-    current_fn_->blocks[body_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(body_block);
     auto payload                          = emitSlotLoad(next_slot, next_type);
     if (has_optional) {
         // Optional payload extraction: field 0 for aggregate `?T`; the value
@@ -937,8 +918,7 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         emitJump(header_block);
     loop_stack_.pop_back();
 
-    setCurrentBlock(exit_block);
-    current_fn_->blocks[exit_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(exit_block);
     return hir::kInvalidHirExpr;
 }
 

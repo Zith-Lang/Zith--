@@ -622,8 +622,7 @@ hir::HirExprId HirLowerModern::lowerOptionalProp(const frontend::Expression &exp
     setTerminator(addExpr(std::move(branch)));
 
     // None: propagate by returning None from the enclosing function.
-    setCurrentBlock(none_block);
-    current_fn_->blocks[none_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(none_block);
     {
         hir::HirRet ret;
         hir::HirMakeNone make_none;
@@ -633,8 +632,7 @@ hir::HirExprId HirLowerModern::lowerOptionalProp(const frontend::Expression &exp
     }
 
     // Some: unwrap the payload into the result slot and carry on.
-    setCurrentBlock(some_block);
-    current_fn_->blocks[some_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(some_block);
     const auto payload = addExpr(hir::HirField{addExpr(hir::HirSlotAddr{slot, operand_type}), 0U,
                                                type, operand_type, hir::HirSafetyMode::Guarded});
     current_fn_->blocks[some_block].insts.push(emitSlotStore(result_slot, payload));
@@ -721,14 +719,12 @@ hir::HirExprId HirLowerModern::lowerOptionalPayload(const frontend::Expression &
     branch.else_block = static_cast<hir::HirBlockId>(none_block);
     setTerminator(addExpr(std::move(branch)));
 
-    setCurrentBlock(none_block);
-    current_fn_->blocks[none_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(none_block);
     hir::HirRuntimePanic panic;
     panic.code = 10003U;
     setTerminator(addExpr(std::move(panic)));
 
-    setCurrentBlock(some_block);
-    current_fn_->blocks[some_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+    beginBlock(some_block);
     if (isNicheOptional(operand_type))
         return emitSlotLoad(slot, operand_type);
     return addExpr(hir::HirField{addExpr(hir::HirSlotAddr{slot, operand_type}), 0U, type,
@@ -873,8 +869,7 @@ hir::HirExprId HirLowerModern::lowerCast(const frontend::Expression &expr,
         branch.else_block = static_cast<hir::HirBlockId>(none_block);
         setTerminator(addExpr(std::move(branch)));
 
-        setCurrentBlock(some_block);
-        current_fn_->blocks[some_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+        beginBlock(some_block);
         hir::HirOpaqueCast cast;
         cast.value         = emitSlotLoad(value_slot, from);
         cast.from          = from;
@@ -892,16 +887,14 @@ hir::HirExprId HirLowerModern::lowerCast(const frontend::Expression &expr,
             emitSlotStore(result_slot, addExpr(std::move(some))));
         emitJump(merge_block);
 
-        setCurrentBlock(none_block);
-        current_fn_->blocks[none_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+        beginBlock(none_block);
         hir::HirMakeNone none;
         none.type = result_type;
         current_fn_->blocks[none_block].insts.push(
             emitSlotStore(result_slot, addExpr(std::move(none))));
         emitJump(merge_block);
 
-        setCurrentBlock(merge_block);
-        current_fn_->blocks[merge_block].insts = memory::DynArray<hir::HirExprId>(arena_);
+        beginBlock(merge_block);
         return emitSlotLoad(result_slot, result_type);
     }
 
