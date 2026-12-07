@@ -1,12 +1,13 @@
 # Module ABI And Stable Runtime Type Identity
 
-Status: accepted.
+Status: accepted. Implemented and validated on the beta target (Linux x86-64).
 
 This ADR records the implementation choices for the release-blocking ABI and
 runtime-identity track of the Zith-- public beta. It finalizes the direction of
-`docs/deltas/generic-abi-type-identity.md` (review) and must be signed by the
-project owner before implementation starts. Nothing here is implemented yet;
-Zith-- is unchanged. It does not decide the full-Zith ABI, only the Zith--
+`docs/deltas/generic-abi-type-identity.md` (review). The decisions D1-D6 are
+implemented and validated on the beta target (Linux x86-64); the public
+stability claim waits on the beta acceptance run over every supported target.
+It does not decide the full-Zith ABI, only the Zith--
 module/artifact ABI and the project-local opaque identity for the beta target
 matrix (Linux x86-64).
 

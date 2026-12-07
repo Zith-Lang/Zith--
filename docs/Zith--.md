@@ -8,8 +8,10 @@ que evolui para Zith. O compilador `main` implementa Zith--; o estado das featur
 [`docs/impl-status.md`](impl-status.md).
 
 Zith-- está em beta: a superfície atual está quase completa e o seu comportamento é considerado
-estável. O trabalho previsto concentra-se em extensões aditivas da linguagem e da standard
-library, sem expectativa de alterar o comportamento existente.
+estável. A ABI dos módulos e a estabilidade dos runtime opaque tags estão implementadas e
+validadas no target da beta (Linux x86-64), mas a garantia pública fica condicionada à corrida de
+aceitação da beta sobre todos os targets suportados. O trabalho previsto concentra-se em extensões
+aditivas da linguagem e da standard library, sem expectativa de alterar o comportamento existente.
 
 A versão atual mantém os tipos e features existentes, com bindings, storage e ownership definidos
 por um núcleo verificável:
@@ -994,8 +996,12 @@ aberta guardada como `{ *void, u32 }`. `T as opaque` erradica um valor endereç�
 view para um slot local; `opaque is T` verifica o typeId; `opaque as T` devolve `?T`,
 produzindo `null` quando o typeId não corresponde, enquanto `raw opaque as T` reinterpreta sem
 verificação. Nesta iteração não há heap copy, vtable ou chamadas dinâmicas. O runtime opaque tag
-é um `u32` local ao projeto, atribuído pelo registry persistente a partir do canonical type id e
-preservado por imports e cache.
+é um `u32` local ao projeto, associado a um canonical type id. Depois de atribuído, o tag desse
+canonical type id não muda enquanto o estado durável de identidades do projeto for preservado; a
+mesma identidade produz o mesmo tag em builds frias e quentes, independentemente da ordem de
+compilação, e adicionar ou remover módulos não renumera tags já atribuídos. O estado durável vive
+fora do diretório de artefactos descartável, pelo que limpar os artefactos não o apaga. Ver a
+secção `Registry durável e fingerprint`.
 
 No call site de funções livres, métodos com argumentos por ponteiro e overloads, um binding `default` que alimenta um parâmetro `lend`/`view` exige a anotação `lend x` ou `view x`:
 
@@ -1034,6 +1040,67 @@ de reatribuir tags silenciosamente.
 o ponteiro guardado no campo 0 da tagged union, sem verificar o typeId nem fazer load do
 payload. Isto é útil para comparar ponteiros reais guardados por valores `opaque`, por exemplo
 depois de um teste `value is *char`.
+
+### Registry durável e fingerprint
+
+O estado que liga cada canonical type id ao seu runtime opaque tag (`canonical-any`) vive fora do
+diretório de artefactos descartável, em `.zith-identity`. Assim, `zithc clean` remove os artefactos
+`.zirl` regeneráveis mas não apaga os tags já atribuídos. Numa cold build, os canonical type ids são
+ordenados por `(hi, lo)` antes da atribuição sequencial, pelo que o tag de um tipo não depende da
+ordem em que os módulos são compilados. Depois de atribuído, um tag não muda enquanto o estado
+durável for preservado, incluindo quando um tipo é removido e mais tarde reintroduzido.
+
+Cada artefacto guarda ainda o fingerprint FNV-1a de 64 bits do mapa completo `canonical id -> tag`,
+calculado em ordem `(hi, lo)`. O fingerprint é uma identidade do build que atravessa fronteiras de
+confiança: dois builds limpos do mesmo projeto produzem o mesmo fingerprint, e trocar artefactos
+entre builds ou pessoas com fingerprints diferentes é um erro duro, nunca uma reutilização
+silenciosa com tags trocados. Durante a hydration incremental o fingerprint não é exigido, porque
+fica obsoleto assim que outro módulo introduz um tipo novo; a validade incremental é a
+consistência de cada mapping.
+
+## ABI de módulos
+
+Zith e Zith-- usam a mesma regra lógica para identificar símbolos de funções. A ABI é específica do
+target e da sua versão; a estabilidade prometida aplica-se apenas a módulos produzidos para targets
+e versões de ABI compatíveis.
+
+Para funções não genéricas, a emissão preserva, tanto quanto possível, os nomes de ligação atuais.
+`extern fn`, aliases declarados com `= extern` e `main` mantêm as respetivas exceções de ligação.
+
+Um símbolo de uma função genérica inclui o módulo que define a declaração, o nome da função e o
+contexto de assinatura necessário para o distinguir. A identidade inclui os argumentos genéricos
+concretos através dos canonical type ids de 128 bits, nunca através dos runtime opaque tags `u32`.
+Cada argumento concreto aparece como os dois words de 64 bits do seu canonical type id em
+hexadecimal, e a representação distingue aridades e ordena primeiro os argumentos genéricos do owner
+e depois os argumentos da própria função.
+
+Num método de um owner genérico, a instanciação concreta do owner aparece uma só vez. Os parâmetros
+usam o padrão de tipos declarado pelo template, não os tipos expandidos da instanciação. O parâmetro
+implícito `self` e o tipo de retorno não fazem parte da identidade do símbolo. Num método de uma
+implementação explícita de trait, a identidade inclui o módulo que define o trait e o seu nome, além
+do owner e da função.
+
+A identidade é calculada durante o lowering de HIR, onde o canonical type id de 128 bits existe. O
+cache conserva a identidade da instanciação como metadados estruturados; a hydration não extrai
+argumentos genéricos do texto do símbolo. As grafias `<>` e `@hi:lo` continuam provisórias para
+representar a instanciação e as duas words do canonical type id, e a codificação textual final tem
+de ser validada em todos os targets da beta antes de a ABI ser declarada estável.
+
+A identidade canónica de um tipo distingue `component` de `struct`. Um `component` é C-compatível,
+por isso a ordem dos seus campos é layout e faz parte da identidade: os campos são hasheados por
+ordem de declaração. Um `struct` comum mantém a ordem canónica por tamanho e nome, independente da
+ordem de declaração. O `component` (futuro `pod`) continua distinguível de um `struct` com o mesmo
+nome e os mesmos campos.
+
+O header do módulo/artefacto transporta uma revisão de ABI do compilador, distinta da versão do
+formato do container e do hash `public_abi` por módulo. Uma alteração incompatível a nomes
+públicos, convenções de chamada ou layouts públicos exige uma nova versão de ABI, e a ABI não
+promete conservar cópias dos símbolos antigos. Um artefacto bem formado cuja revisão de ABI (ou
+versão do container) não corresponde é rejeitado com o diagnóstico `W6001`, que nomeia o artefacto
+e as versões esperadas, e depois reconstruído a partir do source; não é uma miss silenciosa. Um erro
+duro fica reservado à fronteira de confiança do fingerprint acima. A estabilidade dos nomes de
+símbolos e da ABI não garante compatibilidade dos artefactos de cache entre versões do compilador:
+um artefacto de outra versão é reconstruído depois do diagnóstico, nunca reutilizado em silêncio.
 
 ## Macros
 
@@ -1098,6 +1165,8 @@ Alguns diagnósticos relevantes não referidos no corpo do documento:
 - `E3009` — bound de trait não satisfeito.
 - `E5001` — IR inválido.
 - `E5002` — código inatingível.
+- `W6001` — artefacto de cache com uma revisão de ABI do compilador (ou versão de
+  container) diferente; o módulo é reconstruído a partir do source. Ver `ABI de módulos`.
 - `unsupported external global '<name>' in v2 VM` — a VM v2 não suporta storage
   global externo.
 
@@ -1223,6 +1292,13 @@ a fazer parte do contrato de Zith-- depois de implementada e verificada no pipel
   declaration-only, `implement T as Trait {}`, conformance, bounds
   `T: A + B` e `dyn Trait`/`dyn Interface` somente-métodos; bounds de
   interface expõem fields e métodos no corpo genérico.
+- ABI de módulos e identidade runtime: símbolos genéricos sem colisões
+  (módulo, owner, assinatura, aridade, argumentos canónicos), metadados de
+  instanciação estruturados no cache, registry durável e determinístico de
+  runtime opaque tags, fingerprint do tag listing, identidade `component`
+  distinta de `struct`, e rejeição `W6001` de artefactos com ABI incompatível.
+  Implementado e validado no target da beta (Linux x86-64); ver
+  [ADR-0066](adr/0066-module-abi-and-runtime-type-identity.md).
 - Superfície C/runtime comum em `c/...`, imports, macros normais/raw, C API/zithc,
   HIR/cache/LLVM.
 - O detalhe verificado está em `impl-status.md`; testes focados existem em

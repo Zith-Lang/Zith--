@@ -1068,20 +1068,32 @@ _Avoid_: function annotation, inline contract, global proof cache
 ## Opaque Identity
 
 **Canonical type id**:
-The stable 128-bit identity of a Zith type, derived from its defining module namespace, canonical field order, and type name, used to hydrate `opaque` values.
+The stable 128-bit identity of a Zith type, derived from its defining module namespace, canonical field order, and type name, used to hydrate `opaque` values. A `component` hashes its fields in declaration order, unlike an ordinary `struct`, and the kind enters the hash, so the two cannot collide.
 _Avoid_: typeId, tag hash, deterministic hash id
 
 **Runtime opaque tag**:
-The project-local `u32` assigned by the compiler for a canonical type id and stored in the opaque runtime representation.
+The project-local `u32` assigned by the compiler for a canonical type id and stored in the opaque runtime representation. Once assigned, a tag does not change while the durable identity state is preserved, and its initial assignment is independent of module compilation order.
 _Avoid_: global type id, canonical runtime id, stable tag
 
 **Canonical type registry**:
-The persistent project cache file that records which canonical type ids already have runtime opaque tags, used to keep later builds stable.
+The durable project identity file that records which canonical type ids already have runtime opaque tags, used to keep later builds stable. It lives outside the disposable artifact directory (`.zith-identity`), so clearing module artifacts does not erase the assignments.
 _Avoid_: global registry, runtime type table, tag table
 
 **Canonical opaque mapping**:
 The serialized per-artifact pair `{ canonical type id, runtime opaque tag }` that lets a cached opaque value be hydrated with its original tag.
 _Avoid_: opaque metadata, tag recovery record, cache typehash
+
+**Tag-listing fingerprint**:
+The 64-bit FNV-1a fingerprint of the whole canonical id -> tag map, hashed in `(hi, lo)` order so it is independent of assignment order. It is stored in the durable registry and in each artifact header and is compared at a build/person trust boundary, not on incremental hydration.
+_Avoid_: registry hash, artifact checksum, global version
+
+**Module ABI revision**:
+The compiler ABI version carried in the module/artifact header, distinct from the container format version and from the per-module `public_abi` hash. An incompatible change to public symbols, calling convention, or public layout requires a new revision, and a mismatched artifact is rejected with `W6001` and rebuilt, never silently reused.
+_Avoid_: container version, lockfile version, per-module ABI hash
+
+**Generic symbol identity**:
+The linkage name of a concrete generic instance, computed during HIR lowering from the defining module, the owner, the function, its signature context, and one 128-bit canonical type id per concrete argument (owner arguments before the function's own). It excludes the implicit `self` and the return type, and a trait-implementation method also names the trait's defining module and name.
+_Avoid_: mangled name, source spelling, template symbol
 
 ## Toolchain & C Interop
 
