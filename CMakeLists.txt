@@ -645,6 +645,16 @@ if(BUILD_TESTING AND NOT ZITH_IS_WASM)
                 ZITH_LANG_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/lang"
                 ZITH_LANG_CORPUS_WORKDIR="${CMAKE_CURRENT_BINARY_DIR}/lang-corpus-run")
             add_dependencies(test-lang-corpus zithc)
+
+            # soon/ module corpus: every `.zithm` under tests/soon/ is run
+            # through `zithc test` on native and VM v2. It is the conforming
+            # seam for the soon/string contract (docs/plans/stdlib/soon-string.md,
+            # ADR 0068): one `#[test]` per promise id under tests/soon/string/.
+            add_zith_test(test-soon-modules tests/test-soon-modules.cpp)
+            target_compile_definitions(test-soon-modules PRIVATE
+                ZITHC_BINARY="$<TARGET_FILE:zithc>"
+                ZITH_SOON_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/soon")
+            add_dependencies(test-soon-modules zithc)
         endif()
     endif()
 
