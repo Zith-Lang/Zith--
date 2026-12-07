@@ -90,6 +90,10 @@ private:
     /// mixing (false for the postfix `name<...>{...}` variant).
     void parseStructLiteralFields(Expression &struct_lit, uint32_t start, bool diagnose_mix,
                                   bool generic_postfix);
+    /// Consumes the `}` closing a `{ ... }` struct literal at the current
+    /// position (or reports "expected '}'" at `start`) and then parses any
+    /// postfix that follows the literal.
+    [[nodiscard]] ExprId finishStructLiteral(Expression struct_lit, uint32_t start);
     [[nodiscard]] ExprId parsePrimary();
     /// Parses `fn (params): R { body }` / `fn (params) { body }` in expression
     /// position. The literal has no captures and lowers to a synthesized local

@@ -97,6 +97,16 @@ void AstLowerer::parseStructLiteralFields(Expression &struct_lit, uint32_t start
     }
 }
 
+ExprId AstLowerer::finishStructLiteral(Expression struct_lit, uint32_t start) {
+    if (punctuation(index_, '}'))
+        ++index_;
+    else
+        snapshot_.diagnostics_.push_back(
+            {range(start, index_), "expected '}' after struct literal fields"});
+    struct_lit.span = range(start, index_);
+    return parsePostfix(addExpression(std::move(struct_lit)), start);
+}
+
 ExprId AstLowerer::parsePrimary() {
     if (index_ >= token_count_)
         return {};
@@ -440,13 +450,7 @@ ExprId AstLowerer::parsePrimary() {
                 }
                 ++index_; // '{'
                 parseStructLiteralFields(struct_lit, start, true, false);
-                if (punctuation(index_, '}'))
-                    ++index_;
-                else
-                    snapshot_.diagnostics_.push_back(
-                        {range(start, index_), "expected '}' after struct literal fields"});
-                struct_lit.span = range(start, index_);
-                return parsePostfix(addExpression(std::move(struct_lit)), start);
+                return finishStructLiteral(std::move(struct_lit), start);
             }
         }
         // Struct literal: Name { field: expr, ... }
@@ -459,13 +463,7 @@ ExprId AstLowerer::parsePrimary() {
             struct_lit.scope           = current_scope_;
             struct_lit.text            = struct_name;
             parseStructLiteralFields(struct_lit, start, true, false);
-            if (punctuation(index_, '}'))
-                ++index_;
-            else
-                snapshot_.diagnostics_.push_back(
-                    {range(start, index_), "expected '}' after struct literal fields"});
-            struct_lit.span = range(start, index_);
-            return parsePostfix(addExpression(std::move(struct_lit)), start);
+            return finishStructLiteral(std::move(struct_lit), start);
         }
     } else if (kind == TokenKind::Literal) {
         expression.kind = ExprKind::Literal;
