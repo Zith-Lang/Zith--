@@ -382,6 +382,14 @@ ExprId AstLowerer::syntheticTrueLiteral(TextSpan span) {
     return addExpression(std::move(always));
 }
 
+void AstLowerer::parseOptionalLoopLabel(Expression &expression) {
+    if (index_ < token_count_ && snapshot_.tokens_[index_].kind == TokenKind::Identifier &&
+        punctuation(index_ + 1U, ':')) {
+        expression.label = std::string(text(index_));
+        index_ += 2;
+    }
+}
+
 ExprId AstLowerer::wrapForInOuterBlock(uint32_t start, Expression for_expr, ExprId cond_expr,
                                        ExprId body, ExprId step_expr, StmtId init_stmt) {
     // Outer `{ init; for(cond){ body } step }`.
@@ -411,11 +419,7 @@ ExprId AstLowerer::parseFor() {
     expression.isForSpelling = true;
     expression.scope         = current_scope_;
 
-    if (index_ < token_count_ && snapshot_.tokens_[index_].kind == TokenKind::Identifier &&
-        punctuation(index_ + 1U, ':')) {
-        expression.label = std::string(text(index_));
-        index_ += 2;
-    }
+    parseOptionalLoopLabel(expression);
 
     if (punctuation(index_, '{')) {
         // `for { ... }` desugars to `while (true) { ... }`.
@@ -691,11 +695,7 @@ ExprId AstLowerer::parseWhile() {
     Expression expression;
     expression.kind  = ExprKind::While;
     expression.scope = current_scope_;
-    if (index_ < token_count_ && snapshot_.tokens_[index_].kind == TokenKind::Identifier &&
-        punctuation(index_ + 1U, ':')) {
-        expression.label = std::string(text(index_));
-        index_ += 2;
-    }
+    parseOptionalLoopLabel(expression);
     const bool has_condition_parens = punctuation(index_, '(');
     if (has_condition_parens)
         ++index_;

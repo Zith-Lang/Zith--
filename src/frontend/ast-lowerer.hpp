@@ -152,6 +152,9 @@ private:
     [[nodiscard]] ExprId parseWhen();
     void applyLoopLabel(ExprId id, std::string_view label);
     [[nodiscard]] ExprId parseFor();
+    /// Parses the optional `label:` written before a loop body (`for`/`while`).
+    /// Consumes the identifier and `:` and stores the label on `expression`.
+    void parseOptionalLoopLabel(Expression &expression);
     /// Builds the synthetic `true` literal used when a `for` header omits its
     /// condition. The caller passes the span it wants on the literal.
     [[nodiscard]] ExprId syntheticTrueLiteral(TextSpan span);
