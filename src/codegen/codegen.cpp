@@ -132,11 +132,7 @@ void CodeGen::ensureTargetInfo() {
 #endif
     // Create a throwaway TargetMachine just to get the correct data layout.
     std::string error;
-#if LLVM_VERSION_MAJOR >= 23
-    auto *target = llvm::TargetRegistry::lookupTarget(triple, error);
-#else
-    auto *target = llvm::TargetRegistry::lookupTarget(tripleStr, error);
-#endif
+    auto *target = lookupTargetFor(triple, error);
     if (target) {
         llvm::TargetOptions options;
 #if LLVM_VERSION_MAJOR >= 21
@@ -160,11 +156,7 @@ void CodeGen::optimize() {
     std::string error;
     auto tripleStr = effectiveTriple();
     auto triple    = llvm::Triple(tripleStr);
-#if LLVM_VERSION_MAJOR >= 23
-    auto *target = llvm::TargetRegistry::lookupTarget(triple, error);
-#else
-    auto *target = llvm::TargetRegistry::lookupTarget(tripleStr, error);
-#endif
+    auto *target = lookupTargetFor(triple, error);
     std::unique_ptr<llvm::TargetMachine> tm;
     if (target) {
         llvm::TargetOptions options;
@@ -620,11 +612,7 @@ static bool setupTargetMachine(llvm::Module *module, const std::string &tripleSt
                                diagnostics::DiagnosticEngine *diags = nullptr) {
     std::string error;
     auto triple = llvm::Triple(tripleStr);
-#if LLVM_VERSION_MAJOR >= 23
-    auto *target = llvm::TargetRegistry::lookupTarget(triple, error);
-#else
-    auto *target = llvm::TargetRegistry::lookupTarget(tripleStr, error);
-#endif
+    auto *target = lookupTargetFor(triple, error);
     if (!target) {
         std::string msg = "target lookup failed: " + error;
         if (diags)

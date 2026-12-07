@@ -7,17 +7,27 @@
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Type.h>
+#include <llvm/Config/llvm-config.h>
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Target/TargetMachine.h>
 #include <llvm/Target/TargetOptions.h>
 #include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/Triple.h>
 
 #include <algorithm>
 #include <optional>
 #include <string>
 
 namespace zith::codegen {
+
+const llvm::Target *lookupTargetFor(const llvm::Triple &triple, std::string &error) {
+#if LLVM_VERSION_MAJOR >= 23
+    return llvm::TargetRegistry::lookupTarget(triple, error);
+#else
+    return llvm::TargetRegistry::lookupTarget(triple.str(), error);
+#endif
+}
 
 llvm::AllocaInst *createHoistedAlloca(llvm::IRBuilderBase &builder, llvm::Type *type,
                                       llvm::BasicBlock *entry_block) {
@@ -335,11 +345,7 @@ std::optional<llvm::DataLayout> makeTargetDataLayout(const std::string_view targ
         target_triple.empty() ? llvm::sys::getDefaultTargetTriple() : std::string(target_triple);
     const auto triple = llvm::Triple(triple_str);
     std::string error;
-#if LLVM_VERSION_MAJOR >= 23
-    auto *target = llvm::TargetRegistry::lookupTarget(triple, error);
-#else
-    auto *target = llvm::TargetRegistry::lookupTarget(triple_str, error);
-#endif
+    auto *target = lookupTargetFor(triple, error);
     if (!target)
         return std::nullopt;
 

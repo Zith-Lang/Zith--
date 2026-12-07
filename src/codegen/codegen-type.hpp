@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace llvm {
@@ -14,10 +15,19 @@ class AllocaInst;
 class BasicBlock;
 class IRBuilderBase;
 class LLVMContext;
+class Target;
+class Triple;
 class Type;
 } // namespace llvm
 
 namespace zith::codegen {
+
+/// Look up the LLVM target for `triple`, writing any error into `error`.
+///
+/// Hides the LLVM 23 API change where TargetRegistry::lookupTarget takes a
+/// `Triple` by reference instead of a triple string. Returns nullptr when the
+/// target is unknown. Callers must have initialized the target registry.
+const llvm::Target *lookupTargetFor(const llvm::Triple &triple, std::string &error);
 
 /// Emits a static `alloca` in `entry_block`, past any allocas already there, so
 /// storage requested inside a loop is created once per call instead of once per
