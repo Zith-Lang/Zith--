@@ -71,6 +71,7 @@ bool encodeTypes(const cache::Artifact &artifact, ByteWriter &w) {
     for (const auto &s : artifact.struct_defs) {
         w.writeBlob(s.name);
         w.writeU32(s.name_id);
+        w.writeU8(s.is_component ? 1 : 0);
         w.writeU8(s.hasForeignLayout ? 1 : 0);
         w.writeU8(s.foreignAbiIsSingleI64 ? 1 : 0);
         w.writeU64(s.foreignSizeBytes);
@@ -152,12 +153,14 @@ bool decodeTypes(ByteReader &r, cache::Artifact &out) {
         if (!r.readBlob(s.name))
             return false;
         uint32_t k      = 0;
+        uint8_t component = 0;
         uint8_t foreign = 0;
         uint8_t single  = 0;
-        if (!r.readU32(s.name_id) || !r.readU8(foreign) || !r.readU8(single) ||
+        if (!r.readU32(s.name_id) || !r.readU8(component) || !r.readU8(foreign) || !r.readU8(single) ||
             !r.readU64(s.foreignSizeBytes) || !r.readU64(s.foreignAlignBytes) ||
             !r.readU32(s.explicitAlignmentBytes) || !r.readU32(k))
             return false;
+        s.is_component          = component != 0;
         s.hasForeignLayout      = foreign != 0;
         s.foreignAbiIsSingleI64 = single != 0;
         if (!r.canReadU32Count(k))

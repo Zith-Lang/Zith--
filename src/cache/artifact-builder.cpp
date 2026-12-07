@@ -905,6 +905,7 @@ Artifact ArtifactBuilder::build(std::string_view canonical_path, std::string_vie
         const auto name            = interner_.lookup(sd->name);
         cdef.name                  = std::string(name);
         cdef.name_id               = internString(name);
+        cdef.is_component           = sd->isComponent;
         cdef.hasForeignLayout       = sd->hasForeignLayout;
         cdef.foreignAbiIsSingleI64  = sd->foreignAbiIsSingleI64;
         cdef.foreignSizeBytes       = sd->foreignSizeBytes;

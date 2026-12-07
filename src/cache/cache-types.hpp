@@ -70,6 +70,7 @@ struct CompactStructDef {
     std::vector<uint32_t> type_arg_ids;
     // Validated C-record ABI. Only foreign records populated through the C
     // binder set these flags; native Zith structs keep aggregate ABI.
+    bool is_component          = false;
     bool hasForeignLayout      = false;
     bool foreignAbiIsSingleI64 = false;
     uint64_t foreignSizeBytes  = 0;

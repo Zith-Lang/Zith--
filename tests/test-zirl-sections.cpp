@@ -284,6 +284,7 @@ static void test_type_section_round_trip() {
     CompactStructDef generic_struct;
     generic_struct.name         = "Node";
     generic_struct.name_id      = 3;
+    generic_struct.is_component = true;
     generic_struct.type_arg_ids = {0};
     generic_struct.explicitAlignmentBytes = 64;
     original.struct_defs.push_back(generic_struct);
@@ -322,6 +323,8 @@ static void test_type_section_round_trip() {
     CHECK(decoded.types.size() == original.types.size(), "decodeTypes preserves type count");
     CHECK_EQ(decoded.struct_defs.size(), 1u, "decodeTypes preserves struct definition count");
     if (!decoded.struct_defs.empty()) {
+        CHECK(decoded.struct_defs[0].is_component,
+              "decodeTypes preserves component kind");
         CHECK_EQ(decoded.struct_defs[0].type_arg_ids.size(), 1u,
                  "decodeTypes preserves struct type-argument count");
         CHECK_EQ(decoded.struct_defs[0].type_arg_ids[0], 0u,
@@ -707,6 +710,7 @@ static void test_full_artifact_round_trip() {
     CompactStructDef generic_struct;
     generic_struct.name         = "Node";
     generic_struct.name_id      = 3;
+    generic_struct.is_component = true;
     generic_struct.type_arg_ids = {0};
     generic_struct.explicitAlignmentBytes = 64;
     original.struct_defs.push_back(generic_struct);

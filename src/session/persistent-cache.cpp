@@ -431,6 +431,8 @@ void CompilationSession::hydrateFromArtifact(const cache::Artifact &art) {
     for (size_t si = 0; si < art.struct_defs.size(); ++si) {
         const auto &s  = art.struct_defs[si];
         const auto tid = struct_tids[si];
+        if (s.is_component)
+            mTypes.setStructIsComponent(tid, true);
         if (s.explicitAlignmentBytes != 0U)
             mTypes.setExplicitAlignment(tid, s.explicitAlignmentBytes);
         if (s.hasForeignLayout)
