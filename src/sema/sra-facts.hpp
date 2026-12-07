@@ -128,6 +128,10 @@ private:
     void walkConditionExpression(frontend::ExprId id, std::optional<frontend::ExprId> negative);
     void applyCurrentNarrowing();
     void analyzeImplicitReturn(const frontend::Expression &body);
+    /// Records that `value` is returned: marks the function as returning and,
+    /// when `value` names a parameter, tracks whether every return names the
+    /// same parameter.
+    void recordReturnedValue(const frontend::Expression &value);
     void resolveCallsInFunction(const frontend::Declaration &decl);
     void collectFunctionFact();
     void collectNarrowing(const frontend::FrontendSnapshot &frontend);

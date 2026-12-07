@@ -326,6 +326,21 @@ void SraFacts::analyzeReturn(const frontend::Expression &ret) {
         all_returns_same_parameter = false;
 }
 
+void SraFacts::recordReturnedValue(const frontend::Expression &value) {
+    any_return_                   = true;
+    const frontend::LocalId local = localOfName(value);
+    if (!local)
+        return;
+    const auto found = std::find(current_params_.begin(), current_params_.end(), local);
+    if (found == current_params_.end())
+        return;
+    const uint32_t index = static_cast<uint32_t>(found - current_params_.begin());
+    if (returned_parameter_ == ~0U)
+        returned_parameter_ = index;
+    else if (returned_parameter_ != index)
+        all_returns_same_parameter = false;
+}
+
 void SraFacts::analyzeImplicitReturn(const frontend::Expression &body) {
     if (!body.statements.empty()) {
         const auto &last =
@@ -333,20 +348,7 @@ void SraFacts::analyzeImplicitReturn(const frontend::Expression &body) {
         if (last.kind == frontend::StmtKind::Expression && last.expression) {
             const auto *value = expr(last.expression);
             if (value != nullptr) {
-                any_return_                   = true;
-                const frontend::LocalId local = localOfName(*value);
-                if (local) {
-                    const auto found =
-                        std::find(current_params_.begin(), current_params_.end(), local);
-                    if (found != current_params_.end()) {
-                        const uint32_t index =
-                            static_cast<uint32_t>(found - current_params_.begin());
-                        if (returned_parameter_ == ~0U)
-                            returned_parameter_ = index;
-                        else if (returned_parameter_ != index)
-                            all_returns_same_parameter = false;
-                    }
-                }
+                recordReturnedValue(*value);
             }
             return;
         }
@@ -354,18 +356,7 @@ void SraFacts::analyzeImplicitReturn(const frontend::Expression &body) {
     if (!body.operands.empty()) {
         const auto *value = expr(body.operands.back());
         if (value != nullptr && value->kind != frontend::ExprKind::Return) {
-            any_return_                   = true;
-            const frontend::LocalId local = localOfName(*value);
-            if (local) {
-                const auto found = std::find(current_params_.begin(), current_params_.end(), local);
-                if (found != current_params_.end()) {
-                    const uint32_t index = static_cast<uint32_t>(found - current_params_.begin());
-                    if (returned_parameter_ == ~0U)
-                        returned_parameter_ = index;
-                    else if (returned_parameter_ != index)
-                        all_returns_same_parameter = false;
-                }
-            }
+            recordReturnedValue(*value);
             analyzeReturn(*value);
         }
         return;
