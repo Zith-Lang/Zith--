@@ -615,11 +615,7 @@ hir::HirExprId HirLowerModern::lowerOptionalProp(const frontend::Expression &exp
     const auto some_block = newBlock();
     const auto none_block = newBlock();
 
-    hir::HirBranch branch;
-    branch.cond       = is_some;
-    branch.then_block = static_cast<hir::HirBlockId>(some_block);
-    branch.else_block = static_cast<hir::HirBlockId>(none_block);
-    setTerminator(addExpr(std::move(branch)));
+    emitCondBranch(is_some, some_block, none_block);
 
     // None: propagate by returning None from the enclosing function.
     beginBlock(none_block);
@@ -713,11 +709,7 @@ hir::HirExprId HirLowerModern::lowerOptionalPayload(const frontend::Expression &
 
     const auto some_block = newBlock();
     const auto none_block = newBlock();
-    hir::HirBranch branch;
-    branch.cond       = is_some();
-    branch.then_block = static_cast<hir::HirBlockId>(some_block);
-    branch.else_block = static_cast<hir::HirBlockId>(none_block);
-    setTerminator(addExpr(std::move(branch)));
+    emitCondBranch(is_some(), some_block, none_block);
 
     beginBlock(none_block);
     hir::HirRuntimePanic panic;
@@ -863,11 +855,7 @@ hir::HirExprId HirLowerModern::lowerCast(const frontend::Expression &expr,
         const auto some_block  = newBlock();
         const auto none_block  = newBlock();
         const auto merge_block = newBlock();
-        hir::HirBranch branch;
-        branch.cond       = check_id;
-        branch.then_block = static_cast<hir::HirBlockId>(some_block);
-        branch.else_block = static_cast<hir::HirBlockId>(none_block);
-        setTerminator(addExpr(std::move(branch)));
+        emitCondBranch(check_id, some_block, none_block);
 
         beginBlock(some_block);
         hir::HirOpaqueCast cast;

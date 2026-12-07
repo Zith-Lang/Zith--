@@ -556,6 +556,9 @@ private:
     /// insts reset from being forgotten when a new block becomes current.
     void beginBlock(size_t block);
     void setTerminator(hir::HirExprId term);
+    /// Makes a conditional branch to `then_block`/`else_block` on `cond` the
+    /// current block's terminator.
+    void emitCondBranch(hir::HirExprId cond, size_t then_block, size_t else_block);
     void emitJump(size_t target);
 };
 

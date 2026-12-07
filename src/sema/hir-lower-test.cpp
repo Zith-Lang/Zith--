@@ -175,11 +175,7 @@ hir::HirExprId HirLowerModern::lowerTestAssert(const frontend::Expression &expr)
             return hir::kInvalidHirExpr;
         const auto pass_block = newBlock();
         const auto fail_block = newBlock();
-        hir::HirBranch branch;
-        branch.cond       = cond;
-        branch.then_block = static_cast<hir::HirBlockId>(pass_block);
-        branch.else_block = static_cast<hir::HirBlockId>(fail_block);
-        setTerminator(addExpr(std::move(branch)));
+        emitCondBranch(cond, pass_block, fail_block);
 
         beginBlock(fail_block);
         hir::HirRuntimePanic panic;
@@ -205,11 +201,7 @@ hir::HirExprId HirLowerModern::lowerTestAssert(const frontend::Expression &expr)
 
     const auto pass_block = newBlock();
     const auto fail_block = newBlock();
-    hir::HirBranch branch;
-    branch.cond       = cond;
-    branch.then_block = static_cast<hir::HirBlockId>(pass_block);
-    branch.else_block = static_cast<hir::HirBlockId>(fail_block);
-    setTerminator(addExpr(std::move(branch)));
+    emitCondBranch(cond, pass_block, fail_block);
 
     beginBlock(fail_block);
     emitCleanupFrom(0);
@@ -243,11 +235,7 @@ hir::HirExprId HirLowerModern::lowerTestCheck(const frontend::Expression &expr) 
     const auto pass_block  = newBlock();
     const auto fail_block  = newBlock();
     const auto merge_block = newBlock();
-    hir::HirBranch branch;
-    branch.cond       = cond;
-    branch.then_block = static_cast<hir::HirBlockId>(pass_block);
-    branch.else_block = static_cast<hir::HirBlockId>(fail_block);
-    setTerminator(addExpr(std::move(branch)));
+    emitCondBranch(cond, pass_block, fail_block);
 
     beginBlock(fail_block);
     const std::string report_name =

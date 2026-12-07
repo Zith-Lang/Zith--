@@ -196,11 +196,7 @@ hir::HirExprId HirLowerModern::lowerIndex(const frontend::Expression &expr,
     const auto some_block  = newBlock();
     const auto none_block  = newBlock();
     const auto merge_block = newBlock();
-    hir::HirBranch branch;
-    branch.cond       = addExpr(std::move(all_ok));
-    branch.then_block = static_cast<hir::HirBlockId>(some_block);
-    branch.else_block = static_cast<hir::HirBlockId>(none_block);
-    setTerminator(addExpr(std::move(branch)));
+    emitCondBranch(addExpr(std::move(all_ok)), some_block, none_block);
 
     beginBlock(some_block);
     {
@@ -355,11 +351,7 @@ hir::HirExprId HirLowerModern::lowerSliceRange(const frontend::Expression &expr,
     const auto some_block  = newBlock();
     const auto none_block  = newBlock();
     const auto merge_block = newBlock();
-    hir::HirBranch branch;
-    branch.cond       = addExpr(std::move(all_ok));
-    branch.then_block = static_cast<hir::HirBlockId>(some_block);
-    branch.else_block = static_cast<hir::HirBlockId>(none_block);
-    setTerminator(addExpr(std::move(branch)));
+    emitCondBranch(addExpr(std::move(all_ok)), some_block, none_block);
 
     beginBlock(some_block);
     {

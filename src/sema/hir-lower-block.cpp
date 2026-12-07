@@ -173,11 +173,7 @@ hir::HirExprId HirLowerModern::lowerIf(const frontend::Expression &expr, const t
     const auto else_block  = newBlock();
     const auto merge_block = newBlock();
 
-    hir::HirBranch branch;
-    branch.cond       = cond;
-    branch.then_block = static_cast<hir::HirBlockId>(then_block);
-    branch.else_block = static_cast<hir::HirBlockId>(has_else ? else_block : merge_block);
-    setTerminator(addExpr(std::move(branch)));
+    emitCondBranch(cond, then_block, has_else ? else_block : merge_block);
 
     frontend::LocalId narrowed_local = {};
     types::TypeId narrowed_type      = types::kInvalidType;
@@ -332,11 +328,7 @@ hir::HirExprId HirLowerModern::lowerWhen(const frontend::Expression &expr,
             const size_t else_block = is_last ? merge_block : newBlock();
             const auto condition =
                 lowerWhenCondition(expr.conditions[i], subject_slot, subject_type);
-            hir::HirBranch branch;
-            branch.cond       = condition;
-            branch.then_block = static_cast<hir::HirBlockId>(body_block);
-            branch.else_block = static_cast<hir::HirBlockId>(else_block);
-            setTerminator(addExpr(std::move(branch)));
+            emitCondBranch(condition, body_block, else_block);
             chain_block = else_block;
         }
 
@@ -565,11 +557,7 @@ hir::HirExprId HirLowerModern::lowerWhile(const frontend::Expression &expr) {
 
     beginBlock(header_block);
     const auto cond                         = lowerCondition(expr.operands[0]);
-    hir::HirBranch branch;
-    branch.cond       = cond;
-    branch.then_block = static_cast<hir::HirBlockId>(body_block);
-    branch.else_block = static_cast<hir::HirBlockId>(exit_block);
-    setTerminator(addExpr(std::move(branch)));
+    emitCondBranch(cond, body_block, exit_block);
 
     loop_stack_.push_back({header_block, exit_block, expr.label, 0U});
     beginBlock(body_block);
@@ -602,11 +590,7 @@ hir::HirExprId HirLowerModern::lowerFor(const frontend::Expression &expr) {
 
     beginBlock(header_block);
     const auto cond                         = lowerCondition(expr.operands[0]);
-    hir::HirBranch branch;
-    branch.cond       = cond;
-    branch.then_block = static_cast<hir::HirBlockId>(body_block);
-    branch.else_block = static_cast<hir::HirBlockId>(exit_block);
-    setTerminator(addExpr(std::move(branch)));
+    emitCondBranch(cond, body_block, exit_block);
 
     // `continue` runs the step, so the step is the continue target; `break` exits.
     loop_stack_.push_back({step_block, exit_block, expr.label, 0U});
@@ -709,11 +693,7 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         cond.op            = hir::HirBinaryOp::And;
         cond.type          = types::kBoolType;
         const auto cond_id = addExpr(std::move(cond));
-        hir::HirBranch branch;
-        branch.cond       = cond_id;
-        branch.then_block = static_cast<hir::HirBlockId>(body_block);
-        branch.else_block = static_cast<hir::HirBlockId>(exit_block);
-        setTerminator(addExpr(std::move(branch)));
+        emitCondBranch(cond_id, body_block, exit_block);
 
         beginBlock(body_block);
         const auto loop_slot                  = localSlot(expr.forInBinding);
@@ -870,11 +850,7 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         check.member_index = end_index;
         cond_expr          = addExpr(std::move(check));
     }
-    hir::HirBranch branch;
-    branch.cond       = cond_expr;
-    branch.then_block = static_cast<hir::HirBlockId>(exit_block);
-    branch.else_block = static_cast<hir::HirBlockId>(body_block);
-    setTerminator(addExpr(std::move(branch)));
+    emitCondBranch(cond_expr, exit_block, body_block);
 
     // Body: loop = step as Element; lower the user block.
     beginBlock(body_block);

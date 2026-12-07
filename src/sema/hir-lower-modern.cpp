@@ -1203,6 +1203,15 @@ void HirLowerModern::setTerminator(const hir::HirExprId term) {
     current_fn_->blocks[current_block_].terminator = term;
 }
 
+void HirLowerModern::emitCondBranch(const hir::HirExprId cond, const size_t then_block,
+                                    const size_t else_block) {
+    hir::HirBranch branch;
+    branch.cond       = cond;
+    branch.then_block = static_cast<hir::HirBlockId>(then_block);
+    branch.else_block = static_cast<hir::HirBlockId>(else_block);
+    setTerminator(addExpr(std::move(branch)));
+}
+
 void HirLowerModern::emitJump(const size_t target) {
     hir::HirJump jump;
     jump.target = static_cast<hir::HirBlockId>(target);
