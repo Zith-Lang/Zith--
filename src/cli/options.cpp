@@ -4,6 +4,7 @@
 #include "cli/zith-flags.hpp"
 #include "packages/resolver.hpp"
 #include "support/project-root.hpp"
+#include "support/text-similarity.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -127,32 +128,6 @@ template <class... Args> static bool compare(const char *a, Args &&...args) {
     return ((std::strcmp(a, args) == 0) || ...);
 }
 
-static size_t levenshteinDistance(const char *a, const char *b) {
-    size_t n = std::strlen(a);
-    size_t m = std::strlen(b);
-    if (n == 0)
-        return m;
-    if (m == 0)
-        return n;
-    std::vector<size_t> prev(m + 1);
-    std::vector<size_t> curr(m + 1);
-    for (size_t j = 0; j <= m; ++j)
-        prev[j] = j;
-    for (size_t i = 1; i <= n; ++i) {
-        curr[0] = i;
-        for (size_t j = 1; j <= m; ++j) {
-            size_t cost  = (a[i - 1] == b[j - 1]) ? 0 : 1;
-            size_t a_val = prev[j] + 1;
-            size_t b_val = curr[j - 1] + 1;
-            size_t c_val = prev[j - 1] + cost;
-            curr[j] =
-                (a_val < b_val) ? (a_val < c_val ? a_val : c_val) : (b_val < c_val ? b_val : c_val);
-        }
-        std::swap(prev, curr);
-    }
-    return prev[m];
-}
-
 static void suggestCommand(const char *arg, term::UsagePrinter & /*err*/) {
     static const char *suggestCmds[] = {"build", "run",        "check", "execute", "test",
                                         "fmt",   "docs",       "repl",  "create",  "clean",
@@ -160,7 +135,7 @@ static void suggestCommand(const char *arg, term::UsagePrinter & /*err*/) {
     const char *best                 = nullptr;
     size_t best_dist                 = static_cast<size_t>(-1);
     for (size_t i = 0; suggestCmds[i]; ++i) {
-        size_t d = levenshteinDistance(arg, suggestCmds[i]);
+        size_t d = support::levenshteinDistance(arg, suggestCmds[i]);
         if (d < best_dist) {
             best_dist = d;
             best      = suggestCmds[i];

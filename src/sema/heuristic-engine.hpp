@@ -16,7 +16,6 @@ public:
                   memory::DynArray<std::string> &out_suggestions) const;
 
 private:
-    static size_t levenshteinDistance(std::string_view a, std::string_view b);
     static std::string_view findBestMatch(std::string_view target,
                                           const symbols::SymbolTable &syms);
 };

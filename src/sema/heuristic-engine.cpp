@@ -1,5 +1,6 @@
 #include "sema/heuristic-engine.hpp"
 #include "diagnostics/error-codes.hpp"
+#include "support/text-similarity.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -7,30 +8,6 @@
 namespace zith::sema {
 
 namespace err = diagnostics::err;
-
-size_t HeuristicEngine::levenshteinDistance(std::string_view a, std::string_view b) {
-    size_t n = a.size();
-    size_t m = b.size();
-    if (n == 0)
-        return m;
-    if (m == 0)
-        return n;
-
-    std::vector<size_t> prev(m + 1);
-    std::vector<size_t> curr(m + 1);
-
-    for (size_t j = 0; j <= m; ++j)
-        prev[j] = j;
-    for (size_t i = 1; i <= n; ++i) {
-        curr[0] = i;
-        for (size_t j = 1; j <= m; ++j) {
-            size_t cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
-            curr[j]     = std::min({prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost});
-        }
-        std::swap(prev, curr);
-    }
-    return prev[m];
-}
 
 std::string_view HeuristicEngine::findBestMatch(std::string_view target,
                                                 const symbols::SymbolTable &syms) {
@@ -42,7 +19,7 @@ std::string_view HeuristicEngine::findBestMatch(std::string_view target,
         auto sym_name = syms.interner().lookup(data.name);
         if (sym_name.empty())
             continue;
-        size_t dist     = levenshteinDistance(target, sym_name);
+        size_t dist     = support::levenshteinDistance(target, sym_name);
         size_t max_dist = std::max(target.size(), sym_name.size()) / 3 + 1;
         if (dist < best_dist && dist <= max_dist) {
             best_dist = dist;
