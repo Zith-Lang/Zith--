@@ -1,0 +1,75 @@
+// ABI-STRING-08..10 — soon/string C-string equality, prefix test and
+// concatenation.
+//
+// Seams:
+//   ABI-STRING-08 tests/soon/string/compare_concat.zithm::equals_cstring
+//   ABI-STRING-09 tests/soon/string/compare_concat.zithm::startswith_prefix
+//   ABI-STRING-10 tests/soon/string/compare_concat.zithm::concat_new_string
+from std/test
+from soon/string
+from soon/memory/allocators/heap
+
+#[test]
+fn equals_cstring() {
+    let alloc = HeapAllocator {};
+    var s = must string.init(alloc, "hello");
+
+    @assert(s.equalsCString("hello"));
+    @assert(not s.equalsCString("world"));
+    @assert(not s.equalsCString("hell"));
+    @assert(not s.equalsCString("helloo"));
+
+    s.destroy();
+}
+
+#[test]
+fn startswith_prefix() {
+    let alloc = HeapAllocator {};
+    var s = must string.init(alloc, "hello");
+
+    @assert(s.startsWith("he"));
+    @assert(s.startsWith("hello"));
+    @assert(s.startsWith(""));
+    @assert(not s.startsWith("world"));
+    // A prefix longer than the string is false.
+    @assert(not s.startsWith("hello!"));
+
+    s.destroy();
+}
+
+#[test]
+fn concat_new_string() {
+    let alloc = HeapAllocator {};
+    var s = must string.init(alloc, "hello");
+
+    var joined = must s.concat("!!");
+    @assert(joined.len() == 7u64);
+    @assert(joined.equalsCString("hello!!"));
+
+    // The receiver is unchanged.
+    @assert(s.len() == 5u64);
+    @assert(s.equalsCString("hello"));
+
+    joined.destroy();
+    s.destroy();
+}
+
+#[test]
+fn concat_with_empty_operands() {
+    let alloc = HeapAllocator {};
+
+    var s = must string.init(alloc, "ab");
+    var c1 = must s.concat("");
+    @assert(c1.len() == 2u64);
+    @assert(c1.equalsCString("ab"));
+
+    var e = must string.init(alloc, "");
+    var c2 = must e.concat("xy");
+    @assert(c2.len() == 2u64);
+    @assert(c2.equalsCString("xy"));
+
+    c1.destroy();
+    c2.destroy();
+    s.destroy();
+    e.destroy();
+}

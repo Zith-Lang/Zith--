@@ -1,0 +1,61 @@
+// ABI-STRING-07 — soon/string iteration.
+//
+// Rule: iter returns a stringIterator over the owned buffer; next yields each of
+// the length bytes in order and then the End member of stringCharStep.
+//
+// Seam: tests/soon/string/iterator.zithm::iter_yields_bytes_then_end
+from std/test
+from soon/string
+from soon/memory/allocators/heap
+
+#[test]
+fn iter_yields_bytes_then_end() {
+    let alloc = HeapAllocator {};
+    var s = must string.init(alloc, "abc");
+
+    var cursor = s.iter();
+    var count = 0u64;
+    for (c in cursor) {
+        count = count + 1u64;
+    }
+    // The iterator yields the 3 payload bytes and then terminates at End.
+    @assert(count == 3u64);
+
+    s.destroy();
+}
+
+#[test]
+fn iter_yields_bytes_in_order() {
+    let alloc = HeapAllocator {};
+    var s = must string.init(alloc, "hi");
+
+    var cursor = s.iter();
+    var index = 0u64;
+    for (c in cursor) {
+        if (index == 0u64) {
+            @assert(c == 'h');
+        }
+        if (index == 1u64) {
+            @assert(c == 'i');
+        }
+        index = index + 1u64;
+    }
+    @assert(index == 2u64);
+
+    s.destroy();
+}
+
+#[test]
+fn iter_empty_yields_end_immediately() {
+    let alloc = HeapAllocator {};
+    var s = must string.init(alloc, "");
+
+    var cursor = s.iter();
+    var count = 0u64;
+    for (c in cursor) {
+        count = count + 1u64;
+    }
+    @assert(count == 0u64);
+
+    s.destroy();
+}

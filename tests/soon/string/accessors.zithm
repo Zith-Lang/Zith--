@@ -1,0 +1,111 @@
+// ABI-STRING-03..06 — soon/string size accessors, C-string view, aliasing
+// views and checked element access.
+//
+// Seams:
+//   ABI-STRING-03 tests/soon/string/accessors.zithm::len_counts_bytes
+//                 tests/soon/string/accessors.zithm::empty_matches_len
+//   ABI-STRING-04 tests/soon/string/accessors.zithm::ptr_is_null_terminated
+//   ABI-STRING-05 tests/soon/string/accessors.zithm::get_aliases_content
+//                 tests/soon/string/accessors.zithm::slice_aliases_range
+//   ABI-STRING-06 tests/soon/string/accessors.zithm::at_bounds
+from std/test
+from soon/string
+from soon/memory/allocators/heap
+
+#[test]
+fn len_counts_bytes() {
+    let alloc = HeapAllocator {};
+    var s = must string.init(alloc, "hello");
+    @assert(s.len() == 5u64);
+    s.destroy();
+
+    var e = must string.init(alloc, "");
+    @assert(e.len() == 0u64);
+    e.destroy();
+}
+
+#[test]
+fn empty_matches_len() {
+    let alloc = HeapAllocator {};
+
+    var e = must string.init(alloc, "");
+    @assert(e.len() == 0u64);
+    @assert(e.empty());
+
+    var s = must string.init(alloc, "x");
+    @assert(s.len() == 1u64);
+    @assert(not s.empty());
+
+    e.destroy();
+    s.destroy();
+}
+
+#[test]
+fn ptr_is_null_terminated() {
+    let alloc = HeapAllocator {};
+    var s = must string.init(alloc, "abc");
+
+    let p = must s.ptr();
+    @assert(raw p[0] == 'a');
+    @assert(raw p[1] == 'b');
+    @assert(raw p[2] == 'c');
+    @assert(raw p[3] == '\0');
+
+    s.destroy();
+
+    // After destroy the value was reset, so ptr is null.
+    @assert(s.ptr() is null);
+}
+
+#[test]
+fn get_aliases_content() {
+    let alloc = HeapAllocator {};
+    var s = must string.init(alloc, "hello");
+
+    let g = s.get();
+    @assert(@lengthOf(g) == 5u64);
+    @assert(raw g[0] == 'h');
+    @assert(raw g[4] == 'o');
+
+    s.destroy();
+}
+
+#[test]
+fn slice_aliases_range() {
+    let alloc = HeapAllocator {};
+    var s = must string.init(alloc, "hello");
+
+    let sl = s.slice(1u64, 3u64);
+    @assert(@lengthOf(sl) == 2u64);
+    @assert(raw sl[0] == 'e');
+    @assert(raw sl[1] == 'l');
+
+    // An empty slice is allowed (start == end).
+    let none = s.slice(2u64, 2u64);
+    @assert(@lengthOf(none) == 0u64);
+
+    // The receiver is unchanged by a slice.
+    @assert(s.len() == 5u64);
+
+    s.destroy();
+}
+
+#[test]
+fn at_bounds() {
+    let alloc = HeapAllocator {};
+    var s = must string.init(alloc, "hi");
+
+    let first = s.at(0u64);
+    @assert(not (first is null));
+    @assert(must first == 'h');
+
+    let last = s.at(1u64);
+    @assert(not (last is null));
+    @assert(must last == 'i');
+
+    // Out of range (>= length) returns null.
+    @assert(s.at(2u64) is null);
+    @assert(s.at(99u64) is null);
+
+    s.destroy();
+}

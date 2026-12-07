@@ -1,0 +1,92 @@
+// ABI-STRING-02 — soon/string destruction.
+//
+// Rule: destroy frees the retained length+1 bytes through the retained
+// allocator and resets the value to data null and length 0; a second destroy
+// frees nothing and the freed size matches the allocated size.
+//
+// Seam: tests/soon/string/lifecycle.zithm::destroy_frees_once_and_is_idempotent
+from std/test
+from soon/string
+from soon/memory/allocators/allocator
+from c/stdlib
+
+struct Counter {
+    allocs: *u64,
+    frees: *u64,
+    allocBytes: *u64,
+    freedBytes: *u64,
+    lastFreedSize: *u64,
+}
+
+fn newU64(): *u64 {
+    let mem = malloc(8u64);
+    var p: *u64 = mem as *u64;
+    (*p) = 0u64;
+    p
+}
+
+fn newCounter(): Counter {
+    Counter { allocs: newU64(), frees: newU64(), allocBytes: newU64(),
+              freedBytes: newU64(), lastFreedSize: newU64() }
+}
+
+struct Track { counter: Counter }
+
+implement Track as Allocator {
+    fn alloc(self, size: u64, align: u64): ?raw opaque {
+        (*self.counter.allocs) = (*self.counter.allocs) + 1u64;
+        (*self.counter.allocBytes) = (*self.counter.allocBytes) + size;
+        return aligned_alloc(align, size) as ?raw opaque;
+    }
+    fn free(self, mem: raw opaque, size: u64, align: u64): void {
+        (*self.counter.frees) = (*self.counter.frees) + 1u64;
+        (*self.counter.freedBytes) = (*self.counter.freedBytes) + size;
+        (*self.counter.lastFreedSize) = size;
+        free(mem);
+    }
+    fn realloc(self, old: raw opaque, os: u64, oa: u64, ns: u64, na: u64): ?raw opaque {
+        return null;
+    }
+}
+
+#[test]
+fn destroy_frees_once_and_is_idempotent() {
+    let counter = newCounter();
+    let alloc = Track { counter: counter };
+
+    var s = must string.init(alloc, "hello");
+    @assert((*counter.allocs) == 1u64);
+    @assert((*counter.allocBytes) == 6u64);
+
+    s.destroy();
+
+    // The freed size matches the allocated size (length+1), once.
+    @assert((*counter.frees) == 1u64);
+    @assert((*counter.freedBytes) == 6u64);
+    @assert((*counter.lastFreedSize) == 6u64);
+
+    // Reset to data null and length 0.
+    @assert(s.len() == 0u64);
+    @assert(s.empty());
+    @assert(s.ptr() is null);
+
+    // A second destroy frees nothing.
+    s.destroy();
+    @assert((*counter.frees) == 1u64);
+    @assert((*counter.freedBytes) == 6u64);
+}
+
+#[test]
+fn destroy_uses_retained_allocator() {
+    let counter = newCounter();
+    let alloc = Track { counter: counter };
+
+    var s = must string.init(alloc, "abcd");
+    @assert((*counter.allocs) == 1u64);
+    @assert((*counter.allocBytes) == 5u64);
+
+    s.destroy();
+    // The free goes through the same retained allocator (the counter sees it).
+    @assert((*counter.frees) == 1u64);
+    @assert((*counter.freedBytes) == 5u64);
+}

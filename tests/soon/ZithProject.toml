@@ -1,0 +1,10 @@
+[project]
+name = "soon-module-tests"
+version = "0.1.0"
+
+[paths]
+# One directory per `soon/` module directly under this file, so the module
+# directory is `tests/soon/string/`. `zithc` derives the reported module name
+# from the path under `test_dir`, so `tests/soon/string/accessors.zithm` reports
+# as `string::accessors::<name>`. See docs/plans/stdlib/soon-string.md.
+test_dir = "."
