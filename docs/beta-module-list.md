@@ -184,7 +184,7 @@ coverage, but they do not clear the `soon`-promotion gate.
 | DynArray | `soon/collections/dyn_array` | Generic `DynArray<T>` with explicit allocator | `examples/dyn-array.zithm` runs to exit 0 |
 | Hash map (concrete) | `soon/collections/hash_map_u64` | Concrete `u64 -> u64` open-addressed map | `examples/hash-map-u64.zithm` runs to exit 0 |
 | Hash map (generic) | `soon/collections/hash_map` | Checked generic `HashMap<K, V>` with `Hashable` | `examples/hash-map.zithm` runs to exit 0 |
-| String | `soon/string` | Owning byte string with a tagged-union iterator | Native and VM v2 parity case `soon_string_iterator_end_member`; lacks per-promise contract tests |
+| String | `soon/string` | Owning byte string with a tagged-union iterator | Native and VM v2 parity case `soon_string_iterator_end_member`; promises signed (`ABI-STRING-01..10`, ADR-0068) and conformed by the `tests/soon/string/` corpus (18/18 native and VM v2, harness `test-soon-modules` 13/13) |
 | Counter | `soon/counter` | `Counter` struct with a `next(): ?i32` method | Native-tested (`test_imported_counter_runtime`) |
 | Math | `soon/math` | `pi` plus `sin`/`cos`/`tan`/`fabs` wrappers over `c/math` | Native link needs `libm`; type-checks only |
 | Math scalar | `soon/math/scalar` | `minI32`, `maxI32`, `clampI32`, `degreesToRadians`, `radiansToDegrees` | Native-tested but link needs `libm` (`fabs`) |

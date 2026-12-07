@@ -88,7 +88,9 @@ Commit `51bc0487` removed the earlier `std/result`, `std/panic`, `std/alloc`,
 - `soon/` is not on the default include path. Tests and users need
   `--include stdlib` (CLI) or `opts.includeDirs.push(ZITH_STDLIB_DIR)`.
 - The promotion gate wants one contract test per promise id, native + VM v2
-  runs, and no open decisions; `soon/string.zithm` still lacks signed promises.
+  runs, and no open decisions; `soon/string.zithm` has signed promises
+  (`ABI-STRING-01..10`, ADR-0068) and a conforming corpus under `tests/soon/`
+  (18/18 native and VM v2; harness `test-soon-modules` 13/13).
 
 ## Cross-Module Tagged-Union `is Member` (fixed)
 
