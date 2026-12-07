@@ -43,16 +43,6 @@ namespace zith::cli::commands {
 
 namespace {
 
-struct Printers {
-    term::UsagePrinter out;
-    term::UsagePrinter err;
-};
-
-Printers initPrinters(const Options &opts) {
-    auto TERM = term::init(opts);
-    return {{stdout, TERM.coutOn}, {stderr, TERM.cerrOn}};
-}
-
 // True when stdin is an interactive terminal, so a confirmation prompt makes
 // sense. Non-interactive callers (CI, pipes) must opt in with -y/--yes.
 bool isInteractiveTerminal() {

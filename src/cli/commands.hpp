@@ -1,8 +1,17 @@
 #pragma once
 #include "cli/options.hpp"
+#include "cli/terminal.hpp"
 #include <vector>
 
 namespace zith::cli::commands {
+
+/// stdout/stderr usage printers for a command, built from the parsed options.
+struct Printers {
+    term::UsagePrinter out;
+    term::UsagePrinter err;
+};
+
+Printers initPrinters(const Options &opts);
 
 int check(const Options &opts);
 int build(const Options &opts);
