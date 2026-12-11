@@ -653,7 +653,8 @@ if(BUILD_TESTING AND NOT ZITH_IS_WASM)
             add_zith_test(test-soon-modules tests/test-soon-modules.cpp)
             target_compile_definitions(test-soon-modules PRIVATE
                 ZITHC_BINARY="$<TARGET_FILE:zithc>"
-                ZITH_SOON_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/soon")
+                ZITH_SOON_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/soon"
+                ZITH_STDLIB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/stdlib")
             add_dependencies(test-soon-modules zithc)
         endif()
     endif()

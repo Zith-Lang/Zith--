@@ -13,7 +13,7 @@ the signature of every public symbol. It lists one testable promise id per
 public symbol and the test home under `tests/soon/`. The promises are signed by
 [`ADR-0068`](../adr/0068-soon-string-contract.md) and conformed: the
 `tests/soon/string/` corpus passes 18/18 on native and on VM v2, and the
-`test-soon-modules` harness passes 13/13. Promotion to `std/` is not part of
+`test-soon-modules` harness passes 31/31. Promotion to `std/` is not part of
 this step; the gate stays in [soon promotion](soon-promotion.md) and is
 unchanged.
 
@@ -315,7 +315,7 @@ tests/soon/
 The harness is registered as `test-soon-modules`
 (`tests/test-soon-modules.cpp`, modelled on `test-lang-corpus`). It stages the
 corpus outside the repository and runs both backends. Current result: 18/18
-tests pass on native and on VM v2, and the harness passes 13/13.
+tests pass on native and on VM v2, and the harness passes 31/31.
 
 ## Non-goals
 
@@ -333,7 +333,7 @@ tests pass on native and on VM v2, and the harness passes 13/13.
 
 - None for the contract: the promises are signed by
   [`ADR-0068`](../adr/0068-soon-string-contract.md) and conformed (18/18 on
-  native and VM v2; harness 13/13). The module stays under `soon/` and is not
+  native and VM v2; harness 31/31). The module stays under `soon/` and is not
   promoted; promotion still needs the [soon promotion](soon-promotion.md) gate.
 - `tests/soon/README.md` documents an open, pre-existing compiler defect
   (path-dependent `E2007` on `struct -> dyn Trait`) and references an old clean

@@ -15,12 +15,10 @@
 // and keeps build output out of the checked-in tree.
 #include "test-common.hpp"
 
-#include <charconv>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -32,41 +30,15 @@ namespace {
 
 namespace fs = std::filesystem;
 
-std::string readFile(const fs::path &path) {
-    std::ifstream input(path, std::ios::binary);
-    return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
-}
-
-// Extract the value preceding `label` in the `N passed; M failed; T total`
-// summary line. Returns -1 when the label is absent or not a plain integer.
-int summaryValue(std::string_view text, std::string_view label) {
-    const auto labelPos = text.rfind(label);
-    if (labelPos == std::string_view::npos)
-        return -1;
-    const auto space = text.rfind(' ', labelPos);
-    if (space == std::string_view::npos)
-        return -1;
-    const auto start = text.rfind(' ', space > 0 ? space - 1 : 0);
-    const std::string_view digits =
-        text.substr(start == std::string_view::npos ? 0 : start + 1, space - (start + 1));
-    int value            = -1;
-    const auto *begin    = digits.data();
-    const auto *end      = digits.data() + digits.size();
-    const auto [ptr, ec] = std::from_chars(begin, end, value);
-    if (ec != std::errc{} || ptr != end)
-        return -1;
-    return value;
-}
-
 // Run `zithc --include <stdlib> [--virtual-machine] test <root>/soon`, write the
 // captured output to `stdoutPath`/`stderrPath`, and return the process exit code.
-int runCorpus(const fs::path &root, const fs::path &stdoutPath, const fs::path &stderrPath,
-              bool virtualMachine) {
+int runCorpus(const fs::path &testPath, const fs::path &stdoutPath,
+              const fs::path &stderrPath, bool virtualMachine) {
     std::string command = std::string("\"") + ZITHC_BINARY + "\" --include \"" + ZITH_STDLIB_DIR +
                           "\"";
     if (virtualMachine)
         command += " --virtual-machine";
-    command += " test \"" + (root / "soon").string() + "\" > \"" + stdoutPath.string() +
+    command += " test \"" + testPath.string() + "\" > \"" + stdoutPath.string() +
                "\" 2> \"" + stderrPath.string() + "\"";
     const int status = std::system(command.c_str());
 #ifndef _WIN32
@@ -113,14 +85,68 @@ void test_soon_modules() {
 
     const fs::path nativeOut = root / "soon-native.stdout";
     const fs::path nativeErr = root / "soon-native.stderr";
-    const int nativeCode     = runCorpus(root, nativeOut, nativeErr, /*virtualMachine=*/false);
+    const int nativeCode =
+        runCorpus(root / "soon", nativeOut, nativeErr, /*virtualMachine=*/false);
     checkBackend(nativeOut, nativeErr, nativeCode, "native",
                  "string::construction::init_owns_and_terminates");
 
     const fs::path vmOut = root / "soon-vm.stdout";
     const fs::path vmErr = root / "soon-vm.stderr";
-    const int vmCode     = runCorpus(root, vmOut, vmErr, /*virtualMachine=*/true);
+    const int vmCode = runCorpus(root / "soon", vmOut, vmErr, /*virtualMachine=*/true);
     checkBackend(vmOut, vmErr, vmCode, "VM v2",
+                 "string::construction::init_owns_and_terminates");
+
+    // Simulate promotion without editing the legacy test corpus: place the same
+    // string implementation under std/string while leaving stdlib/soon/string
+    // available as a stale copy. The resolver must prefer std for every legacy
+    // `from soon/string` in the unchanged promise fixtures.
+    const fs::path promoted_root = root / "promoted";
+    const fs::path promoted_tests = promoted_root / "soon";
+    fs::create_directories(promoted_root, ec);
+    CHECK(!ec, "the promoted test project directory is created");
+    if (ec)
+        return;
+    fs::copy(fs::path(ZITH_SOON_CORPUS_DIR), promoted_tests,
+             fs::copy_options::recursive, ec);
+    CHECK(!ec, "the unchanged soon corpus is staged for promotion");
+    if (ec)
+        return;
+    fs::remove(promoted_tests / "ZithProject.toml", ec);
+    CHECK(!ec, "the nested corpus manifest is removed from the promotion fixture");
+    if (ec)
+        return;
+    {
+        std::ofstream project(promoted_root / "ZithProject.toml");
+        project << "[paths]\ntest_dir = \"soon\"\n";
+        CHECK(project.good(), "the promotion fixture project manifest is written");
+        if (!project.good())
+            return;
+    }
+
+    const fs::path promoted_module = promoted_root / "std" / "string.zithm";
+    fs::create_directories(promoted_module.parent_path(), ec);
+    CHECK(!ec, "the promoted std module directory is created");
+    if (ec)
+        return;
+    fs::copy_file(fs::path(ZITH_STDLIB_DIR) / "soon" / "string.zithm", promoted_module,
+                  fs::copy_options::overwrite_existing, ec);
+    CHECK(!ec, "the soon/string implementation is staged as std/string");
+    if (ec)
+        return;
+
+    const fs::path promotedNativeOut = root / "promoted-native.stdout";
+    const fs::path promotedNativeErr = root / "promoted-native.stderr";
+    const int promotedNativeCode =
+        runCorpus(promoted_root, promotedNativeOut, promotedNativeErr, /*virtualMachine=*/false);
+    checkBackend(promotedNativeOut, promotedNativeErr, promotedNativeCode,
+                 "native after soon/string promotion",
+                 "string::construction::init_owns_and_terminates");
+
+    const fs::path promotedVmOut = root / "promoted-vm.stdout";
+    const fs::path promotedVmErr = root / "promoted-vm.stderr";
+    const int promotedVmCode =
+        runCorpus(promoted_root, promotedVmOut, promotedVmErr, /*virtualMachine=*/true);
+    checkBackend(promotedVmOut, promotedVmErr, promotedVmCode, "VM v2 after soon/string promotion",
                  "string::construction::init_owns_and_terminates");
 #endif
 }

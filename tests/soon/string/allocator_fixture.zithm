@@ -1,0 +1,44 @@
+// Shared allocator instrumentation for the construction and lifecycle seams.
+from soon/memory/allocators/allocator
+from c/stdlib
+
+pub struct Counter {
+    pub allocs: *u64,
+    pub frees: *u64,
+    pub allocBytes: *u64,
+    pub freedBytes: *u64,
+    pub allocAlign: *u64,
+    pub lastFreedSize: *u64,
+}
+
+fn newU64(): *u64 {
+    let mem = malloc(8u64);
+    var p: *u64 = mem as *u64;
+    (*p) = 0u64;
+    p
+}
+
+pub fn newCounter(): Counter {
+    Counter { allocs: newU64(), frees: newU64(), allocBytes: newU64(),
+              freedBytes: newU64(), allocAlign: newU64(), lastFreedSize: newU64() }
+}
+
+pub struct Track { pub counter: Counter }
+
+implement Track as Allocator {
+    fn alloc(self, size: u64, align: u64): ?raw opaque {
+        (*self.counter.allocs) = (*self.counter.allocs) + 1u64;
+        (*self.counter.allocBytes) = (*self.counter.allocBytes) + size;
+        (*self.counter.allocAlign) = align;
+        return aligned_alloc(align, size) as ?raw opaque;
+    }
+    fn free(self, mem: raw opaque, size: u64, align: u64): void {
+        (*self.counter.frees) = (*self.counter.frees) + 1u64;
+        (*self.counter.freedBytes) = (*self.counter.freedBytes) + size;
+        (*self.counter.lastFreedSize) = size;
+        free(mem);
+    }
+    fn realloc(self, old: raw opaque, os: u64, oa: u64, ns: u64, na: u64): ?raw opaque {
+        return null;
+    }
+}

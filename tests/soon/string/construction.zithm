@@ -9,48 +9,7 @@
 from std/test
 from soon/string
 from soon/memory/allocators/allocator
-from c/stdlib
-
-/// Allocator that counts allocations, sizes, alignments and bytes freed. It
-/// never fails, so construction can be observed without a failure path.
-struct Counter {
-    allocs: *u64,
-    frees: *u64,
-    allocBytes: *u64,
-    freedBytes: *u64,
-    allocAlign: *u64,
-}
-
-fn newU64(): *u64 {
-    let mem = malloc(8u64);
-    var p: *u64 = mem as *u64;
-    (*p) = 0u64;
-    p
-}
-
-fn newCounter(): Counter {
-    Counter { allocs: newU64(), frees: newU64(), allocBytes: newU64(),
-              freedBytes: newU64(), allocAlign: newU64() }
-}
-
-struct Track { counter: Counter }
-
-implement Track as Allocator {
-    fn alloc(self, size: u64, align: u64): ?raw opaque {
-        (*self.counter.allocs) = (*self.counter.allocs) + 1u64;
-        (*self.counter.allocBytes) = (*self.counter.allocBytes) + size;
-        (*self.counter.allocAlign) = align;
-        return aligned_alloc(align, size) as ?raw opaque;
-    }
-    fn free(self, mem: raw opaque, size: u64, align: u64): void {
-        (*self.counter.frees) = (*self.counter.frees) + 1u64;
-        (*self.counter.freedBytes) = (*self.counter.freedBytes) + size;
-        free(mem);
-    }
-    fn realloc(self, old: raw opaque, os: u64, oa: u64, ns: u64, na: u64): ?raw opaque {
-        return null;
-    }
-}
+from ./allocator_fixture
 
 /// An allocator whose alloc always fails, so init must return null.
 struct FailingAllocator {}
