@@ -85,9 +85,10 @@ uint32_t typeByteCount(const TypeIntern &types, TypeId type) noexcept {
         return 16U;
     case TypeKind::Enum: {
         const auto *enumeration = std::get_if<TypeEnum>(&types.lookup(type));
-        return enumeration != nullptr
-                   ? typeByteCount(types, types.getEnumDef(enumeration->def_id).underlying)
-                   : 0U;
+        if (enumeration == nullptr)
+            return 0U;
+        const auto *definition = types.lookupEnumDef(enumeration->def_id);
+        return definition != nullptr ? typeByteCount(types, definition->underlying) : 0U;
     }
     case TypeKind::Union: {
         const auto *union_type = std::get_if<TypeUnion>(&types.lookup(type));
@@ -194,9 +195,10 @@ uint32_t typeAlignBytes(const TypeIntern &types, TypeId type) noexcept {
         return 8U;
     case TypeKind::Enum: {
         const auto *enumeration = std::get_if<TypeEnum>(&types.lookup(type));
-        return enumeration != nullptr
-                   ? typeAlignBytes(types, types.getEnumDef(enumeration->def_id).underlying)
-                   : 0U;
+        if (enumeration == nullptr)
+            return 0U;
+        const auto *definition = types.lookupEnumDef(enumeration->def_id);
+        return definition != nullptr ? typeAlignBytes(types, definition->underlying) : 0U;
     }
     case TypeKind::Union: {
         const auto *union_type = std::get_if<TypeUnion>(&types.lookup(type));

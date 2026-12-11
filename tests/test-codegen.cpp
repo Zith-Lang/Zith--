@@ -7,6 +7,7 @@
 #include "memory/arena.hpp"
 #include "session/compilation-session.hpp"
 #include "test-common.hpp"
+#include "types/type-canonical.hpp"
 #include "types/type-intern.hpp"
 
 #include <llvm/IR/DataLayout.h>
@@ -2971,6 +2972,10 @@ static void test_layout_api_matches_llvm() {
              "Enum size matches its underlying integer type");
     CHECK_EQ(type_gen.alignOf(color), type_gen.alignOf(types.internInt(types::IntWidth::U8)),
              "Enum alignment matches its underlying integer type");
+    CHECK_EQ(types::typeByteCount(types, color), 1U,
+             "Canonical enum byte count uses the underlying type");
+    CHECK_EQ(types::typeAlignBytes(types, color), 1U,
+             "Canonical enum alignment uses the underlying type");
 
     auto *union_llvm = llvm::cast<llvm::StructType>(type_gen.lower(raw_union));
     CHECK_EQ(type_gen.sizeOf(raw_union), layout->getTypeAllocSize(union_llvm).getFixedValue(),
