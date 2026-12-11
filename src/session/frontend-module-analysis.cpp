@@ -292,70 +292,104 @@ FrontendContext::resolveImport(const ModuleArtifact &artifact, const ImportReque
 #else
     const std::vector<std::string> suffixes;
 #endif
-    std::optional<fs::path> imported;
+    struct ImportPathResult {
+        std::optional<fs::path> path;
+        bool considered_platform_variants = false;
+        bool is_directory_module = false;
+    };
     const fs::path import_path(request.isHeader ? request.headerPath : request.importKey());
-    std::vector<fs::path> variant_paths;
-    bool considered_platform_variants = false;
-    if (!request.isHeader && !request.path.empty()) {
-        for (const auto &suffix : suffixes) {
-            const auto &last = request.path.back();
-            auto variant     = import_path;
-            variant = variant.parent_path() /
-                      fs::path(last + suffix + std::string(support::kZithmSourceExtension));
-            variant_paths.push_back(variant);
-            considered_platform_variants = true;
-        }
-    }
-
     std::vector<fs::path> search_roots{fs::path(artifact.key).parent_path()};
     for (const auto &root : visible_roots)
         search_roots.push_back(fs::path(root));
-    for (const auto &root : search_roots) {
-        std::error_code error;
-        if (request.isHeader) {
-            const auto header = root / import_path;
-            if (fs::is_regular_file(header, error)) {
-                imported = header;
-                break;
+
+    const auto findImportPath = [&](const fs::path &candidate_path) {
+        ImportPathResult result;
+        std::vector<fs::path> variant_paths;
+        if (!request.isHeader && !request.path.empty()) {
+            for (const auto &suffix : suffixes) {
+                const auto &last = request.path.back();
+                variant_paths.push_back(
+                    candidate_path.parent_path() /
+                    fs::path(last + suffix + std::string(support::kZithmSourceExtension)));
+                result.considered_platform_variants = true;
             }
-        } else {
-            const auto literal = root / import_path;
-            if (fs::is_regular_file(literal, error)) {
-                imported = literal;
-                break;
-            }
-            for (const auto &variant : variant_paths) {
-                const auto candidate = root / variant;
+        }
+
+        for (const auto &root : search_roots) {
+            std::error_code error;
+            if (request.isHeader) {
+                const auto header = root / candidate_path;
+                if (fs::is_regular_file(header, error)) {
+                    result.path = header;
+                    break;
+                }
+            } else {
+                const auto literal = root / candidate_path;
+                if (fs::is_regular_file(literal, error)) {
+                    result.path = literal;
+                    break;
+                }
+                for (const auto &variant : variant_paths) {
+                    const auto candidate = root / variant;
+                    error.clear();
+                    if (fs::is_regular_file(candidate, error)) {
+                        result.path = candidate;
+                        break;
+                    }
+                }
+                if (result.path)
+                    break;
                 error.clear();
-                if (fs::is_regular_file(candidate, error)) {
-                    imported = candidate;
+                const auto generic = root / (candidate_path.string() +
+                                              std::string(support::kZithmSourceExtension));
+                if (fs::is_regular_file(generic, error)) {
+                    result.path = generic;
+                    break;
+                }
+                error.clear();
+                // A sibling module file is more specific than aggregating a
+                // same-named directory of modules.
+                if (fs::is_directory(literal, error)) {
+                    result.path = literal;
+                    result.is_directory_module = true;
+                    break;
+                }
+                error.clear();
+                const auto module_file = root / candidate_path /
+                                         ("mod" + std::string(support::kZithmSourceExtension));
+                if (fs::is_regular_file(module_file, error)) {
+                    result.path = module_file;
+                    result.is_directory_module = true;
                     break;
                 }
             }
-            if (imported)
-                break;
-            error.clear();
-            const auto generic =
-                root / (import_path.string() + std::string(support::kZithmSourceExtension));
-            if (fs::is_regular_file(generic, error)) {
-                imported = generic;
-                break;
-            }
-            error.clear();
-            // A sibling module file is more specific than aggregating a
-            // same-named directory of modules.
-            if (fs::is_directory(literal, error)) {
-                imported = literal;
-                break;
-            }
-            error.clear();
-            const auto module_file =
-                root / import_path / ("mod" + std::string(support::kZithmSourceExtension));
-            if (fs::is_regular_file(module_file, error)) {
-                imported = module_file;
-                break;
-            }
         }
+        return result;
+    };
+
+    std::optional<fs::path> imported;
+    bool considered_platform_variants = false;
+    const bool is_legacy_soon_import = !request.isHeader && request.path.size() > 1U &&
+                                       request.path.front() == "soon";
+    if (is_legacy_soon_import) {
+        fs::path stable_path("std");
+        for (size_t i = 1U; i < request.path.size(); ++i)
+            stable_path /= request.path[i];
+        const auto stable_result = findImportPath(stable_path);
+        const auto legacy_result = findImportPath(import_path);
+        const bool same_module_shape =
+            !legacy_result.path ||
+            stable_result.is_directory_module == legacy_result.is_directory_module;
+        if (stable_result.path && same_module_shape)
+            imported = stable_result.path;
+        else
+            imported = legacy_result.path;
+        considered_platform_variants = stable_result.considered_platform_variants ||
+                                       legacy_result.considered_platform_variants;
+    } else {
+        const auto result = findImportPath(import_path);
+        imported = result.path;
+        considered_platform_variants = result.considered_platform_variants;
     }
     if (!imported)
         return {{}, ImportTargetKind::Zith, false, considered_platform_variants};

@@ -9,7 +9,9 @@ the gate itself. Without one, a module can drift between the two roots, and a
 provisional API can be treated as stable by accident.
 
 This drawing fixes the promotion policy and inventories the current `soon/`
-surface. It is the framing plan for the per-module drawings that follow.
+surface. It is the framing plan for the per-module drawings that follow. The
+legacy `soon/X` to `std/X` import redirect is implemented and tested; this does
+not promote or move any current module.
 
 Size: system, the standard-library delivery surface.
 
@@ -17,7 +19,7 @@ Size: system, the standard-library delivery surface.
 
 | Module | Path | State | Domain |
 |---|---|---|---|
-| string | `stdlib/soon/string.zithm` | implemented, type-checked, promises signed (`ABI-STRING-01..10`, ADR-0068) and conformed (18/18 native and VM v2; harness `test-soon-modules` 13/13) | owning byte string |
+| string | `stdlib/soon/string.zithm` | implemented, type-checked, promises signed (`ABI-STRING-01..10`, ADR-0068) and conformed (18/18 native and VM v2; harness `test-soon-modules` 31/31) | owning byte string |
 | json | `stdlib/soon/json.zithm` | stub | parse, stringify, isValid |
 | result/fallback | `stdlib/soon/result/fallback.zithm` | implemented, native-tested, VM v2 and promise tests pending | `Result` fallback access |
 | math/scalar | `stdlib/soon/math/scalar.zithm` | implemented, native-tested, VM v2 and promise tests pending | integer bounds and angle conversion |
@@ -93,9 +95,8 @@ The redirect is proven by compiling source that is not edited:
 
 ## Non-goals
 
-- Does not implement the legacy-import redirect. This drawing fixes the policy
-  and its acceptance tests; the resolver change is a separate step.
-- Does not move any existing module.
+- Does not move any existing module; the resolver redirects only when a matching
+  `std/X` is resolvable.
 - Does not define the stable `std` ABI or its layout obligations.
 - Does not add `soon/` to the default include path.
 

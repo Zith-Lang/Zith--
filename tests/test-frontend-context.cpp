@@ -5,6 +5,7 @@
 #include "session/pipeline-plan.hpp"
 #include "test-common.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -230,6 +231,76 @@ void test_import_graph_and_resolution_table() {
     }
     CHECK(has_renamed, "selective imported symbol resolves to its source module symbol");
     CHECK(has_namespace, "module alias resolves as a namespace binding");
+}
+
+void test_legacy_soon_import_prefers_std_and_deduplicates() {
+    Workspace workspace;
+    workspace.write("main.zithm", "import soon/value as legacy\n"
+                                 "import std/value as stable\n"
+                                 "import soon/experimental as experimental\n"
+                                 "import soon/memory as memory\n"
+                                 "fn main() { }\n");
+    workspace.write("soon/value.zithm", "pub fn origin(): i32 { 1 }\n");
+    workspace.write("std/value.zithm", "pub fn origin(): i32 { 2 }\n");
+    workspace.write("soon/experimental.zithm", "pub fn experimental_fn() { }\n");
+    workspace.write("soon/memory/allocator.zithm", "pub fn allocate() { }\n");
+    workspace.write("std/memory.zithm", "pub fn facade_only() { }\n");
+
+    FrontendContext context(workspace.config(1));
+    auto result = context.analyzeFile(workspace.path("main.zithm"));
+    CHECK(result.isOk(), "legacy soon imports resolve through the frontend context");
+    if (!result)
+        return;
+
+    const auto &snapshot = *result.value();
+    const auto stable_key = SourceCatalog::canonicalPath(workspace.path("std/value.zithm"));
+    const auto soon_key = SourceCatalog::canonicalPath(workspace.path("soon/value.zithm"));
+    const auto experimental_key =
+        SourceCatalog::canonicalPath(workspace.path("soon/experimental.zithm"));
+    const auto soon_memory_key =
+        SourceCatalog::canonicalPath(workspace.path("soon/memory/allocator.zithm"));
+    const auto std_memory_key = SourceCatalog::canonicalPath(workspace.path("std/memory.zithm"));
+    CHECK(!snapshot.hasErrors(), "promoted and experimental imports have no diagnostics");
+    CHECK_EQ(snapshot.modules().size(), 4u,
+             "legacy and stable imports share one promoted module instance");
+
+    size_t promoted_targets = 0;
+    bool saw_legacy_redirect = false;
+    bool saw_stable_import = false;
+    bool saw_unpromoted_soon = false;
+    bool saw_soon_directory_facade = false;
+    for (const auto &edge : snapshot.importGraph()) {
+        if (edge.request.importKey() == "soon/value") {
+            saw_legacy_redirect = edge.targets.size() == 1U && edge.targets.front() == stable_key;
+            if (saw_legacy_redirect)
+                ++promoted_targets;
+        } else if (edge.request.importKey() == "std/value") {
+            saw_stable_import = edge.targets.size() == 1U && edge.targets.front() == stable_key;
+            if (saw_stable_import)
+                ++promoted_targets;
+        } else if (edge.request.importKey() == "soon/experimental") {
+            saw_unpromoted_soon = edge.targets.size() == 1U &&
+                                  edge.targets.front() == experimental_key;
+        } else if (edge.request.importKey() == "soon/memory") {
+            saw_soon_directory_facade = edge.targetKind == ImportTargetKind::Directory &&
+                                        edge.targets.size() == 1U &&
+                                        edge.targets.front() == soon_memory_key;
+        }
+    }
+    CHECK(saw_legacy_redirect, "legacy soon/value resolves to std/value when a stale copy exists");
+    CHECK(saw_stable_import, "std/value resolves to the promoted module directly");
+    CHECK_EQ(promoted_targets, 2u, "both import spellings target the same std module");
+    CHECK(std::find_if(snapshot.modules().begin(), snapshot.modules().end(),
+                       [&](const auto &module) { return module->key == soon_key; }) ==
+              snapshot.modules().end(),
+          "stale soon/value is not loaded alongside std/value");
+    CHECK(saw_unpromoted_soon, "an unpromoted soon module keeps its original resolution");
+    CHECK(saw_soon_directory_facade,
+          "a std file facade does not redirect a soon directory aggregate with a different shape");
+    CHECK(std::find_if(snapshot.modules().begin(), snapshot.modules().end(),
+                       [&](const auto &module) { return module->key == std_memory_key; }) ==
+              snapshot.modules().end(),
+          "the non-equivalent std facade is not loaded for a soon directory import");
 }
 
 void test_default_import_exposes_full_path_namespace() {
@@ -793,6 +864,7 @@ static void test_frontend_context() {
     test_cache_invalidation_and_overlays();
     test_partial_artifact_cycle_and_session_snapshot();
     test_import_graph_and_resolution_table();
+    test_legacy_soon_import_prefers_std_and_deduplicates();
     test_default_import_exposes_full_path_namespace();
     test_export_shared_prefix_fans_out_to_every_submodule();
     test_session_materializes_dependency_overlays();
