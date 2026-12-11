@@ -655,6 +655,44 @@ void test_struct_and_enum() {
         CHECK_EQ(explicit_skips, 7, skips_all.c_str());
     }
 
+    // 7c. C unions keep zero-offset members and use the generated C ABI adapter.
+    for (const auto *triple : {"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"}) {
+        ParseOptions opts;
+        opts.targetTriple = triple;
+        const auto art = parseHeaderFromContent(
+            "validated_unions.h",
+            "union Bits { unsigned int small; unsigned long long wide; };\n"
+            "union Bits pass_union(union Bits value);\n"
+            "union Bits make_union(void);\n"
+            "int read_union(union Bits *value);\n",
+            opts);
+        const auto *pass = findFunction(*art, "pass_union");
+        const auto *make = findFunction(*art, "make_union");
+        const auto *read = findFunction(*art, "read_union");
+        const std::string suffix = std::string(": ") + triple;
+        CHECK(pass != nullptr && pass->parameters.size() == 1U &&
+                  pass->parameters[0].kind == TypeKind::Union,
+              ("union parameter is classified distinctly" + suffix).c_str());
+        CHECK(pass != nullptr && !pass->adapterSource.empty() &&
+                  pass->adapterSource.find("pass_union(arg0)") != std::string::npos,
+              ("union parameter gets a C adapter" + suffix).c_str());
+        CHECK(pass != nullptr && pass->parameters[0].hasVerifiedLayout &&
+                  pass->parameters[0].sizeBytes == 8U && pass->parameters[0].alignBytes == 8U &&
+                  pass->parameters[0].recordFields.size() == 2U &&
+                  pass->parameters[0].recordFields[0].offsetBits == 0U &&
+                  pass->parameters[0].recordFields[1].offsetBits == 0U,
+              ("union members share offset zero and preserve size/alignment" + suffix).c_str());
+        CHECK(make != nullptr && make->result.kind == TypeKind::Union &&
+                  !make->adapterSource.empty() &&
+                  make->adapterSource.find("memcpy(result, &result_value") != std::string::npos,
+              ("union result gets an adapter copy" + suffix).c_str());
+        CHECK(read != nullptr && read->parameters[0].kind == TypeKind::Pointer &&
+                  read->parameters[0].pointee != nullptr &&
+                  read->parameters[0].pointee->kind == TypeKind::Union &&
+                  !read->parameters[0].pointee->hasVerifiedLayout,
+              ("pointer to union stays opaque without requiring layout" + suffix).c_str());
+    }
+
     // 8. enum Color
     {
         const auto art = parseHeaderFromContent("enum_color.h", "enum Color { R, G, B };\n"

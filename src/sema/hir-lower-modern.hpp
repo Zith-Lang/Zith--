@@ -324,17 +324,23 @@ private:
     sema::modern::TypeId lowerTypeExprConcrete(frontend::TypeExprId id);
     /// First verified C record layouts keyed by name for named sema placeholders.
     memory::FlatMap<memory::InternedId, const cinterop::Type *> foreign_record_types_;
+    /// First verified C union layouts keyed by name for named sema placeholders.
+    memory::FlatMap<memory::InternedId, const cinterop::Type *> foreign_union_types_;
     /// First C enum declarations keyed by name for named sema placeholders.
     memory::FlatMap<memory::InternedId, const cinterop::Type *> foreign_enum_types_;
-    /// Registers records and enums reachable from imported functions, globals,
-    /// and typedefs before body lowering.
+    /// Registers records, unions, and enums reachable from imported functions,
+    /// globals, and typedefs before body lowering.
     void registerForeignTypes();
     /// Returns the first verified C record `Type` registered for `name`.
     [[nodiscard]] const cinterop::Type *foreignRecordForName(std::string_view name) const noexcept;
+    /// Returns the first verified C union `Type` registered for `name`.
+    [[nodiscard]] const cinterop::Type *foreignUnionForName(std::string_view name) const noexcept;
     /// Returns the first C enum `Type` registered for `name`.
     [[nodiscard]] const cinterop::Type *foreignEnumForName(std::string_view name) const noexcept;
     /// Copies fields from a verified C record into the lowered struct type.
     void fillForeignStruct(types::TypeId lowered, const cinterop::Type &record);
+    /// Copies the members of a verified C union into an untagged lowered union.
+    void fillForeignUnion(types::TypeId lowered, const cinterop::Type &union_type);
     types::TypeId lowerForeignType(const cinterop::Type &type);
     /// Lower a C pointer pointee. Records become named structs without requiring
     /// by-value layout metadata; pointer ABI does not need a record layout.

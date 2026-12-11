@@ -244,6 +244,16 @@ types::TypeId HirLowerModern::lowerType(sema::modern::TypeId type) {
         break;
     }
     case TypeKind::Union: {
+        const std::string_view name = sema_.typeTable().namedTypeName(type);
+        if (const auto *foreign = foreignUnionForName(name); foreign != nullptr) {
+            lowered = types_.defineUnion(name, /*is_tagged=*/false);
+            types_.setDefiningModule(lowered, sema_.typeTable().definingModule(type));
+            if (types_.getUnionDef(lowered).members.size() == 0U && foreign->hasVerifiedLayout) {
+                lowered_types_.insert(type.intern_seq, lowered);
+                fillForeignUnion(lowered, *foreign);
+            }
+            break;
+        }
         const auto *union_type = sema_.typeTable().union_type(type);
         if (union_type == nullptr) {
             lowered = types::kErrorType;
@@ -468,6 +478,19 @@ types::TypeId HirLowerModern::lowerForeignType(const cinterop::Type &type) {
         }
         return lowered;
     }
+    case cinterop::TypeKind::Union: {
+        if (!type.hasVerifiedLayout) {
+            diags_.reportError(diagnostics::err::InvalidIR,
+                               "unsupported C ABI: union '" + type.name +
+                                   "' is used by value without a verified layout",
+                               {});
+            return types::kErrorType;
+        }
+        const types::TypeId lowered = types_.defineUnion(type.name, /*is_tagged=*/false);
+        if (types_.getUnionDef(lowered).members.size() == 0U)
+            fillForeignUnion(lowered, type);
+        return lowered;
+    }
     case cinterop::TypeKind::Enum: {
         // A C enum value is carried by its underlying integer type.  Without it
         // the enum would lower to `void` and the LLVM verifier would reject the
@@ -494,6 +517,11 @@ const cinterop::Type *HirLowerModern::foreignRecordForName(std::string_view name
     return cached != nullptr ? *cached : nullptr;
 }
 
+const cinterop::Type *HirLowerModern::foreignUnionForName(std::string_view name) const noexcept {
+    const auto *cached = foreign_union_types_.get(interner_.intern(name));
+    return cached != nullptr ? *cached : nullptr;
+}
+
 const cinterop::Type *HirLowerModern::foreignEnumForName(std::string_view name) const noexcept {
     const auto *cached = foreign_enum_types_.get(interner_.intern(name));
     return cached != nullptr ? *cached : nullptr;
@@ -510,11 +538,26 @@ void HirLowerModern::fillForeignStruct(types::TypeId lowered, const cinterop::Ty
     }
 }
 
+void HirLowerModern::fillForeignUnion(types::TypeId lowered, const cinterop::Type &union_type) {
+    for (const auto &member : union_type.recordFields) {
+        if (member.type == nullptr)
+            continue;
+        const types::TypeId member_type = lowerForeignType(*member.type);
+        if (member_type == types::kErrorType)
+            continue;
+        types_.addUnionMember(lowered, member_type);
+    }
+}
+
 types::TypeId HirLowerModern::lowerForeignPointee(const cinterop::Type &type) {
     if (type.kind == cinterop::TypeKind::Record) {
         // A pointer to a C record has a bare pointer ABI even when the record
         // layout itself is not needed by the caller.
         return types_.registerNamedType(type.name, types::TypeKind::Struct);
+    }
+    if (type.kind == cinterop::TypeKind::Union) {
+        // A pointer to a C union needs nominal identity but not its value layout.
+        return types_.registerNamedType(type.name, types::TypeKind::Union);
     }
     if (type.kind == cinterop::TypeKind::Enum) {
         // A pointer to a C enum has a bare pointer ABI.  The underlying type is

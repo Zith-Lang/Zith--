@@ -7,7 +7,7 @@
 
 namespace zith::cinterop {
 
-enum class TypeKind : uint8_t { Void, Bool, Integer, Float, Pointer, Record, Enum };
+enum class TypeKind : uint8_t { Void, Bool, Integer, Float, Pointer, Record, Union, Enum };
 
 struct Type;
 

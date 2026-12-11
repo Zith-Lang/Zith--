@@ -88,6 +88,11 @@ std::string recordName(const CXType source) {
     return takeString(clang_getTypeSpelling(source));
 }
 
+bool isUnionRecordType(const CXType type) {
+    return clang_getCursorKind(clang_getTypeDeclaration(clang_getCanonicalType(type))) ==
+           CXCursor_UnionDecl;
+}
+
 bool recordFieldIsSingleI32(const Type &type) {
     if (type.kind == TypeKind::Integer && type.bits == 32U)
         return true;
@@ -121,41 +126,47 @@ bool hasValidatedRecordTarget(const CXType record_type) {
     return pointer_width == 64 && supported_arch && supported_env;
 }
 
-bool lowerRecordLayout(const CXType source, Type &result, std::string &unsupported,
-                       bool require_by_value_abi) {
+bool lowerAggregateLayout(const CXType source, Type &result, std::string &unsupported,
+                          bool require_by_value_abi, bool is_union) {
     const CXType record_type = clang_getCanonicalType(source);
-    result.kind              = TypeKind::Record;
+    result.kind              = is_union ? TypeKind::Union : TypeKind::Record;
     result.name              = recordName(source);
+    const std::string aggregate_name = is_union ? "union" : "record";
     const auto size          = clang_Type_getSizeOf(record_type);
     const auto align         = clang_Type_getAlignOf(record_type);
     if (size <= 0 || align <= 0) {
-        unsupported = "incomplete or non-constant record layout '" + result.name + "'";
+        unsupported = "incomplete or non-constant " + aggregate_name + " layout '" +
+                      result.name + "'";
         return false;
     }
 
     const CXCursor decl_cursor = clang_getTypeDeclaration(record_type);
     if (clang_Cursor_isAnonymousRecordDecl(decl_cursor) != 0) {
-        unsupported = "anonymous record '" + result.name + "'";
+        unsupported = "anonymous " + aggregate_name + " '" + result.name + "'";
         return false;
     }
     if (recordHasForbiddenLayoutAttribute(decl_cursor)) {
-        unsupported = "record '" + result.name + "' uses packing, alignment, or anonymous layout";
+        unsupported = aggregate_name + " '" + result.name +
+                      "' uses packing, alignment, or anonymous layout";
         return false;
     }
 
     struct FieldState {
         Type &result;
         std::string &unsupported;
+        bool is_union = false;
         bool valid = true;
     };
-    FieldState state{result, unsupported};
+    FieldState state{result, unsupported, is_union};
 
     const auto visitor = [](CXCursor cursor, CXClientData data) -> CXVisitorResult {
         auto *field_state = static_cast<FieldState *>(data);
         if (!field_state->valid)
             return CXVisit_Break;
         if (clang_Cursor_isBitField(cursor) != 0) {
-            field_state->unsupported = "bitfield in record '" + field_state->result.name + "'";
+            field_state->unsupported =
+                "bitfield in " + std::string(field_state->is_union ? "union '" : "record '") +
+                field_state->result.name + "'";
             field_state->valid       = false;
             return CXVisit_Break;
         }
@@ -181,10 +192,12 @@ bool lowerRecordLayout(const CXType source, Type &result, std::string &unsupport
         }
 
         const auto field_offset = clang_Cursor_getOffsetOfField(cursor);
-        if (field_offset < 0) {
-            field_state->unsupported = "field layout unavailable for '" + field_state->result.name +
-                                       "." + field_name + "'";
-            field_state->valid       = false;
+        if (field_offset < 0 || (field_state->is_union && field_offset != 0)) {
+            field_state->unsupported =
+                "field layout unavailable or nonzero in " +
+                std::string(field_state->is_union ? "union '" : "record '") +
+                field_state->result.name + "." + field_name + "'";
+            field_state->valid = false;
             return CXVisit_Break;
         }
 
@@ -195,9 +208,12 @@ bool lowerRecordLayout(const CXType source, Type &result, std::string &unsupport
             field_state->valid       = false;
             return CXVisit_Break;
         }
-        if (lowered.kind == TypeKind::Record && !lowered.hasVerifiedLayout) {
-            field_state->unsupported = "record field '" + field_name + "' in record '" +
-                                       field_state->result.name + "' has no verified ABI";
+        if ((lowered.kind == TypeKind::Record || lowered.kind == TypeKind::Union) &&
+            !lowered.hasVerifiedLayout) {
+            field_state->unsupported =
+                "aggregate field '" + field_name + "' in " +
+                std::string(field_state->is_union ? "union '" : "record '") +
+                field_state->result.name + "' has no verified ABI";
             field_state->valid       = false;
             return CXVisit_Break;
         }
@@ -213,13 +229,14 @@ bool lowerRecordLayout(const CXType source, Type &result, std::string &unsupport
     if (!state.valid)
         return false;
     if (result.recordFields.empty()) {
-        unsupported = "record '" + result.name + "' has no direct fields";
+        unsupported = aggregate_name + " '" + result.name + "' has no direct fields";
         return false;
     }
 
     result.sizeBytes            = static_cast<uint64_t>(size);
     result.alignBytes           = static_cast<uint64_t>(align);
-    result.abiIsSingleI32       = size == 4 && align == 4 && result.recordFields.size() == 1U &&
+    result.abiIsSingleI32       = !is_union && size == 4 && align == 4 &&
+                                  result.recordFields.size() == 1U &&
                                   result.recordFields[0].offsetBits == 0U &&
                                   recordFieldIsSingleI32(*result.recordFields[0].type);
     const bool validated_target = hasValidatedRecordTarget(record_type);
@@ -237,16 +254,28 @@ bool lowerRecordLayout(const CXType source, Type &result, std::string &unsupport
                                 recordFieldIsSingleI32(*result.recordFields[0].type) &&
                                 recordFieldIsSingleI32(*result.recordFields[1].type);
     result.abiIsSingleI64 =
-        validated_target && size == 8 && align > 0 &&
+        !is_union && validated_target && size == 8 && align > 0 &&
         (static_cast<uint64_t>(align) == 4U || static_cast<uint64_t>(align) == 8U) &&
         (one_i64_field || two_i32_fields);
     if (require_by_value_abi && !validated_target) {
-        unsupported = "record '" + result.name +
+        unsupported = aggregate_name + " '" + result.name +
                       "' has no supported 64-bit Linux target layout for its C adapter";
         return false;
     }
     result.hasVerifiedLayout = true;
     return true;
+}
+
+bool lowerRecordLayout(const CXType source, Type &result, std::string &unsupported,
+                       bool require_by_value_abi) {
+    return lowerAggregateLayout(source, result, unsupported, require_by_value_abi,
+                                /*is_union=*/false);
+}
+
+bool lowerUnionLayout(const CXType source, Type &result, std::string &unsupported,
+                      bool require_by_value_abi) {
+    return lowerAggregateLayout(source, result, unsupported, require_by_value_abi,
+                                /*is_union=*/true);
 }
 
 uint64_t adapterHash(std::string_view text) {
@@ -259,11 +288,14 @@ uint64_t adapterHash(std::string_view text) {
     return hash;
 }
 
-bool containsRecordValue(const Function &function) {
-    if (function.result.kind == TypeKind::Record)
+bool containsAggregateValue(const Function &function) {
+    const auto is_value_aggregate = [](const Type &type) {
+        return type.kind == TypeKind::Record || type.kind == TypeKind::Union;
+    };
+    if (is_value_aggregate(function.result))
         return true;
     return std::any_of(function.parameters.begin(), function.parameters.end(),
-                       [](const Type &parameter) { return parameter.kind == TypeKind::Record; });
+                       is_value_aggregate);
 }
 
 std::string cQuotedPath(std::string_view path) {
@@ -278,7 +310,7 @@ std::string cQuotedPath(std::string_view path) {
 }
 
 bool buildRecordAdapter(Function &function, std::string_view header_path, std::string &unsupported) {
-    if (!containsRecordValue(function))
+    if (!containsAggregateValue(function))
         return true;
     if (function.isVariadic) {
         unsupported = "variadic function with a by-value record cannot be adapted";
@@ -410,13 +442,17 @@ bool lowerTypeImpl(const CXType source, Type &result, std::string &unsupported,
         result.pointee = std::make_shared<Type>(std::move(pointee));
         return true;
     }
-    case CXType_Record:
+    case CXType_Record: {
+        const bool is_union = isUnionRecordType(type);
         if (!validate_record_values) {
-            result.kind = TypeKind::Record;
+            result.kind = is_union ? TypeKind::Union : TypeKind::Record;
             result.name = recordName(source);
             return true;
         }
-        return lowerRecordLayout(source, result, unsupported, !allow_nested_record);
+        return is_union
+                   ? lowerUnionLayout(source, result, unsupported, !allow_nested_record)
+                   : lowerRecordLayout(source, result, unsupported, !allow_nested_record);
+    }
     case CXType_Enum:
         result.kind = TypeKind::Enum;
         result.name = takeString(clang_getTypeSpelling(source));

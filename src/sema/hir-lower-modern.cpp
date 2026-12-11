@@ -427,11 +427,21 @@ void HirLowerModern::registerForeignTypes() {
                 continue;
             if (type->kind == cinterop::TypeKind::Record) {
                 const auto key = interner_.intern(type->name);
-                if (foreign_record_types_.get(key) == nullptr)
+                const auto *existing = foreign_record_types_.get(key);
+                if (existing == nullptr || (!(*existing)->hasVerifiedLayout && type->hasVerifiedLayout))
                     foreign_record_types_.insert(key, type);
                 for (const auto &field : type->recordFields) {
                     if (field.type != nullptr)
                         pending.push_back(field.type.get());
+                }
+            } else if (type->kind == cinterop::TypeKind::Union) {
+                const auto key = interner_.intern(type->name);
+                const auto *existing = foreign_union_types_.get(key);
+                if (existing == nullptr || (!(*existing)->hasVerifiedLayout && type->hasVerifiedLayout))
+                    foreign_union_types_.insert(key, type);
+                for (const auto &member : type->recordFields) {
+                    if (member.type != nullptr)
+                        pending.push_back(member.type.get());
                 }
             } else if (type->kind == cinterop::TypeKind::Enum) {
                 const auto key = interner_.intern(type->name);

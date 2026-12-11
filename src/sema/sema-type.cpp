@@ -506,6 +506,8 @@ TypeId PerModuleSema::lowerForeignType(const cinterop::Type &type) {
     }
     case cinterop::TypeKind::Record:
         return type_table.findOrCreateNamed(type.name, TypeKind::Struct);
+    case cinterop::TypeKind::Union:
+        return type_table.findOrCreateNamed(type.name, TypeKind::Union);
     case cinterop::TypeKind::Enum:
         return type_table.findOrCreateNamed(type.name, TypeKind::Enum);
     }

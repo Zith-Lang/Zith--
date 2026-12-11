@@ -4557,6 +4557,33 @@ static void test_validated_c_struct_by_value_runs() {
 #endif
 }
 
+static void test_validated_c_union_by_value_runs() {
+#ifdef ZITH_ENABLE_C_INTEROP
+    ModernFileCodegenTest t;
+    t.opts.cSourceDirs.push("c");
+    t.write("unions.h", "#include <stdint.h>\n"
+                         "union Value { uint32_t small; uint64_t wide; };\n"
+                         "union Value c_make_value(uint32_t value);\n"
+                         "union Value c_pass_value(union Value value);\n"
+                         "int c_read_value(union Value value);\n");
+    t.write("c/unions.c", "#include \"../unions.h\"\n"
+                           "union Value c_make_value(uint32_t value) {\n"
+                           "    union Value result; result.small = value; return result;\n"
+                           "}\n"
+                           "union Value c_pass_value(union Value value) { return value; }\n"
+                           "int c_read_value(union Value value) { return (int)value.small; }\n");
+    t.write("main.zithm", "import \"unions.h\"\n"
+                         "fn main(): i32 {\n"
+                         "    let value = raw c_make_value(42);\n"
+                         "    let passed = raw c_pass_value(value);\n"
+                         "    return raw c_read_value(passed);\n"
+                         "}\n");
+    const auto result = t.run();
+    CHECK(result.ok, "C union passed and returned by value compiles, links, and runs");
+    CHECK_EQ(result.exitCode, 42, "C adapter preserves the union payload across both directions");
+#endif
+}
+
 static void test_validated_c_pair64_by_value_runs() {
 #ifdef ZITH_ENABLE_C_INTEROP
     ModernFileCodegenTest t;
@@ -5429,6 +5456,8 @@ static void test_codegen() {
     test_import_stdio_runs();
     printf("Running test_validated_c_struct_by_value_runs\n");
     test_validated_c_struct_by_value_runs();
+    printf("Running test_validated_c_union_by_value_runs\n");
+    test_validated_c_union_by_value_runs();
     printf("Running test_validated_c_pair64_by_value_runs\n");
     test_validated_c_pair64_by_value_runs();
     printf("Running test_c_scalar_arguments_and_results_run\n");
