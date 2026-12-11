@@ -243,7 +243,8 @@ CCompileResult compileWithEmbeddedBackend(const CCompileRequest &request) {
     CCompileResult result;
     result.backend = CCompileBackend::ExternalCc;
 
-    std::vector<std::string> arguments = {compilerDriverPath()};
+    std::vector<std::string> arguments = {
+        request.driverOverride.empty() ? compilerDriverPath() : request.driverOverride.c_str()};
     if (!request.targetTriple.empty())
         arguments.push_back("--target=" + request.targetTriple);
     if (!request.sysroot.empty())
@@ -274,7 +275,8 @@ LinkResult linkWithExternalCc(const LinkRequest &request) {
     LinkResult result;
     result.backend = LinkBackend::ExternalCc;
 
-    std::vector<std::string> arguments = {compilerDriverPath()};
+    std::vector<std::string> arguments = {
+        request.driverOverride.empty() ? compilerDriverPath() : request.driverOverride.c_str()};
     if (!request.targetTriple.empty())
         arguments.push_back("--target=" + request.targetTriple);
     if (!request.sysroot.empty())

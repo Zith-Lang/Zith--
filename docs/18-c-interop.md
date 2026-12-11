@@ -105,17 +105,20 @@ declarations found only in transitively included headers. The top-level C object
 controls whether its Zith binding is mutable. For pointer globals, pointee constness alone does not
 make the pointer object read-only.
 
-By-value records are currently validated only for 64-bit x86-64 and AArch64 Linux targets using
-GNU or musl environments. If no target triple is supplied, libclang's effective host target is
-used. Supported record shapes are:
+By-value records and unions are currently validated only for 64-bit x86-64 and AArch64 Linux
+targets using GNU or musl environments. If no target triple is supplied, libclang's effective host
+target is used. Supported record shapes are:
 
 - One 64-bit integer or pointer, or two adjacent 32-bit integer fields, in an 8-byte record.
 - Two integer-class fields at byte offsets 0 and 8 in a 16-byte, 8-aligned record: `i64+i64`,
   `i32+i64`, or `i64+i32`; 64-bit pointer fields may occupy an `i64` slot.
 
 Other targets, floating-point aggregates, bitfields, packed or anonymous records, flexible arrays,
-and other unproven layouts are not imported by value. An unsupported declaration does not prevent
-other supported declarations in the header from being imported.
+and other unproven layouts are not imported by value. C unions are imported as untagged `raw union`
+types; their members must have offset zero, and the compiler records the target-resolved size and
+alignment. A generated C adapter lets Clang classify the union argument and result according to that
+target's C ABI. Unsupported union layouts are skipped just like unsupported records. An unsupported
+declaration does not prevent other supported declarations in the header from being imported.
 Prefer `c/...` for common APIs and use manual declarations or header imports for APIs outside that
 surface and for external libraries.
 
@@ -236,8 +239,12 @@ not directly addressable target layout (incomplete or non-constant size)
 
 An unsupported record used as a fixed by-value parameter or return type is skipped with an
 explicit reason in `skippedFunctions`. It never reaches codegen with an unverified layout.
-Pointers to records continue to import as opaque nullable pointers without requiring a record
-layout, because no value ABI needs to be proven for a pointer.
+Pointers to records and unions continue to import as opaque nullable pointers without requiring an
+aggregate layout, because no value ABI needs to be proven for a pointer. A C `union` lowers to a
+Zith-- `raw union`, not a tagged union: the C representation has no discriminant, and adding one
+would change its layout. The generated adapter is compiled by Clang against the original header, so
+register classification stays in the platform C compiler; the Zith-- storage layout must still
+match the C union's size and alignment.
 
 #### C ABI verification matrix
 
@@ -250,6 +257,7 @@ themselves prove that a native call uses the platform ABI correctly.
 | Scalar function calls | `test_c_scalar_arguments_and_results_run` checks signed and unsigned 8-, 16-, 32-, and 64-bit integers, `float`, and `double`; `test_c_bool_char_long_scalars_run` checks `_Bool`, plain `char`, and target-resolved `long` | End-to-end execution on the configured host target only; target-specific `long` widths and other targets need their own runtime jobs |
 | Record-by-value classification | `test-cinterop` checks supported layouts and generated adapters for x86-64 Linux and AArch64 Linux, and checks rejection for Windows x64 and unsupported record shapes | These target-specific checks inspect classification and adapter generation; they are not runtime execution on those cross-targets |
 | Record-by-value calls | `test-codegen` runs simple records, `Pair64`, mixed integer records, and other validated record shapes through header import, native compilation, linking, and execution | Runtime evidence is for the configured host only. `Pair64` uses values that exercise both full-width fields and a 64-bit result |
+| Union-by-value classification and calls | `test-cinterop` checks zero-offset union layouts and adapters for x86-64 Linux and AArch64 Linux; `test-codegen` passes and returns a union through C adapters | Target-specific classification is not cross-target runtime evidence; the runtime test runs only on the configured host |
 | Pointers and external globals | `test_imported_c_pointer_roundtrip_runtime` checks `int*` parameters and results; `test_imported_c_void_pointer_roundtrip_runtime` passes, returns, and reuses `void*`, checks C-side mutation through it, and checks a null result; existing runtime tests also exercise pointers and a returned slice through manual `extern fn` bindings, plus an imported external global | Runtime evidence is for the configured host only; this does not establish other targets or pointer-to-record layout/value passing |
 | Enums and variadic calls | A header-imported enum is round-tripped at runtime; `test_imported_variadic_c_promotes_tail_arguments` calls an imported variadic declaration and C reads `u8` as `int` and `f32` as `double` with `va_arg`; a manual `extern fn` variadic call is also tested | End-to-end evidence is for the configured host and these promotion cases only; it does not establish behavior on other targets or for every variadic argument type |
 | Function pointers and callbacks | `test-cinterop` checks that callback parameters and results are skipped with an unsupported-type reason; `test_c_header_callback_declaration_is_not_imported` proves a callback declaration cannot be called as if it accepted a data pointer; `test_function_pointer_call` separately passes a Zith function through a manual `extern fn`, and C invokes it | Header-declared callbacks remain unsupported because the imported type model does not preserve their callable signature; the rejection test does not invoke a callback, and the user-facing diagnostic is currently generic. The manual binding runtime test covers only the configured host target |
@@ -258,6 +266,38 @@ themselves prove that a native call uses the platform ABI correctly.
 Grow this matrix when a new ABI family is validated. For each addition, keep header-import
 assertions, target-specific classification tests, and native end-to-end execution distinct, and
 state which targets actually ran the executable.
+
+#### Cross-target execution
+
+Cross-compiling for a non-host target produces an executable the host kernel cannot run, so any
+`run`/`test`/`execute` step fails with `Exec format error` unless the binary is handed to an
+emulator. Two flags close that gap:
+
+- `--runner <CMD>` (or `ZITH_RUNNER`) is a command prefix. The produced binary is appended to its
+  tokens as the final argument, so `--runner "qemu-aarch64-static -L /usr/aarch64-linux-gnu"` runs
+  the program under QEMU user emulation. An empty runner executes the binary directly, which is the
+  default. The value is tokenized on unquoted whitespace with `'`/`"` grouping and backslash
+  escaping, then executed without a shell.
+- `--c-driver <PATH>` (or `ZITH_CC`) overrides the compiler driver used for C interop and the final
+  link. A cross build points it at a wrapper that pins the target sysroot and the gcc cross
+  `crt`/`libgcc`, which clang does not discover from a bare sysroot.
+
+A cross run therefore looks like:
+
+```sh
+zithc run prog.zithm \
+  --target aarch64-linux-musl \
+  --sysroot /usr/aarch64-linux-musl \
+  --c-driver /usr/local/bin/aarch64-musl-cc \
+  --runner "qemu-aarch64-static -L /usr/aarch64-linux-musl"
+```
+
+The `test-cross-runner` suite exercises this path: it cross-compiles a program that returns a
+distinct exit code and checks the code round-trips through the runner, so a host `exec` failure
+cannot masquerade as a pass. It reads `ZITH_CROSS_TARGET`, `ZITH_CROSS_SYSROOT`, `ZITH_CROSS_RUNNER`
+(and optional `ZITH_CROSS_CC`) and skips (exit 77) when they are unset, so hosts without a cross
+toolchain stay green. The `cross-run` CI job installs `qemu-user-static` and the `aarch64-linux-gnu`
+cross libc, then runs the suite against `qemu-aarch64-static`.
 
 The project may configure C parsing and linking in `ZithProject.toml`:
 

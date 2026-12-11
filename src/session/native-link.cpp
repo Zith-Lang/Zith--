@@ -3,6 +3,7 @@
 #include "cc/driver.hpp"
 #include "memory/flat-set.hpp"
 #include "session/project-options-merge.hpp"
+#include "support/runner-command.hpp"
 
 #ifdef ZITH_HAS_LLVM
 #include <llvm/TargetParser/Host.h>
@@ -149,13 +150,14 @@ bool CompilationSession::prepareNativeLinkInputs() {
             objectRoot / (std::to_string(i) + "-" + fs::path(sourcePath).stem().string() + ".o");
 
         cc::CCompileRequest request;
-        request.inputPath    = sourcePath;
-        request.outputPath   = objectPath.string();
-        request.targetTriple = mOpts.get().targetTriple;
-        request.sysroot      = mOpts.get().sysroot;
-        request.includeDirs  = includeDirs;
-        request.defines      = defines;
-        request.verbose      = mOpts.get().flags.verbose();
+        request.inputPath      = sourcePath;
+        request.outputPath     = objectPath.string();
+        request.targetTriple   = mOpts.get().targetTriple;
+        request.sysroot        = mOpts.get().sysroot;
+        request.driverOverride = mOpts.get().ccDriverOverride;
+        request.includeDirs    = includeDirs;
+        request.defines        = defines;
+        request.verbose        = mOpts.get().flags.verbose();
 
         const auto compileResult = cc::compileCSource(request);
         if (mOpts.get().flags.verbose() && !compileResult.commandDisplay.empty())
@@ -240,6 +242,7 @@ bool CompilationSession::prepareNativeLinkInputs() {
             request.outputPath = adapter_object.string();
             request.targetTriple = mOpts.get().targetTriple;
             request.sysroot = mOpts.get().sysroot;
+            request.driverOverride = mOpts.get().ccDriverOverride;
             request.includeDirs = includeDirs;
             request.defines = defines;
             request.verbose = mOpts.get().flags.verbose();
@@ -334,6 +337,7 @@ bool CompilationSession::performLink(std::string &exePath, bool &isWasm) {
         request.outputPath        = exePath;
         request.targetTriple      = mOpts.get().targetTriple;
         request.sysroot           = mOpts.get().sysroot;
+        request.driverOverride    = mOpts.get().ccDriverOverride;
         request.primaryObjectPath = mObjectPath;
         request.extraObjectPaths  = mExtraObjectPaths;
         request.verbose           = mOpts.get().flags.verbose();
@@ -398,8 +402,12 @@ bool CompilationSession::execAfterLink(const bool capture) {
 
     // Avoid duplicating any pending parent stdio buffers into the forked child.
     std::fflush(nullptr);
-    const int execResult = capture ? cc::captureProgram({exePath}, mChildOutput, mTestOutputCapture)
-                                   : runProgram({exePath});
+    const std::string &runner = mOpts.get().runner;
+    if (!runner.empty() && mOpts.get().flags.verbose())
+        writeOutput("  [runner] %s\n", runner.c_str());
+    const auto execArgv  = support::buildExecutionArgv(runner, exePath);
+    const int execResult = capture ? cc::captureProgram(execArgv, mChildOutput, mTestOutputCapture)
+                                   : runProgram(execArgv);
     if (execResult == -1) {
         writeOutput("%s[error]%s failed to launch executable\n", ansicolor("\033[31m"),
                     ansicolor("\033[0m"));

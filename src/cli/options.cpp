@@ -538,6 +538,20 @@ void Cli::parseArgs(int argc, char **argv) {
             continue;
         }
 
+        // --runner
+        if (std::strcmp(argv[i], "--runner") == 0) {
+            requireValue(i, "--runner");
+            opts.runner = argv[++i];
+            continue;
+        }
+
+        // --c-driver
+        if (std::strcmp(argv[i], "--c-driver") == 0) {
+            requireValue(i, "--c-driver");
+            opts.ccDriverOverride = argv[++i];
+            continue;
+        }
+
         // --no-system-includes
         if (std::strcmp(argv[i], "--no-system-includes") == 0) {
             opts.systemIncludes = false;
@@ -631,6 +645,19 @@ void Cli::parseArgs(int argc, char **argv) {
 
         // Positional: input file
         opts.inputFiles.push(std::string(argv[i]));
+    }
+
+    // Environment fallback for the run/test runner. An explicit --runner wins,
+    // so only consult ZITH_RUNNER when no flag set it.
+    if (opts.runner.empty()) {
+        if (const char *envRunner = std::getenv("ZITH_RUNNER"); envRunner != nullptr)
+            opts.runner = envRunner;
+    }
+
+    // Environment fallback for the C/link driver. An explicit --c-driver wins.
+    if (opts.ccDriverOverride.empty()) {
+        if (const char *envDriver = std::getenv("ZITH_CC"); envDriver != nullptr)
+            opts.ccDriverOverride = envDriver;
     }
 
     opts.deriveTargetStage();

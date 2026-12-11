@@ -24,7 +24,7 @@ _zithc() {
 
     cmds="build run execute check fmt create deps test docs repl clean completion info"
 
-    opts="-h --help --version -m --mode -o --output -I --include --c-source-dir -L -l -D -A --assets --check -i --in-place --emit --target --sysroot --no-system-includes --no-cache --filter --emit-tokens --emit-cst --emit-ast --emit-hir --emit-vir --emit-ir --emit-asm --emit-all --interface --spec --index --error --force --out --interpreted --virtual-machine --opt-level --debug-level -s --strict --lto --strip-debug -c --color -v --verbose --debug-sema"
+    opts="-h --help --version -m --mode -o --output -I --include --c-source-dir -L -l -D -A --assets --check -i --in-place --emit --target --sysroot --runner --c-driver --no-system-includes --no-cache --filter --emit-tokens --emit-cst --emit-ast --emit-hir --emit-vir --emit-ir --emit-asm --emit-all --interface --spec --index --error --force --out --interpreted --virtual-machine --opt-level --debug-level -s --strict --lto --strip-debug -c --color -v --verbose --debug-sema"
 
     # Specific option completions
     case "$prev" in
@@ -40,7 +40,7 @@ _zithc() {
             COMPREPLY=( $(compgen -W "auto on off" -- "$cur") )
             return 0
             ;;
-        -o|--output|--sysroot|-I|--include|--c-source-dir|-L|-A|--assets)
+        -o|--output|--sysroot|--runner|--c-driver|-I|--include|--c-source-dir|-L|-A|--assets)
             if declare -F _filedir &>/dev/null; then
                 _filedir
             else
@@ -95,7 +95,7 @@ _zithc() {
 
     cmds="build run execute check fmt create deps test docs repl clean completion info"
 
-    opts="-h --help --version -m --mode -o --output -I --include --c-source-dir -L -l -D -A --assets --check -i --in-place --emit --target --sysroot --no-system-includes --no-cache --filter --emit-tokens --emit-cst --emit-ast --emit-hir --emit-vir --emit-ir --emit-asm --emit-all --interface --spec --index --error --force --out --interpreted --virtual-machine --opt-level --debug-level -s --strict --lto --strip-debug -c --color -v --verbose --debug-sema"
+    opts="-h --help --version -m --mode -o --output -I --include --c-source-dir -L -l -D -A --assets --check -i --in-place --emit --target --sysroot --runner --c-driver --no-system-includes --no-cache --filter --emit-tokens --emit-cst --emit-ast --emit-hir --emit-vir --emit-ir --emit-asm --emit-all --interface --spec --index --error --force --out --interpreted --virtual-machine --opt-level --debug-level -s --strict --lto --strip-debug -c --color -v --verbose --debug-sema"
 
     case "$prev" in
         -m|--mode)
@@ -110,7 +110,7 @@ _zithc() {
             COMPREPLY=( $(compgen -W "auto on off" -- "$cur") )
             return 0
             ;;
-        -o|--output|--sysroot|-I|--include|--c-source-dir|-L|-A|--assets)
+        -o|--output|--sysroot|--runner|--c-driver|-I|--include|--c-source-dir|-L|-A|--assets)
             COMPREPLY=( $(compgen -f -- "$cur") )
             return 0
             ;;
@@ -176,6 +176,8 @@ complete -c zithc -s i -l in-place -d "Format files in-place"
 complete -c zithc -l emit -r -f -a "ast hir ir asm obj bin" -d "Emit intermediate representation"
 complete -c zithc -l target -r -d "Target triple for cross-compilation"
 complete -c zithc -l sysroot -r -d "Sysroot for cross-compilation linking"
+complete -c zithc -l runner -r -d "Prefix to run the produced binary (e.g. qemu-aarch64 -L <sysroot>)"
+complete -c zithc -l c-driver -r -d "C/link compiler override for cross builds"
 complete -c zithc -l no-system-includes -d "Do not resolve imports from system C header dirs"
 complete -c zithc -l no-cache -d "Do not read or write the persistent .zith-cache"
 complete -c zithc -l filter -r -d "Run test names containing module::function substring"

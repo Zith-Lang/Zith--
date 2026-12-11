@@ -42,6 +42,20 @@ struct Options {
     // Sysroot for cross-compilation (passed to the linker as --sysroot)
     std::string sysroot;
 
+    // Command prefix used to execute a produced binary that the host cannot run
+    // directly, e.g. a cross-compiled program under an emulator:
+    //   --runner "qemu-aarch64-static -L /usr/aarch64-linux-gnu"
+    // Empty means execute the binary directly. `ZITH_RUNNER` is the environment
+    // fallback; an explicit --runner wins.
+    std::string runner;
+
+    // Compiler binary used for C interop and linking, overriding the one baked
+    // in at configure time (ZITH_C_COMPILER_PATH). A cross build points this at
+    // a driver wrapper that selects the cross sysroot and its crt/libgcc:
+    //   --c-driver /usr/local/bin/aarch64-musl-cc
+    // Empty keeps the configured compiler.
+    std::string ccDriverOverride;
+
     // Resolve C system headers (stdint.h, ...) from the toolchain's default
     // include directories. Cleared by --no-system-includes.
     bool systemIncludes = true;
@@ -292,7 +306,7 @@ struct Options {
     explicit Options(memory::Arena &allocator)
         : inputFiles(allocator), outputFile(), includeDirs(allocator), cSourceDirs(allocator),
           assetDirs(allocator), libraryDirs(allocator), libraries(allocator), defines(allocator),
-          targetTriple(), sysroot(), flags() {}
+          targetTriple(), sysroot(), runner(), ccDriverOverride(), flags() {}
 
     memory::StringInterner *stringPool = nullptr;
 

@@ -39,6 +39,7 @@ struct CCompileRequest {
     std::string outputPath;
     std::string targetTriple;
     std::string sysroot;
+    std::string driverOverride;
     std::vector<std::string> includeDirs;
     std::vector<std::string> defines;
     bool verbose = false;
@@ -56,6 +57,7 @@ struct LinkRequest {
     std::string outputPath;
     std::string targetTriple;
     std::string sysroot;
+    std::string driverOverride;
     std::string primaryObjectPath;
     std::vector<std::string> extraObjectPaths;
     std::vector<std::string> libraryDirs;

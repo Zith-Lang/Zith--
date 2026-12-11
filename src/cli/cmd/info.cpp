@@ -93,6 +93,10 @@ int help(FILE *dest) {
     p.flag("    --emit <ast|hir|ir|asm|obj|bin>", "Emit intermediate representation");
     p.flag("    --target <TRIPLE>", "Target triple for cross-compilation");
     p.flag("    --sysroot <DIR>", "Sysroot for cross-compilation linking");
+    p.flag("    --runner <CMD>", "Prefix to run the produced binary (e.g. 'qemu-aarch64 -L "
+                                 "<sysroot>'); ZITH_RUNNER is the fallback");
+    p.flag("    --c-driver <PATH>",
+           "C/link compiler override for cross builds; ZITH_CC is the fallback");
     p.flag("    --no-system-includes", "Do not resolve imports from system C header dirs");
     p.flag("    --no-cache", "Do not read or write the persistent .zith-cache");
     p.flag("    --filter <SUBSTRING>", "Run test names containing module::function substring");

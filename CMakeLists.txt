@@ -636,6 +636,18 @@ if(BUILD_TESTING AND NOT ZITH_IS_WASM)
             add_dependencies(test-stdlib-parity zithc)
             set_tests_properties(test-stdlib-parity PROPERTIES SKIP_RETURN_CODE 77)
 
+            # Cross-target execution (#cross-run): proves the runner hook
+            # (`--runner` / `ZITH_RUNNER`) really runs a binary the host cannot
+            # execute directly, by cross-compiling and running under an emulator
+            # prefix. It reads ZITH_CROSS_TARGET/ZITH_CROSS_SYSROOT/ZITH_CROSS_RUNNER
+            # (and optional ZITH_CROSS_CC) from the environment and skips (exit 77)
+            # when they are unset, so ordinary hosts stay green.
+            add_zith_test(test-cross-runner tests/test-cross-runner.cpp)
+            target_compile_definitions(test-cross-runner PRIVATE
+                ZITHC_BINARY="$<TARGET_FILE:zithc>")
+            add_dependencies(test-cross-runner zithc)
+            set_tests_properties(test-cross-runner PROPERTIES SKIP_RETURN_CODE 77)
+
             # Language corpus: every `.zithm` under tests/lang/ is run through
             # `zithc test`, so language-level regressions can be added as data
             # without a new C++ harness.

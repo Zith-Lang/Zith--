@@ -213,3 +213,52 @@ jobs:
 
       - name: Test release metadata generators
         run: python3 scripts/test-release-contract.py
+
+  cross-run:
+    # Proves cross-compiled programs actually execute under an emulator, which
+    # is the gap the runner hook closes: without it a foreign ELF fails with
+    # "Exec format error" and no test can run off-host.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: true
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install build tools and cross emulation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang-18 lld-18 llvm-18-dev \
+            libclang-18-dev pkg-config \
+            qemu-user-static gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+
+      - name: Configure
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang-18 \
+            -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DZITH_HAS_LLVM=ON \
+            -DZITH_REQUIRE_LLVM=ON
+
+      - name: Build
+        run: cmake --build build -j$(nproc) --target zithc test-cross-runner
+
+      - name: Cross-run test under qemu-aarch64
+        run: |
+          # A driver wrapper pins the cross sysroot and the gcc cross crt/libgcc,
+          # which clang does not discover from the Debian layout alone.
+          sysroot=/usr/aarch64-linux-gnu
+          gccdir="$(dirname "$(aarch64-linux-gnu-gcc -print-libgcc-file-name)")"
+          cat > /tmp/aarch64-cc <<EOF
+          #!/bin/sh
+          exec clang-18 --target=aarch64-linux-gnu --sysroot=$sysroot -B $gccdir -L $gccdir "\$@"
+          EOF
+          chmod +x /tmp/aarch64-cc
+
+          ZITH_CROSS_TARGET=aarch64-linux-gnu \
+          ZITH_CROSS_SYSROOT="$sysroot" \
+          ZITH_CROSS_CC=/tmp/aarch64-cc \
+          ZITH_CROSS_RUNNER="qemu-aarch64-static -L $sysroot" \
+          ./build/test-cross-runner

@@ -2,6 +2,7 @@
 #include "cli/options.hpp"
 #include "session/project-options-merge.hpp"
 #include "support/project-root.hpp"
+#include "support/runner-command.hpp"
 #include "test-common.hpp"
 
 #include <cstdlib>
@@ -161,6 +162,69 @@ static void test_new_emit_flags_parse_and_compose() {
     all_cli.parseArgs(3, all_args);
     CHECK(all_cli.opts.flags.emitCst() && all_cli.opts.flags.emitVir(),
           "--emit-all includes CST and VIR");
+}
+
+static void test_runner_and_c_driver_flags_parse() {
+    {
+        char program[]  = "zithc";
+        char command[]  = "run";
+        char target[]   = "--target";
+        char triple[]   = "aarch64-linux-musl";
+        char runner[]   = "--runner";
+        char runnerV[]  = "qemu-aarch64-static -L /usr/aarch64-linux-gnu";
+        char cdriver[]  = "--c-driver";
+        char cdriverV[] = "/usr/local/bin/aarch64-musl-cc";
+        char *args[]    = {program, command, target, triple, runner, runnerV, cdriver, cdriverV};
+        Cli cli;
+        cli.parseArgs(8, args);
+        CHECK(cli.opts.targetTriple == "aarch64-linux-musl", "--target parses the cross triple");
+        CHECK(cli.opts.runner == "qemu-aarch64-static -L /usr/aarch64-linux-gnu",
+              "--runner keeps the emulator command prefix verbatim");
+        CHECK(cli.opts.ccDriverOverride == "/usr/local/bin/aarch64-musl-cc",
+              "--c-driver parses the C/link compiler override");
+    }
+
+    {
+        // The runner argv is the prefix tokens plus the produced binary path, so
+        // an emulator invocation is built without shell evaluation.
+        const auto argv = support::buildExecutionArgv(
+            "qemu-aarch64-static -L /usr/aarch64-linux-gnu", "/proj/target/aarch64-linux-musl/app");
+        CHECK(argv.size() == 4U, "runner prefix splits into three tokens plus the program");
+        if (argv.size() == 4U) {
+            CHECK(argv[0] == "qemu-aarch64-static", "first runner token is the emulator");
+            CHECK(argv[1] == "-L", "second runner token is the flag");
+            CHECK(argv[2] == "/usr/aarch64-linux-gnu", "third runner token is the sysroot");
+            CHECK(argv[3] == "/proj/target/aarch64-linux-musl/app",
+                  "the produced binary is appended last");
+        }
+
+        const auto direct = support::buildExecutionArgv("", "/proj/target/app");
+        CHECK(direct.size() == 1U && direct.front() == "/proj/target/app",
+              "an empty runner executes the binary directly");
+
+        const auto quoted = support::splitRunnerPrefix("qemu-arm \"-L /opt/a b\"");
+        CHECK(quoted.size() == 2U, "quoted runner tokens stay grouped");
+        if (quoted.size() == 2U)
+            CHECK(quoted[1] == "-L /opt/a b", "double quotes preserve embedded spaces");
+    }
+
+    {
+        // ZITH_RUNNER/ZITH_CC are the environment fallbacks; an explicit flag
+        // wins, so set both here and keep the flag-less args.
+        char program[] = "zithc";
+        char command[] = "run";
+        char *args[]   = {program, command};
+        setenv("ZITH_RUNNER", "qemu-riscv64 -L /usr/riscv64-linux-gnu", 1);
+        setenv("ZITH_CC", "/opt/bin/riscv64-cc", 1);
+        Cli cli;
+        cli.parseArgs(2, args);
+        unsetenv("ZITH_RUNNER");
+        unsetenv("ZITH_CC");
+        CHECK(cli.opts.runner == "qemu-riscv64 -L /usr/riscv64-linux-gnu",
+              "ZITH_RUNNER supplies the runner when --runner is absent");
+        CHECK(cli.opts.ccDriverOverride == "/opt/bin/riscv64-cc",
+              "ZITH_CC supplies the C/link driver when --c-driver is absent");
+    }
 }
 
 static void test_virtual_machine_flag_parse_and_stage() {
@@ -1349,6 +1413,7 @@ static void test_cli_commands() {
     test_options_command_enum();
     test_build_derives_codegen_stage();
     test_new_emit_flags_parse_and_compose();
+    test_runner_and_c_driver_flags_parse();
     test_virtual_machine_flag_parse_and_stage();
     test_run_emit_vir_still_executes_program();
     test_run_virtual_machine_executes_program();
