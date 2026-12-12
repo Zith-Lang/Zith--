@@ -84,6 +84,29 @@ struct TypedMap {
     /// ForIn expressions over literal integer ranges. HIR lowering uses this
     /// to emit a step-1 counting loop instead of calling `next`.
     memory::FlatSet<uint32_t> forInRangeLiteral;
+    /// Direct array/slice iteration plan, including the qualified element type
+    /// and normalized binding mode consumed by HIR lowering.
+    struct ForInIndexed {
+        TypeId elementType = kInvalidTypeId;
+        frontend::ForInMode mode = frontend::ForInMode::View;
+    };
+    memory::FlatMap<uint32_t, ForInIndexed> forInIndexed;
+    /// Compiler-provided `.enumerate()` call metadata. The adapter records
+    /// its source and concrete type without adding an Iterator bound.
+    struct EnumerateCall {
+        frontend::ExprId source;
+        TypeId sourceType = kInvalidTypeId;
+        TypeId adapterType = kInvalidTypeId;
+    };
+    memory::FlatMap<uint32_t, EnumerateCall> enumerateCalls;
+    /// The pair type and source expression for a direct enumerated for-in.
+    struct ForInEnumerated {
+        frontend::ExprId source;
+        TypeId elementType = kInvalidTypeId;
+        TypeId pairType = kInvalidTypeId;
+        frontend::ForInMode mode = frontend::ForInMode::View;
+    };
+    memory::FlatMap<uint32_t, ForInEnumerated> forInEnumerated;
     /// Iterator data resolved for a `ForIn` expression, keyed by the expression
     /// id. HIR lowering uses these to emit the `next` call and union extraction
     /// without re-resolving the receiver type.
@@ -148,12 +171,12 @@ struct TypedMap {
     memory::FlatMap<uint32_t, VariadicCallPlan> variadicStmtPlans;
 
     explicit TypedMap(memory::Arena &)
-        : exprTypes(), declTypes(), localTypes(), forInRangeLiteral(), forInNext(), containsCall(),
-          forInElementIndex(), forInEndIndex(), forInUnionType(), forInOptionalType(),
-          traitQualifiedReceiverBase(), opaqueSourceTypes(), arrayBroadcastInits(), dynSourceTypes(),
-          provenNonNullExprs(), provenNonNullOptionalExprs(), optionalPayloadReads(),
-          variadicCallPlans(), expandedCallArguments(), expandedStmtArguments(),
-          variadicStmtPlans() {}
+        : exprTypes(), declTypes(), localTypes(), forInRangeLiteral(), forInIndexed(),
+          enumerateCalls(), forInEnumerated(), forInNext(), containsCall(), forInElementIndex(),
+          forInEndIndex(), forInUnionType(), forInOptionalType(), traitQualifiedReceiverBase(),
+          opaqueSourceTypes(), arrayBroadcastInits(), dynSourceTypes(), provenNonNullExprs(),
+          provenNonNullOptionalExprs(), optionalPayloadReads(), variadicCallPlans(),
+          expandedCallArguments(), expandedStmtArguments(), variadicStmtPlans() {}
 
     /// Clears the maps that hold *provisional* inference state (the probe pass),
     /// so they cannot leak into the definitive checkExpressions pass. The
@@ -163,6 +186,9 @@ struct TypedMap {
     void clearProvisional() {
         exprTypes.clear();
         forInRangeLiteral.clear();
+        forInIndexed.clear();
+        enumerateCalls.clear();
+        forInEnumerated.clear();
         forInNext.clear();
         containsCall.clear();
         forInElementIndex.clear();

@@ -1,0 +1,136 @@
+from std/test
+
+struct Cell {
+    value: i32,
+}
+
+#[test]
+fn default_iteration_visits_array_in_order() {
+    let values: [3]i32 = [4, 5, 6];
+    var expected: i32 = 4;
+    for (value in values) {
+        @assert(value == expected);
+        expected = expected + 1;
+    }
+    @assert(expected == 7);
+}
+
+#[test]
+fn default_iteration_visits_only_the_slice_range() {
+    let values: [4]i32 = [10, 20, 30, 40];
+    let slice: []i32 = raw values[1..3];
+    var total: i32 = 0;
+    for (value in slice) {
+        total = total + value;
+    }
+    @assert(total == 50);
+}
+
+#[test]
+fn explicit_view_iteration_reads_array_elements() {
+    let values: [2]Cell = [Cell { value: 10 }, Cell { value: 20 }];
+    var total: i32 = 0;
+    for (cell in view values) {
+        total = total + cell.value;
+    }
+    @assert(total == 30);
+}
+
+#[test]
+fn lend_iteration_mutates_original_aggregate_elements() {
+    var values: [2]Cell = [Cell { value: 1 }, Cell { value: 2 }];
+    for (cell in lend values) {
+        cell.value = cell.value + 10;
+    }
+    var total: i32 = 0;
+    for (cell in values) {
+        total = total + cell.value;
+    }
+    @assert(total == 23);
+}
+
+#[test]
+fn lend_slice_mutates_only_the_selected_range() {
+    var values: [4]Cell = [
+        Cell { value: 1 },
+        Cell { value: 2 },
+        Cell { value: 3 },
+        Cell { value: 4 },
+    ];
+    let slice: []Cell = raw values[1..3];
+    for (cell in lend slice) {
+        cell.value = cell.value + 10;
+    }
+    var total: i32 = 0;
+    for (cell in values) {
+        total = total + cell.value;
+    }
+    @assert(total == 30);
+}
+
+#[test]
+fn nested_lend_loops_keep_each_element_alias() {
+    var outer_values: [2]Cell = [Cell { value: 1 }, Cell { value: 2 }];
+    var inner_values: [2]Cell = [Cell { value: 3 }, Cell { value: 4 }];
+    for (outer in lend outer_values) {
+        for (inner in lend inner_values) {
+            inner.value = inner.value + 1;
+        }
+        outer.value = outer.value + 10;
+    }
+    var total: i32 = 0;
+    for (cell in outer_values) {
+        total = total + cell.value;
+    }
+    for (cell in inner_values) {
+        total = total + cell.value;
+    }
+    @assert(total == 34);
+}
+
+#[test]
+fn move_iteration_yields_values_in_order() {
+    let values: [3]i32 = [4, 5, 6];
+    var total: i32 = 0;
+    for (value in move values) {
+        total = total + value;
+    }
+    @assert(total == 15);
+}
+
+#[test]
+fn indexed_iteration_preserves_break_and_continue_labels() {
+    let values: [5]i32 = [1, 2, 3, 4, 5];
+    var total: i32 = 0;
+    outer: for (value in values) {
+        if (value == 2) {
+            continue outer;
+        }
+        if (value == 4) {
+            break outer;
+        }
+        total = total + value;
+    }
+    @assert(total == 4);
+}
+
+#[test]
+fn empty_array_does_not_enter_the_loop() {
+    let values: [0]i32 = [];
+    var entered = false;
+    for (_ in values) {
+        entered = true;
+    }
+    @assert(not entered);
+}
+
+#[test]
+fn empty_slice_does_not_enter_the_loop() {
+    let values: [2]i32 = [1, 2];
+    let slice: []i32 = raw values[1..1];
+    var entered = false;
+    for (_ in slice) {
+        entered = true;
+    }
+    @assert(not entered);
+}

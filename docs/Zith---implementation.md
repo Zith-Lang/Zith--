@@ -787,8 +787,35 @@ resolves o RHS por ordem:
 `lowerForIn` usa um contador de passo `1`, guarda `lo`/`hi` em slots e aplica
 as comparações abertas/fechadas no header e no passo inicial de bound aberto.
 Ranges float passam pelo sema como valores `in`/`Contains`, mas são rejeitados
-em `for (x in float_range)` com um diagnóstico único. O `Iterator` existente
-com o caminho `next` permanece intocado para tipos não-range.
+em `for (x in float_range)` com um diagnóstico único. Os tipos não-range
+continuam pelo caminho `next` do protocolo `Iterator`.
+
+Arrays e slices passam por um caminho direto no `inferForIn` e no
+`HirLowerModern::lowerForIn`. O lowering usa o comprimento do tipo recebido,
+mantém o array ou slice num slot quando precisa de o avaliar uma vez e produz
+o elemento por índice. O plano `TypedMap::forInIndexed` guarda o tipo de
+elemento e o modo `view`, `lend` ou `move`. Os aliases de elementos agregados
+evitam copiar o elemento nos modos `view` e `lend`.
+Iteradores definidos pelo utilizador entregam o valor `T` de `next`; os modos
+predefinido e `move` consomem esse valor. `view` e `lend` são rejeitados nesse
+caminho porque o protocolo não descreve elementos emprestados.
+
+`enumerate()` é reconhecido em `inferCall` apenas quando aparece como fonte
+direta de `for-in`. O sema guarda a origem e o tipo do elemento em
+`TypedMap::enumerateCalls`; `inferForIn` constrói o tipo interno do par
+`Enumerated<T>` com os campos `value` e `index`. O lowering indexado emite o
+ordinal a partir do índice do array/slice. Para iteradores com `next`, emite
+um slot ordinal separado e um bloco de incremento. Esse bloco é também o alvo
+de `continue`, para avançar uma vez por elemento produzido. A pilha de aliases
+de `entry.value` encaminha a leitura ao payload emprestado em arrays e slices.
+Em iteradores com `next`, o campo é o valor produzido pelo método e não cria
+um alias de empréstimo. O adaptador não é um valor first-class armazenável
+nesta implementação.
+
+Os modos de loop só controlam o binding local. `view` rejeita escritas pelo
+binding e `lend` permite escrever através de campos ou elementos qualificados
+como `lend`. Isto não implementa verificação geral de empréstimos, lifetimes
+ou conflitos de acesso.
 
 Funções com retorno não-void usam análise de terminação por caminhos: um corpo pode terminar
 sem `return` apenas quando o último valor do bloco tem o tipo certo ou quando todos os caminhos
@@ -820,6 +847,7 @@ Os seguintes testes cobrem a iteração:
   um diagnóstico que identifica o símbolo.
 - `test-cache`/`test-zirl-sections`: pool de expressões, globals e state machine metadata persistidos.
 - `test-memory-qualifiers`: lend/view aceites; anotações de call `E4005`/`E4007`, exclusividade por call e views read-only; unique/share/belong e mut rejeitados.
+- `test-soon-modules`: `Counter`, iteração direta de arrays/slices e `enumerate()` em native e VM v2.
 - `test-sema`/`test-codegen`: `var p`/`var self`, `self.field` com auto-deref e dead-state `E4001` de receivers pós-método.
 - `test-sema`: overload/generic com parâmetros lend/view e mismatch de tipo que continua a reportar `E2007` sem mascarar `E4005`.
 - `test-hir-lower-modern`: parâmetro livre `lend` baixa para ponteiro e call passa endereço do binding.

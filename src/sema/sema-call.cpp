@@ -305,6 +305,30 @@ TypeId PerModuleSema::inferCall(frontend::ExprId id, TypeId expected_result) {
     semaProbe("[probe] inferCall callee kind=%d text='%s' operands=%zu generic=%zu node=%u\n",
               static_cast<int>(callee.kind), callee.text.c_str(), callee.operands.size(),
               callee.genericArgs.size(), expr.id.value);
+    if (callee.kind == frontend::ExprKind::Field && callee.text == "enumerate" &&
+        callee.operands.size() == 1U && expr.operands.size() == 1U) {
+        const frontend::ExprId source_id = callee.operands.front();
+        const TypeId source_type         = inferExpr(source_id);
+        if (!source_type || type_table.kindOf(resolve(source_type)) == TypeKind::Error)
+            return error_type;
+
+        auto &fields = type_table.makeTypeStorage();
+        fields.push(source_type);
+        fields.push(type_table.lookupNamed("i64"));
+        auto &field_names = type_table.makeStringStorage();
+        field_names.push("source");
+        field_names.push("index");
+        const std::string adapter_name =
+            "Enumerate<" + type_table.typeToString(source_type) + ">";
+        const TypeId adapter_type = type_table.internStruct(adapter_name, fields, &field_names);
+        // The selector is syntax for this compiler-provided adapter, not a
+        // field on the source value. Mark it resolved before the standalone
+        // expression sweep visits the Field node.
+        setExprType(callee.id, adapter_type);
+        typed_map.enumerateCalls.insert(
+            expr.id.value, TypedMap::EnumerateCall{source_id, source_type, adapter_type});
+        return adapter_type;
+    }
     if ((callee.kind == frontend::ExprKind::Field || callee.kind == frontend::ExprKind::Arrow) &&
         !callee.operands.empty()) {
         semaProbe("[probe] inferCall trying method for callee '%s'\n", callee.text.c_str());

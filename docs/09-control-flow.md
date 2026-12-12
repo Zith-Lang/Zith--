@@ -32,9 +32,13 @@ if (not (x > 0)) { ... }
 
 ```zith
 for { ... }                                     // infinite
-for (i in iterable) { @println(i); }            // legacy Zith-- iterator protocol: next(self): ?T
+for (i in iterable) { @println(i); }            // array, slice, or user-defined iterator
 for (i = 0), (i < 10), (i += 1) { ... }         // init / cond / step
-for (v in range(0, 100)) { @println(v); }       // over a generator
+for (v in values) { @println(v); }              // default read-only view
+for (v in lend values) { v.field = 1; }          // mutable access to source elements
+for (e in values.enumerate()) {                  // value plus zero-based i64 index
+    @println(e.value, e.index);
+}
 
 // Destructured group with fallback
 let r = for ([acc, i]: i32), (i in 0..n) { acc *= i + 1 } or 0;
@@ -57,27 +61,41 @@ outer: for (...) {                               // labeled loop
 
 > If the loop body may never run, its return value may be invalid. `or` can provide a fallback.
 
-> The init/cond/step form accepts comma-separated, parenthesized expressions, such as `for (i = 0), (i < 10), (i += 1)`, or the flat alternative `for (i = 0, i < 10, i += 1)`. The current Zith-- compiler accepts an iterator protocol whose `next(self)` returns legacy `?T`, with `null` ending iteration. The full-Zith iterator result protocol has not yet been specified.
+The `for-in` clause requires its parentheses. Arrays and slices iterate in
+increasing index order. Their default binding is `view`, which reads the
+original element without copying aggregates. Use `view` to state that mode
+explicitly, `lend` to write through the binding to the original element, or
+`move` to receive element values. These are local loop-binding rules, not a
+general borrow checker.
+
+`enumerate()` may appear directly as the iterable expression. The loop binding
+has `value` and `index` fields, and the `i64` index starts at zero. The loop's
+`view`, `lend`, or `move` mode controls access to array and slice elements.
+For user-defined iterators, `value` is the value yielded by `next`, so the
+default and `move` modes are supported while `view` and `lend` are rejected.
+The adapter is not currently a first-class value that can be stored or
+returned; uses outside the direct `for-in` source are rejected with an
+unsupported-syntax diagnostic.
+
+User-defined iterators use the duck-typed `next(self: lend Self): ?T`
+protocol. Returning `null` ends iteration. `Counter` from `soon/counter` is an
+example. Its `create` function accepts `start`, `limit`, `step` (default `1i64`)
+and `inclusive` (default `false`); a zero step returns `null`, and a negative
+step counts down. This protocol remains separate from `Contains`, which
+resolves `value in rhs`.
+
+> The init/cond/step form accepts comma-separated, parenthesized expressions, such as `for (i = 0), (i < 10), (i += 1)`, or the flat alternative `for (i = 0, i < 10, i += 1)`. The legacy tagged-union iterator result remains accepted during migration.
 
 ```zith
-struct Range {
-    current: i32,
-    limit: i32,
-    fn next(var self): ?i32 {
-        if (self->current >= self->limit) {
-            return null;
-        }
-        let value = self->current;
-        self->current = self->current + 1;
-        return value;
-    }
-}
+from soon/counter
 
-fn main() {
-    let range = Range { current: 0, limit: 3 };
-    for (x in range) {
-        println(x);
+fn main(): i64 {
+    var counter = must Counter.create(0i64, 3i64);
+    var total: i64 = 0i64;
+    for (value in counter) {
+        total = total + value;
     }
+    total
 }
 ```
 

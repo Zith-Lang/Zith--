@@ -131,6 +131,16 @@ hir::HirExprId HirLowerModern::lowerName(const frontend::Expression &expr) {
     // pick up a same-named binding from another function.
     if (const auto *resolved = findResolvedExpr(expr.id)) {
         if (resolved->local) {
+            for (auto alias = for_in_binding_aliases_.rbegin();
+                 alias != for_in_binding_aliases_.rend(); ++alias) {
+                if (alias->first != resolved->local)
+                    continue;
+                const auto expr_type = typeOfExpr(expr.id);
+                const auto address =
+                    addExpr(hir::HirUnary{hir::HirUnaryOp::Ref, alias->second,
+                                          types_.internPtr(expr_type)});
+                return addExpr(hir::HirUnary{hir::HirUnaryOp::Deref, address, expr_type});
+            }
             const auto slot      = localSlot(resolved->local);
             const auto local_ty  = typeOfLocal(resolved->local);
             const auto expr_type = typeOfExpr(expr.id);

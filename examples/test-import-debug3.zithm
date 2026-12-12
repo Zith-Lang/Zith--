@@ -1,5 +1,6 @@
-import soon/counter
+from soon/counter
 fn main(): i32 {
-    let c = std.counter.Counter { index: 0, limit: 3, step: 1, inclusive: false };
-    c.index
+    var c = must Counter.create(0i64, 3i64);
+    let first = must c.next();
+    first as i32
 }

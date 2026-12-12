@@ -1,0 +1,54 @@
+from std/test
+
+struct Payload {
+    value: i32,
+}
+
+struct Cursor<T> {
+    value: T,
+    pending: bool,
+}
+
+implement Cursor<T> {
+    fn next(self: lend Cursor<T>): ?T {
+        if (not self->pending) {
+            return null;
+        }
+        self->pending = false;
+        return self->value;
+    }
+}
+
+fn drain<T>(cursor: lend Cursor<T>) {
+    for (_ in cursor) {
+    }
+}
+
+#[test]
+fn generic_iterator_protocol_infers_scalar_element_type() {
+    var cursor = Cursor<i64> { value: 41i64, pending: true };
+    var total: i64 = 0i64;
+    for (value in cursor) {
+        total = total + value;
+    }
+    @assert(total == 41i64);
+    @assert(not cursor.pending);
+}
+
+#[test]
+fn generic_iterator_protocol_instantiates_inside_generic_function() {
+    var cursor = Cursor<i64> { value: 42i64, pending: true };
+    drain(lend cursor);
+    @assert(not cursor.pending);
+}
+
+#[test]
+fn generic_iterator_protocol_yields_aggregate_values() {
+    var cursor = Cursor<Payload> { value: Payload { value: 42 }, pending: true };
+    var total: i32 = 0;
+    for (value in cursor) {
+        total = total + value.value;
+    }
+    @assert(total == 42);
+    @assert(not cursor.pending);
+}

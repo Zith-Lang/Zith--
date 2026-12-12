@@ -641,9 +641,77 @@ fn main(): i32 {
 }
 ```
 
-`Iterator` é o protocolo `next(self): ?T` usado por `for (x in iterable)`
-sobre valores definidos pelo utilizador e continua separado de
-`Contains`.
+### Iteração
+
+`for (x in iterable)` aceita arrays, slices e valores definidos pelo
+utilizador. Um array ou slice é percorrido por índice crescente, começando em
+zero. O comprimento considerado é o do slice, não o do array que lhe deu
+origem. Não é necessário chamar `.iter()`.
+
+O modo de acesso de arrays e slices escreve-se depois de `in`:
+
+```zith
+for (value in values) { consume(value); }
+for (value in view values) { consume(value); }
+for (value in lend values) { value.field = transform(value.field); }
+for (value in move values) { consume(value); }
+```
+
+Sem modo explícito, a iteração usa `view`: o elemento é de leitura e um
+agregado não é copiado para cada iteração. `view` pede o mesmo modo
+explicitamente. `lend` permite escrever através do binding e atualiza o
+elemento original. `move` entrega valores em vez de views. Estas regras são
+locais ao binding do loop. Zith-- não define um borrow checker geral nem
+análise geral de conflitos de acesso.
+
+Um iterador definido pelo utilizador fornece `next(self: lend Self): ?T`.
+Cada chamada devolve um elemento ou `null` quando termina. O protocolo
+continua duck-typed e independente de `Contains`, que é usado por
+`value in rhs`. O `T` devolvido por `next` é um valor: o modo predefinido e
+`move` explícito usam esse valor, enquanto `view` e `lend` são rejeitados para
+iteradores definidos pelo utilizador, cujo protocolo não define elementos
+emprestados.
+
+`enumerate()` é aceite diretamente como fonte de um `for-in`, sem `.iter()`.
+Cada elemento expõe `value` e `index`; o índice é `i64`, começa em zero e
+avança uma vez por elemento produzido. Em arrays e slices, o modo de acesso do
+loop aplica-se ao campo `value`. Em iteradores definidos pelo utilizador,
+`value` é o valor produzido por `next`, pelo que o modo predefinido e `move`
+são aceites, mas `view` e `lend` são rejeitados:
+
+```zith
+for (entry in values.enumerate()) {
+    consume(entry.value, entry.index);
+}
+
+for (entry in lend values.enumerate()) {
+    entry.value.field = transform(entry.value.field);
+}
+```
+
+O adaptador é atualmente uma forma de iteração direta. Guardar ou devolver o
+resultado de `enumerate()` não faz parte da API implementada. Fora da fonte
+direta de um `for-in`, `enumerate()` é rejeitado com um diagnóstico de sintaxe
+não suportada.
+
+`Counter` em `soon/counter` é um iterador definido pelo utilizador. Crie-o com
+`Counter.create(start, limit, step = 1i64, inclusive = false)`. A função devolve
+`null` para passo zero. O limite é exclusivo por omissão, pode ser inclusivo,
+e o passo negativo conta para baixo. Um passo que se afasta do limite produz
+uma sequência vazia. Se o avanço seguinte exceder os limites de `i64`, o
+valor atual ainda é produzido e a iteração termina na chamada seguinte.
+Quando a fonte do `for-in` é um lvalue, o loop avança esse objeto original;
+quando é uma expressão temporária, o loop mantém o temporário durante a
+iteração.
+
+```zith
+from soon/counter
+
+var counter = must Counter.create(0i64, 3i64);
+for (value in counter) {
+    consume(value);
+}
+```
 
 Em posição de condição, `not expr` sem parêntesis extra é aceite em `if`,
 `while`, `else`, nas três cláusulas do `for (init), (cond), (step)` e em

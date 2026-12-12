@@ -1,9 +1,9 @@
 import soon/counter as cnt
 fn main(): i32 {
-    let c: cnt.Counter = cnt.Counter { index: 0, limit: 5, step: 1, inclusive: false };
-    var total: i32 = 0;
+    var c: cnt.Counter = must cnt.Counter.create(0i64, 5i64);
+    var total: i64 = 0i64;
     for (x in c) {
         total = total + x
     }
-    total
+    total as i32
 }

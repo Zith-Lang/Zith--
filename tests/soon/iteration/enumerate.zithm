@@ -1,0 +1,128 @@
+from std/test
+from soon/counter
+
+struct EnumerateCell {
+    value: i32,
+}
+
+#[test]
+fn enumerate_array_uses_zero_based_ordinals() {
+    let values: [3]i32 = [8, 3, 5];
+    var index: i64 = 0i64;
+    for (entry in values.enumerate()) {
+        @assert(entry.index == index);
+        if (index == 0i64) {
+            @assert(entry.value == 8);
+        } else (index == 1i64) {
+            @assert(entry.value == 3);
+        } else {
+            @assert(entry.value == 5);
+        }
+        index = index + 1i64;
+    }
+    @assert(index == 3i64);
+}
+
+#[test]
+fn enumerate_lend_preserves_aggregate_element_aliases() {
+    var values: [2]EnumerateCell = [
+        EnumerateCell { value: 1 },
+        EnumerateCell { value: 2 },
+    ];
+    for (entry in lend values.enumerate()) {
+        entry.value.value = entry.value.value + 10;
+    }
+    var total: i32 = 0;
+    for (cell in values) {
+        total = total + cell.value;
+    }
+    @assert(total == 23);
+}
+
+#[test]
+fn enumerate_view_reads_aggregate_elements() {
+    let values: [2]EnumerateCell = [
+        EnumerateCell { value: 3 },
+        EnumerateCell { value: 4 },
+    ];
+    var total: i32 = 0;
+    for (entry in view values.enumerate()) {
+        total = total + entry.value.value + entry.index as i32;
+    }
+    @assert(total == 8);
+}
+
+#[test]
+fn enumerate_move_yields_element_values() {
+    var values: [2]EnumerateCell = [
+        EnumerateCell { value: 5 },
+        EnumerateCell { value: 7 },
+    ];
+    var total: i32 = 0;
+    for (entry in move values.enumerate()) {
+        total = total + entry.value.value;
+    }
+    @assert(total == 12);
+    var source_total: i32 = 0;
+    for (entry in values.enumerate()) {
+        source_total = source_total + entry.value.value;
+    }
+    @assert(source_total == 12);
+}
+
+#[test]
+fn enumerate_slice_uses_slice_ordinals() {
+    let values: [4]i32 = [10, 20, 30, 40];
+    let slice: []i32 = raw values[1..3];
+    var index: i64 = 0i64;
+    for (entry in slice.enumerate()) {
+        @assert(entry.index == index);
+        if (index == 0i64) {
+            @assert(entry.value == 20);
+        } else {
+            @assert(entry.value == 30);
+        }
+        index = index + 1i64;
+    }
+    @assert(index == 2i64);
+}
+
+#[test]
+fn enumerate_counter_index_is_not_the_counter_value() {
+    var counter = must Counter.create(7i64, 10i64);
+    var index: i64 = 0i64;
+    for (entry in counter.enumerate()) {
+        @assert(entry.value == index + 7i64);
+        @assert(entry.index == index);
+        index = index + 1i64;
+    }
+    @assert(index == 3i64);
+    @assert(counter.next() is null);
+}
+
+#[test]
+fn enumerate_counter_continue_advances_the_ordinal() {
+    var counter = must Counter.create(4i64, 8i64);
+    var visited = 0;
+    for (entry in counter.enumerate()) {
+        if (entry.index == 0i64) {
+            continue;
+        }
+        @assert(entry.index == 1i64);
+        @assert(entry.value == 5i64);
+        visited = visited + 1;
+        break;
+    }
+    @assert(visited == 1);
+}
+
+#[test]
+fn enumerate_empty_slice_does_not_enter_the_loop() {
+    let values: [2]i32 = [1, 2];
+    let slice: []i32 = raw values[1..1];
+    var entered = false;
+    for (_ in slice.enumerate()) {
+        entered = true;
+    }
+    @assert(not entered);
+}

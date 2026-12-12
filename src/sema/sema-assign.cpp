@@ -61,18 +61,34 @@ void PerModuleSema::checkAssignableOwnership(frontend::ExprId target, frontend::
     if (!declared)
         return;
 
-    const auto *qual = type_table.qualified(type_table.canonical(declared));
-    bool is_view     = qual != nullptr && qual->ownership == types::OwnershipKind::View;
-    if (!is_view && type_table.kindOf(resolve(declared)) == TypeKind::Pointer) {
-        // The root may be `*view Owner`; strip the pointer layer before
-        // checking the pointee qualifier.
-        const TypeId resolved_root = resolve(declared);
-        const auto *pointer        = type_table.pointer(resolved_root);
-        if (pointer != nullptr) {
-            const auto *pointee_qual = type_table.qualified(type_table.canonical(pointer->pointee));
-            is_view =
-                pointee_qual != nullptr && pointee_qual->ownership == types::OwnershipKind::View;
+    const auto isViewType = [&](TypeId type) {
+        if (!type)
+            return false;
+        const auto *qualifier = type_table.qualified(type_table.canonical(type));
+        if (qualifier != nullptr && qualifier->ownership == types::OwnershipKind::View)
+            return true;
+        if (type_table.kindOf(resolve(type)) == TypeKind::Pointer) {
+            // A field path may contain `*view Owner`, not just a root pointer.
+            const auto *pointer = type_table.pointer(resolve(type));
+            const auto *pointee_qualifier =
+                pointer != nullptr ? type_table.qualified(type_table.canonical(pointer->pointee))
+                                   : nullptr;
+            return pointee_qualifier != nullptr &&
+                   pointee_qualifier->ownership == types::OwnershipKind::View;
         }
+        return false;
+    };
+    bool is_view = isViewType(declared);
+    for (frontend::ExprId current = target; !is_view && current &&
+                                            current.value <= snapshot.expressions().size() &&
+                                            current != root;) {
+        const auto &cursor = snapshot.expressions()[current.value - 1U];
+        if ((cursor.kind != frontend::ExprKind::Field && cursor.kind != frontend::ExprKind::Arrow &&
+             cursor.kind != frontend::ExprKind::Index) ||
+            cursor.operands.empty())
+            break;
+        is_view = isViewType(typeOfExpr(current));
+        current = cursor.operands[0];
     }
     if (!is_view)
         return;
@@ -86,6 +102,28 @@ void PerModuleSema::checkImmutableRootFieldWrite(frontend::ExprId target, fronte
     if (root_resolved == nullptr || (root_resolved->bindingKind != frontend::BindingKind::Let &&
                                      root_resolved->bindingKind != frontend::BindingKind::Const))
         return;
+    const TypeId root_type =
+        typeOfExpr(root) ? typeOfExpr(root) : typeOfLocal(root_resolved->local);
+    if (root_type) {
+        const auto *qualifier = type_table.qualified(type_table.canonical(root_type));
+        if (qualifier != nullptr && qualifier->ownership == types::OwnershipKind::Lend)
+            return;
+    }
+    for (frontend::ExprId current = target;
+         current && current.value <= snapshot.expressions().size() && current != root;) {
+        const auto &cursor = snapshot.expressions()[current.value - 1U];
+        if ((cursor.kind != frontend::ExprKind::Field && cursor.kind != frontend::ExprKind::Arrow &&
+             cursor.kind != frontend::ExprKind::Index) ||
+            cursor.operands.empty())
+            break;
+        const TypeId current_type = typeOfExpr(current);
+        const auto *qualifier =
+            current_type ? type_table.qualified(type_table.canonical(current_type)) : nullptr;
+        if (qualifier != nullptr && (qualifier->ownership == types::OwnershipKind::Lend ||
+                                     qualifier->ownership == types::OwnershipKind::View))
+            return;
+        current = cursor.operands[0];
+    }
     // Parameters are immutable by default. `var p` is locally mutable; `lend`
     // and explicit pointer/`view` receivers keep their own ownership checks.
     if (root_resolved->local && root_resolved->declKind == frontend::DeclKind::Function &&

@@ -31,6 +31,13 @@ hir::HirExprId HirLowerModern::lowerLValueAddr(frontend::ExprId id) {
             return addExpr(std::move(address));
         }
         if (resolved != nullptr && resolved->local) {
+            for (auto alias = for_in_binding_aliases_.rbegin();
+                 alias != for_in_binding_aliases_.rend(); ++alias) {
+                if (alias->first == resolved->local) {
+                    return addExpr(hir::HirUnary{hir::HirUnaryOp::Ref, alias->second,
+                                                 types_.internPtr(typeOfExpr(id))});
+                }
+            }
             const auto slot     = localSlot(resolved->local);
             const auto local_ty = typeOfLocal(resolved->local);
             for (auto it = narrowing_stack_.rbegin(); it != narrowing_stack_.rend(); ++it) {

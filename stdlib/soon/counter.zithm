@@ -1,33 +1,59 @@
 pub struct Counter {
-    pub index: i32 = 0,
-    pub limit: i32 = 0,
-    pub step: i32 = 1,
-    pub inclusive: bool = false,
+    index: i64,
+    limit: i64,
+    step: i64,
+    inclusive: bool,
+    finished: bool,
+}
 
-    fn next(self: lend Counter): ?i32 {
-        if (self->inclusive) {
-            if (self->index > self->limit) {
+implement Counter {
+    pub fn create(start: i64, limit: i64, step: i64 = 1i64,
+                  inclusive: bool = false): ?Counter {
+        if (step == 0i64) {
+            return null;
+        }
+        return Counter {
+            index: start,
+            limit: limit,
+            step: step,
+            inclusive: inclusive,
+            finished: false,
+        };
+    }
+
+    pub fn next(self: lend Counter): ?i64 {
+        if (self->finished) {
+            return null;
+        }
+        if (self->step > 0i64) {
+            if ((self->inclusive and self->index > self->limit) or
+                (not self->inclusive and self->index >= self->limit)) {
                 return null;
             }
         } else {
-            if (self->index >= self->limit) {
+            if ((self->inclusive and self->index < self->limit) or
+                (not self->inclusive and self->index <= self->limit)) {
                 return null;
             }
         }
+
         let value = self->index;
-        self->index = self->index + self->step;
+        let max_i64 = 9223372036854775807i64;
+        let min_i64 = -9223372036854775807i64 - 1i64;
+        if ((self->step > 0i64 and self->index > max_i64 - self->step) or
+            (self->step < 0i64 and self->index < min_i64 - self->step)) {
+            self->finished = true;
+        } else {
+            self->index = self->index + self->step;
+        }
         return value;
     }
 }
 
 mod fn test() {
-    var c = Counter { index: 0, limit: 3, step: 1 };
-    let v1 = c.next();
-    if (v1) { @assert(must v1 == 0); }
-    let v2 = c.next();
-    if (v2) { @assert(must v2 == 1); }
-    let v3 = c.next();
-    if (v3) { @assert(must v3 == 2); }
-    let v4 = c.next();
-    @assert(v4 is null);
+    var c = must Counter.create(0i64, 3i64);
+    @assert(must c.next() == 0i64);
+    @assert(must c.next() == 1i64);
+    @assert(must c.next() == 2i64);
+    @assert(c.next() is null);
 }

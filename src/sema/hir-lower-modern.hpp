@@ -12,6 +12,7 @@
 #include "types/type-intern.hpp"
 
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace zith::cache {
@@ -149,6 +150,12 @@ private:
     std::vector<LoopTarget> loop_stack_;
     std::vector<Narrowing> narrowing_stack_;
     std::vector<CleanupFrame> cleanup_stack_;
+    /// Active array/slice element aliases, innermost binding first.
+    std::vector<std::pair<frontend::LocalId, hir::HirExprId>> for_in_binding_aliases_;
+    /// Active `Enumerated<T>.value` aliases, kept separate so the pair's
+    /// ordinal remains stored in its own loop-local slot.
+    std::vector<std::pair<frontend::LocalId, hir::HirExprId>>
+        for_in_enumerated_value_aliases_;
     /// While lowering `defer { ... }`, statement instructions are collected
     /// here instead of being emitted into the current HIR block immediately.
     memory::DynArray<hir::HirExprId> *defer_body_sink_ = nullptr;

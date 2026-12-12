@@ -2093,6 +2093,177 @@ void test_imported_macro_duplicate_diagnostic() {
     CHECK(has_duplicate, "local macro colliding with import reports MacroDuplicate");
 }
 
+void test_enumerate_adapter_is_only_valid_as_for_in_source() {
+    Workspace workspace;
+    const auto result = checkSource(workspace, "main.zithm",
+                                    "fn main() {\n"
+                                    "    let values: [1]i32 = [1];\n"
+                                    "    let iterator = values.enumerate();\n"
+                                    "}\n");
+    CHECK(!result.ok, "enumerate adapter cannot be stored as a first-class value");
+    CHECK(hasDiagnostic(result, diagnostics::err::UnsupportedSyntax),
+          "standalone enumerate adapter reports UnsupportedSyntax");
+}
+
+void test_custom_iterators_reject_view_and_lend_modes() {
+    Workspace workspace;
+    const std::string iterator_definition = "struct Cursor { value: i32 }\n"
+                                            "implement Cursor {\n"
+                                            "    fn next(self: lend Cursor): ?i32 { null }\n"
+                                            "}\n";
+
+    const auto check_rejected_mode = [&](const char *mode, bool enumerate) {
+        std::string source = iterator_definition;
+        source += "fn main() {\n"
+                  "    var cursor = Cursor { value: 0 };\n"
+                  "    for (item in ";
+        source += mode;
+        source += " cursor";
+        if (enumerate)
+            source += ".enumerate()";
+        source += ") { }\n"
+                  "}\n";
+
+        const auto result = checkSource(workspace, "main.zithm", source);
+        CHECK(!result.ok, "custom iterator access mode is rejected");
+        bool has_mode_diagnostic = false;
+        for (const auto &diagnostic : result.diagnostics) {
+            if (diagnostic.code == diagnostics::err::TypeMismatch &&
+                diagnostic.message.find("user-defined iterators do not support 'view' or 'lend'") !=
+                    std::string::npos) {
+                has_mode_diagnostic = true;
+            }
+        }
+        CHECK(has_mode_diagnostic, "custom iterator mode rejection has a specific diagnostic");
+    };
+
+    check_rejected_mode("view", false);
+    check_rejected_mode("lend", false);
+    check_rejected_mode("view", true);
+    check_rejected_mode("lend", true);
+}
+
+void test_custom_iterators_validate_next_receiver_signature() {
+    const auto rejects_signature = [](const std::string &method_signature) {
+        Workspace workspace;
+        const auto result =
+            checkSource(workspace, "main.zithm",
+                        "struct Cursor { value: i32 }\n"
+                        "struct Other {}\n"
+                        "implement Cursor {\n"
+                        "    fn next(" +
+                            method_signature +
+                            "): ?i32 { null }\n"
+                            "}\n"
+                            "fn main() {\n"
+                            "    var cursor = Cursor { value: 0 };\n"
+                            "    for (value in cursor) { }\n"
+                            "}\n");
+        CHECK(!result.ok, "invalid iterator next signature is rejected");
+        bool has_signature_diagnostic = false;
+        for (const auto &diagnostic : result.diagnostics) {
+            has_signature_diagnostic |=
+                diagnostic.code == diagnostics::err::TypeMismatch &&
+                diagnostic.message.find(
+                    "iterator 'next' must have exactly one receiver parameter") !=
+                    std::string::npos;
+        }
+        CHECK(has_signature_diagnostic, "invalid next signature has a specific diagnostic");
+    };
+
+    rejects_signature("self: lend Cursor, extra: i32");
+    rejects_signature("self: view Cursor");
+    rejects_signature("self: lend Other");
+}
+
+void test_imported_iterators_require_public_next_method() {
+    Workspace workspace;
+    workspace.write("cursor.zithm", "pub struct Cursor {}\n"
+                                    "implement Cursor {\n"
+                                    "    fn next(self: lend Cursor): ?i32 { null }\n"
+                                    "}\n");
+    const auto result = checkSource(workspace, "main.zithm",
+                                    "from cursor\n"
+                                    "fn main() {\n"
+                                    "    var cursor = Cursor {};\n"
+                                    "    for (value in cursor) { }\n"
+                                    "}\n");
+    CHECK(!result.ok, "an imported iterator cannot expose a private next method");
+    bool has_visibility_diagnostic = false;
+    for (const auto &diagnostic : result.diagnostics) {
+        has_visibility_diagnostic |=
+            diagnostic.code == diagnostics::err::TypeMismatch &&
+            diagnostic.message.find("iterator 'next' method is not public") != std::string::npos;
+    }
+    CHECK(has_visibility_diagnostic, "private imported next method has a specific diagnostic");
+}
+
+void test_imported_generic_user_iterator_lowers() {
+    Workspace workspace;
+    workspace.write("cursor.zithm", "pub struct Cursor<T> {\n"
+                                    "    pub value: T,\n"
+                                    "    pub pending: bool,\n"
+                                    "}\n"
+                                    "implement Cursor<T> {\n"
+                                    "    pub fn next(self: lend Cursor<T>): ?T {\n"
+                                    "        if (not self->pending) { return null; }\n"
+                                    "        self->pending = false;\n"
+                                    "        return self->value;\n"
+                                    "    }\n"
+                                    "}\n");
+    workspace.write("main.zithm", "from cursor\n"
+                                  "fn main(): i32 {\n"
+                                  "    var cursor = Cursor<i32> { value: 42, pending: true };\n"
+                                  "    var total: i32 = 0;\n"
+                                  "    for (value in cursor) {\n"
+                                  "        total = total + value;\n"
+                                  "    }\n"
+                                  "    return total;\n"
+                                  "}\n");
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+    session::CompilationSession session(options, (workspace.root / "main.zithm").string());
+    session.setBuffered(true);
+
+    const bool lowered = session.runTo(session::Stage::HirLowered);
+    CHECK(lowered, "for-in specializes an imported generic iterator's next method");
+    if (lowered)
+        CHECK(session.hirModule().getFnCount() >= 2U,
+              "HIR includes the imported generic next specialization");
+}
+
+void test_counter_state_is_encapsulated_across_modules() {
+    Workspace workspace;
+    workspace.write("counter.zithm", "pub struct Counter {\n"
+                                     "    index: i64,\n"
+                                     "}\n"
+                                     "implement Counter {\n"
+                                     "    pub fn create(): Counter {\n"
+                                     "        return Counter { index: 0i64 };\n"
+                                     "    }\n"
+                                     "}\n");
+    const auto result = checkSource(workspace, "main.zithm",
+                                    "from counter\n"
+                                    "fn main(): i32 {\n"
+                                    "    let counter = Counter.create();\n"
+                                    "    let current = counter.index;\n"
+                                    "    let forged = Counter { index: 1i64 };\n"
+                                    "    return 0;\n"
+                                    "}\n");
+    CHECK(!result.ok, "another module cannot read or construct Counter's private state");
+    bool rejects_access  = false;
+    bool rejects_literal = false;
+    for (const auto &diagnostic : result.diagnostics) {
+        rejects_access |= diagnostic.message.find("field 'index' of type") != std::string::npos;
+        rejects_literal |=
+            diagnostic.message.find("private in a struct literal") != std::string::npos;
+    }
+    CHECK(rejects_access, "private Counter state cannot be read by an importing module");
+    CHECK(rejects_literal, "private Counter state cannot be initialized by an importing module");
+}
+
 } // namespace
 
 static void test_frontend_modern_pipeline() {
@@ -2169,6 +2340,12 @@ static void test_frontend_modern_pipeline() {
     test_imported_macro_selector_alias();
     test_imported_macro_namespace_alias();
     test_imported_macro_duplicate_diagnostic();
+    test_enumerate_adapter_is_only_valid_as_for_in_source();
+    test_custom_iterators_reject_view_and_lend_modes();
+    test_custom_iterators_validate_next_receiver_signature();
+    test_imported_iterators_require_public_next_method();
+    test_imported_generic_user_iterator_lowers();
+    test_counter_state_is_encapsulated_across_modules();
 }
 
 TEST_MAIN(frontend_modern_pipeline)

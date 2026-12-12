@@ -81,9 +81,8 @@ std::string concreteTypeName(std::string_view base, const std::vector<sema::mode
     return result;
 }
 
-/// Collects the callee expression of every `Call` reachable from `root`. The
-/// generic call-binding map is keyed by the callee `ExprId`, not the call
-/// `ExprId`, so the walker records `operands[0]` for each call it finds.
+/// Collects generic call-binding keys reachable from `root`. Ordinary calls
+/// are keyed by their callee expression; for-in plans are keyed by the loop.
 void collectCallCallees(const frontend::FrontendSnapshot &frontend, const frontend::ExprId root,
                         std::vector<frontend::ExprId> &out, std::vector<uint8_t> &visited) {
     if (!root || root.value > frontend.expressions().size())
@@ -94,6 +93,8 @@ void collectCallCallees(const frontend::FrontendSnapshot &frontend, const fronte
     const auto &expr    = frontend.expressions()[root.value - 1U];
     if (expr.kind == frontend::ExprKind::Call && !expr.operands.empty())
         out.push_back(expr.operands[0]);
+    else if (expr.kind == frontend::ExprKind::ForIn)
+        out.push_back(root);
     for (const auto operand : expr.operands)
         collectCallCallees(frontend, operand, out, visited);
     for (const auto condition : expr.conditions)

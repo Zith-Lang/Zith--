@@ -545,6 +545,18 @@ ExprId AstLowerer::parseFor() {
 
         if (isKeywordToken("in")) {
             ++index_;
+            const auto mode_word =
+                index_ < token_count_ ? text(index_) : std::string_view{};
+            if (mode_word == "view") {
+                expression.forInMode = ForInMode::View;
+                ++index_;
+            } else if (mode_word == "lend") {
+                expression.forInMode = ForInMode::Lend;
+                ++index_;
+            } else if (mode_word == "move") {
+                expression.forInMode = ForInMode::Move;
+                ++index_;
+            }
             const ExprId iterable = parseExpression();
             if (punctuation(index_, ')'))
                 ++index_;

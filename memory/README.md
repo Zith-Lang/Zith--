@@ -117,6 +117,8 @@ contracts, decisions, and gotchas that are not discoverable from the source alon
   `soon/algorithms/slice` experiments, the
   `test-stdlib-modules` guard that type-checks every `stdlib/**.zithm`, and the
   `return expr;` / narrowing gotchas that broke `soon/string.zithm`.
+- [iteration-api.md](iteration-api.md): `for-in` ownership modes and
+  `enumerate()` test/lowering constraints.
 - [stdlib-imported-generics.md](stdlib-imported-generics.md): imported generic
   structs (`HashMap<K,V>`, `DynArray<T>`) are now consumable from another
   module; the qualified struct-literal, imported field-default, transitive

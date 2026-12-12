@@ -1624,8 +1624,12 @@ auto lvalueAddress(LowerState &state, hir::HirExprId target) -> std::uint16_t {
             state.result->message = "unsupported pointer index assignment in v2 lowering";
             return kUnassignedReg;
         }
-        const auto elementSize = index->is_array ? arrayElementSize(state.types, index->obj_type)
-                                                 : scalarElementSize(state.types, index->type);
+        const auto elementSize =
+            index->is_array
+                ? arrayElementSize(state.types, index->obj_type)
+                : (isPointerValued(state.types, index->type)
+                       ? typeSize(state.types, index->type)
+                       : scalarElementSize(state.types, index->type));
         if (elementSize == 0U || elementSize > 0xFFFFU) {
             state.result->ok      = false;
             state.result->message = "unsupported index assignment in v2 lowering";

@@ -848,14 +848,16 @@ static void test_default_parameters_and_condition_syntax() {
     CHECK(only_while_warning,
           "'not' conditions in if/while/flat and parenthesized for clauses parse cleanly");
 
-    auto bare_conditions = frontend::parse("fn run(ok: bool, done: bool, keep: bool): i32 {\n"
-                                           "    if ok { return 0; }\n"
-                                           "    while done { break; }\n"
-                                           "    for keep { break; }\n"
-                                           "    return 1;\n"
-                                           "}\n");
-    CHECK_EQ(countErrorCode(bare_conditions, diagnostics::err::ExpectedConditionParens), 3u,
-             "if, while, and conditional for require parenthesized conditions");
+    auto bare_conditions =
+        frontend::parse("fn run(ok: bool, done: bool, keep: bool, item: i32, items: i32): i32 {\n"
+                        "    if ok { return 0; }\n"
+                        "    while done { break; }\n"
+                        "    for keep { break; }\n"
+                        "    for item in items { break; }\n"
+                        "    return 1;\n"
+                        "}\n");
+    CHECK_EQ(countErrorCode(bare_conditions, diagnostics::err::ExpectedConditionParens), 4u,
+             "if, while, and both for forms require parenthesized headers");
     bool has_if_correction        = false;
     bool has_while_correction     = false;
     bool has_for_correction       = false;

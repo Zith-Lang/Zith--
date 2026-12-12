@@ -228,6 +228,9 @@ enum class ExprKind : uint8_t {
     FunctionLiteral,
 };
 
+/// Binding mode selected by a `for (name in [mode] iterable)` header.
+enum class ForInMode : uint8_t { Default, View, Lend, Move };
+
 enum class StmtKind : uint8_t {
     Error,
     Expression,
@@ -384,6 +387,8 @@ struct Expression {
     /// Used by ExprKind::ForIn: the local binding that receives the union
     /// element each iteration. It is a synthetic statement inside the body block.
     LocalId forInBinding;
+    /// Ownership/copy mode for a direct array/slice for-in binding.
+    ForInMode forInMode = ForInMode::Default;
     /// The synthetic binding statement inserted at the front of the ForIn body.
     /// HIR lowering uses this to avoid allocating the loop slot a second time.
     StmtId forInBindingStmt;

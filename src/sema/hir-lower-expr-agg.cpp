@@ -62,6 +62,16 @@ hir::HirExprId HirLowerModern::lowerField(const frontend::Expression &expr,
         if (const auto *base = current_types_->traitQualifiedReceiverBase.get(expr.id.value))
             return lowerExpr(frontend::ExprId{*base});
     }
+    if (expr.text == "value") {
+        const auto *base = findResolvedExpr(expr.operands[0]);
+        if (base != nullptr && base->local) {
+            for (auto alias = for_in_enumerated_value_aliases_.rbegin();
+                 alias != for_in_enumerated_value_aliases_.rend(); ++alias) {
+                if (alias->first == base->local)
+                    return alias->second;
+            }
+        }
+    }
     // `console.println` where `console` is an import alias: the field expression resolves
     // to the imported symbol, so emit the same HirVar a plain name would produce and never
     // lower the alias base (which would fail to resolve 'console').

@@ -345,10 +345,26 @@ including literal ranges.
 _Avoid_: membership operator overload, range checking method, iterator method
 
 **Iterator**:
-The loop protocol resolved by `for (x in iterable)`: `next(self): ?T`.
-It is deliberately separate from `Contains`; literal integer ranges are lowered
-directly with an implicit step of `1` and float ranges are rejected for loops.
+The duck-typed loop protocol resolved by `for (x in iterable)`, conventionally
+provided as `next(self: lend Self): ?T`. Arrays and slices are also directly
+iterable. `Iterator` is deliberately separate from `Contains`; literal integer
+ranges are lowered directly with an implicit step of `1`, and float ranges are
+rejected for loops.
 _Avoid_: Contains, membership protocol, range iteration via contains
+
+**Enumerate<I>**:
+The compiler-provided iteration adapter selected by `source.enumerate()` when
+it appears directly as a `for-in` source. It preserves `view`, `lend`, or
+`move` for arrays and slices. For user-defined iterators it yields the value
+returned by `next`, supporting the default and `move` modes; `view` and `lend`
+are rejected. It is not a first-class value that can be stored or returned;
+other uses are rejected with unsupported syntax.
+_Avoid_: mandatory `.iter()` call, stored adapter value
+
+**Enumerated<T>**:
+The compiler-internal item shape for `Enumerate<I>`, with `value: T` and
+`index: i64`. The index is zero-based and advances once per item produced.
+_Avoid_: tuple return, value-as-index, one-based index
 
 ## Runtime And Backends
 

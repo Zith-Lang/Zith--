@@ -1,0 +1,98 @@
+from std/test
+from soon/counter
+
+#[test]
+fn default_step_stops_before_limit() {
+    var counter = must Counter.create(0i64, 3i64);
+    @assert(must counter.next() == 0i64);
+    @assert(must counter.next() == 1i64);
+    @assert(must counter.next() == 2i64);
+    @assert(counter.next() is null);
+}
+
+#[test]
+fn inclusive_limit_is_emitted_once() {
+    var counter = must Counter.create(2i64, 4i64, 1i64, true);
+    @assert(must counter.next() == 2i64);
+    @assert(must counter.next() == 3i64);
+    @assert(must counter.next() == 4i64);
+    @assert(counter.next() is null);
+}
+
+#[test]
+fn negative_step_counts_down() {
+    var counter = must Counter.create(3i64, 0i64, -1i64);
+    @assert(must counter.next() == 3i64);
+    @assert(must counter.next() == 2i64);
+    @assert(must counter.next() == 1i64);
+    @assert(counter.next() is null);
+}
+
+#[test]
+fn non_unit_steps_follow_both_directions() {
+    var up = must Counter.create(0i64, 7i64, 2i64);
+    @assert(must up.next() == 0i64);
+    @assert(must up.next() == 2i64);
+    @assert(must up.next() == 4i64);
+    @assert(must up.next() == 6i64);
+    @assert(up.next() is null);
+
+    var down = must Counter.create(9i64, 3i64, -3i64, true);
+    @assert(must down.next() == 9i64);
+    @assert(must down.next() == 6i64);
+    @assert(must down.next() == 3i64);
+    @assert(down.next() is null);
+}
+
+#[test]
+fn for_in_advances_the_original_iterator_state() {
+    var counter = must Counter.create(0i64, 3i64);
+    var total: i64 = 0i64;
+    for (value in counter) {
+        total = total + value;
+    }
+    @assert(total == 3i64);
+    @assert(counter.next() is null);
+}
+
+#[test]
+fn for_in_keeps_a_temporary_iterator_alive() {
+    var total: i64 = 0i64;
+    for (value in must Counter.create(0i64, 3i64)) {
+        total = total + value;
+    }
+    @assert(total == 3i64);
+}
+
+#[test]
+fn for_in_advances_an_iterator_through_a_pointer() {
+    var counter = must Counter.create(0i64, 3i64);
+    let counter_ptr: *Counter = &counter;
+    var total: i64 = 0i64;
+    for (value in counter_ptr) {
+        total = total + value;
+    }
+    @assert(total == 3i64);
+    @assert(counter_ptr->next() is null);
+}
+
+#[test]
+fn zero_step_is_rejected_and_wrong_direction_is_empty() {
+    @assert(Counter.create(0i64, 3i64, 0i64) is null);
+    var counter = must Counter.create(0i64, 3i64, -1i64);
+    @assert(counter.next() is null);
+    var reversed = must Counter.create(3i64, 0i64, 1i64);
+    @assert(reversed.next() is null);
+}
+
+#[test]
+fn overflow_ends_after_emitting_each_i64_extreme() {
+    let max = 9223372036854775807i64;
+    let min = -9223372036854775807i64 - 1i64;
+    var up = must Counter.create(max, max, 1i64, true);
+    @assert(must up.next() == max);
+    @assert(up.next() is null);
+    var down = must Counter.create(min, min, -1i64, true);
+    @assert(must down.next() == min);
+    @assert(down.next() is null);
+}

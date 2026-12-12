@@ -1,11 +1,11 @@
-// Exercises: `for-in` through the `next(self)` iterator protocol and labeled
+// Exercises: `for-in` through the `next(self: lend Counter)` iterator protocol and labeled
 // `break`/`continue`.
 // Expected exit code: 10
 
 struct Counter {
     current: i32,
     limit: i32,
-    fn next(var self): ?i32 {
+    fn next(self: lend Counter): ?i32 {
         if (self->current >= self->limit) {
             return null;
         }
@@ -17,7 +17,7 @@ struct Counter {
 
 fn main(): i32 {
     var total = 0;
-    let counter = Counter { current: 0, limit: 5 };
+    var counter = Counter { current: 0, limit: 5 };
     for (n in counter) {
         total = total + n
     }

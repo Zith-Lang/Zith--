@@ -37,7 +37,7 @@ void PerModuleSema::prepareStateMachineGrouping() {
     stateMachineByDecl_.clear();
     stateMachineByReturn_.clear();
     localStateMachineByParent_.clear();
-    nextStateMachineId_        = 1;
+    nextStateMachineId_ = 1;
     for (const auto &decl : snapshot.declarations()) {
         if (decl.kind == frontend::DeclKind::Function &&
             decl.functionKind == frontend::FunctionKind::State && !decl.parentScope) {
@@ -71,7 +71,7 @@ void PerModuleSema::probeFunctionCallTargets(const frontend::Declaration &decl) 
     assignmentTargetLocals_.clear();
     preinitializedLocals_.clear();
     typeInferredByAssignment_.clear();
-    expectedResultType_ = kInvalidTypeId;
+    expectedResultType_  = kInvalidTypeId;
     inferringReturnType_ = false;
     suppressDiagnostics_ = true;
 
@@ -151,6 +151,21 @@ void PerModuleSema::inferExpressionTypesForDecls() {
         if (expr.kind == frontend::ExprKind::ForIn) {
             setExprType(expr.id, inferForIn(expr.id));
         }
+    }
+    std::vector<uint32_t> direct_enumerate_sources;
+    for (const auto &expr : snapshot.expressions()) {
+        if (expr.kind == frontend::ExprKind::ForIn && !expr.operands.empty() &&
+            typed_map.enumerateCalls.get(expr.operands[0].value) != nullptr) {
+            direct_enumerate_sources.push_back(expr.operands[0].value);
+        }
+    }
+    for (const auto &expr : snapshot.expressions()) {
+        if (typed_map.enumerateCalls.get(expr.id.value) == nullptr ||
+            std::find(direct_enumerate_sources.begin(), direct_enumerate_sources.end(),
+                      expr.id.value) != direct_enumerate_sources.end())
+            continue;
+        report(expr.span, "'enumerate()' is only supported directly as a 'for-in' source",
+               diagnostics::err::UnsupportedSyntax);
     }
     // Also infer standalone expressions, skipping macro template bodies.  The
     // expanded clones of imported state declarations are validated in their
@@ -548,9 +563,9 @@ TypeId PerModuleSema::inferBlock(frontend::ExprId id) {
     // declaration's own body, not the scope: a `for` with an init clause wraps
     // the loop in a synthetic block that reuses the body scope and would
     // otherwise clobber the body block.
-    const bool is_body_block =
-        currentDeclId_ != 0U && currentDeclId_ <= snapshot.declarations().size() &&
-        snapshot.declarations()[currentDeclId_ - 1U].body == id;
+    const bool is_body_block = currentDeclId_ != 0U &&
+                               currentDeclId_ <= snapshot.declarations().size() &&
+                               snapshot.declarations()[currentDeclId_ - 1U].body == id;
     if (is_body_block) {
         active_named_blocks_.clear();
         body_loop_labels_.clear();
@@ -805,18 +820,18 @@ void PerModuleSema::validateNamedBlock(const frontend::Expression &expr, bool is
     // statement of `current_body_block_`) or as a pipeline stage. Anything
     // deeper (inside `if`, a loop, an anonymous block, or another named block)
     // is rejected.
-    const auto &body = current_body_block_ && current_body_block_.value <= snapshot.expressions().size()
-                           ? snapshot.expressions()[current_body_block_.value - 1U]
-                           : expr;
+    const auto &body =
+        current_body_block_ && current_body_block_.value <= snapshot.expressions().size()
+            ? snapshot.expressions()[current_body_block_.value - 1U]
+            : expr;
     const bool direct_child_of_body =
         current_body_block_ &&
-        std::any_of(body.statements.begin(), body.statements.end(),
-                    [&](frontend::StmtId sid) {
-                        if (!sid || sid.value > snapshot.statements().size())
-                            return false;
-                        const auto &s = snapshot.statements()[sid.value - 1U];
-                        return s.kind == frontend::StmtKind::Expression && s.expression == expr.id;
-                    });
+        std::any_of(body.statements.begin(), body.statements.end(), [&](frontend::StmtId sid) {
+            if (!sid || sid.value > snapshot.statements().size())
+                return false;
+            const auto &s = snapshot.statements()[sid.value - 1U];
+            return s.kind == frontend::StmtKind::Expression && s.expression == expr.id;
+        });
     if (!is_pipe_stage && !direct_child_of_body) {
         report(expr.span,
                "named block '" + expr.block_name +
@@ -827,11 +842,10 @@ void PerModuleSema::validateNamedBlock(const frontend::Expression &expr, bool is
     // Uniqueness per fn/state body, including collisions with loop labels. A
     // named block collides with either a named block or a loop label declared
     // earlier in the body; the loop side is checked in `enterLoopLabel`.
-    const bool duplicate =
-        std::find(active_named_blocks_.begin(), active_named_blocks_.end(), expr.block_name) !=
-            active_named_blocks_.end() ||
-        std::find(body_loop_labels_.begin(), body_loop_labels_.end(), expr.block_name) !=
-            body_loop_labels_.end();
+    const bool duplicate = std::find(active_named_blocks_.begin(), active_named_blocks_.end(),
+                                     expr.block_name) != active_named_blocks_.end() ||
+                           std::find(body_loop_labels_.begin(), body_loop_labels_.end(),
+                                     expr.block_name) != body_loop_labels_.end();
     if (duplicate) {
         report(expr.span,
                "duplicate named block '" + expr.block_name +
@@ -845,7 +859,7 @@ void PerModuleSema::validateNamedBlock(const frontend::Expression &expr, bool is
         return;
 
     // Marker form: the macro must exist and be scope-aware (`#[scope]`).
-    const auto &marker = snapshot.expressions()[expr.marker.value - 1U];
+    const auto &marker  = snapshot.expressions()[expr.marker.value - 1U];
     bool marker_invalid = false;
     if (marker.kind == frontend::ExprKind::MacroCall) {
         // The frontend records scope-awareness on the block because an imported
@@ -1271,25 +1285,59 @@ TypeId PerModuleSema::inferForIn(frontend::ExprId id) {
         return void_type;
     enterLoopLabel(expr);
 
-    const auto &iterable_node = expr.operands[0].value <= snapshot.expressions().size()
-                                    ? snapshot.expressions()[expr.operands[0].value - 1U]
-                                    : frontend::Expression{};
-    if (iterable_node.kind == frontend::ExprKind::Range) {
+    frontend::ExprId source_id = expr.operands[0];
+    const frontend::Expression *source_node =
+        source_id.value <= snapshot.expressions().size()
+            ? &snapshot.expressions()[source_id.value - 1U]
+            : nullptr;
+    if (source_node != nullptr && source_node->kind == frontend::ExprKind::Call &&
+        !source_node->operands.empty()) {
+        (void)inferExpr(expr.operands[0]);
+        if (const auto *enumerate = typed_map.enumerateCalls.get(expr.operands[0].value)) {
+            source_id = enumerate->source;
+            source_node = source_id.value <= snapshot.expressions().size()
+                              ? &snapshot.expressions()[source_id.value - 1U]
+                              : nullptr;
+        }
+    }
+    const bool is_enumerated =
+        typed_map.enumerateCalls.get(expr.operands[0].value) != nullptr;
+    const auto makeEnumeratedType = [&](TypeId value_type) {
+        auto &fields = type_table.makeTypeStorage();
+        fields.push(value_type);
+        fields.push(type_table.lookupNamed("i64"));
+        auto &field_names = type_table.makeStringStorage();
+        field_names.push("value");
+        field_names.push("index");
+        const std::string pair_name =
+            "Enumerated<" + type_table.typeToString(value_type) + ">";
+        return type_table.internStruct(pair_name, fields, &field_names);
+    };
+    const auto enumerationElementType = [&](TypeId type) {
+        const TypeId element = resolve(type_table.stripQualifiers(type));
+        if (expr.forInMode == frontend::ForInMode::View)
+            return type_table.internQualified(element, types::OwnershipKind::View, false);
+        if (expr.forInMode == frontend::ForInMode::Lend)
+            return type_table.internQualified(element, types::OwnershipKind::Lend, true);
+        return element;
+    };
+
+    if (source_node != nullptr && source_node->kind == frontend::ExprKind::Range) {
         if (typeOfExpr(id)) {
             active_loop_labels_.pop_back();
             return void_type;
         }
-        if (iterable_node.operands.size() != 2U) {
+        if (source_node->operands.size() != 2U) {
             active_loop_labels_.pop_back();
             return void_type;
         }
-        const TypeId lo = inferExpr(iterable_node.operands[0]);
-        const TypeId hi = inferExpr(iterable_node.operands[1]);
+        const TypeId lo = inferExpr(source_node->operands[0]);
+        const TypeId hi = inferExpr(source_node->operands[1]);
         if (lo == error_type || hi == error_type) {
             active_loop_labels_.pop_back();
             return void_type;
         }
-        if (!sameType(lo, hi) && !adaptNumericLiteral(iterable_node.operands[1], lo)) {
+        if (!sameType(lo, hi) && !adaptNumericLiteral(source_node->operands[1], lo)) {
             report(expr.span, "range iterator bounds must have the same type",
                    diagnostics::err::TypeMismatch);
             active_loop_labels_.pop_back();
@@ -1328,7 +1376,7 @@ TypeId PerModuleSema::inferForIn(frontend::ExprId id) {
         return void_type;
     }
 
-    const TypeId iterable_type = inferExpr(expr.operands[0]);
+    const TypeId iterable_type = inferExpr(source_id);
     if (!iterable_type || type_table.kindOf(resolve(iterable_type)) == TypeKind::Error) {
         active_loop_labels_.pop_back();
         return void_type;
@@ -1349,6 +1397,54 @@ TypeId PerModuleSema::inferForIn(frontend::ExprId id) {
         }
     }
 
+    const TypeId direct_iterable = resolve(type_table.stripQualifiers(iterable_type));
+    TypeId indexed_element_type  = error_type;
+    if (const auto *array = type_table.array(direct_iterable)) {
+        indexed_element_type = resolve(type_table.stripQualifiers(array->element));
+    } else if (const auto *slice = type_table.slice(direct_iterable)) {
+        indexed_element_type = resolve(type_table.stripQualifiers(slice->element));
+    }
+    if (indexed_element_type != error_type) {
+        const frontend::ForInMode indexed_mode =
+            expr.forInMode == frontend::ForInMode::Default ? frontend::ForInMode::View
+                                                           : expr.forInMode;
+        TypeId binding_type = indexed_element_type;
+        if (indexed_mode == frontend::ForInMode::View) {
+            binding_type =
+                type_table.internQualified(indexed_element_type, types::OwnershipKind::View, false);
+        } else if (indexed_mode == frontend::ForInMode::Lend) {
+            binding_type =
+                type_table.internQualified(indexed_element_type, types::OwnershipKind::Lend, true);
+        }
+        typed_map.forInIndexed.insert(
+            id.value, TypedMap::ForInIndexed{binding_type, indexed_mode});
+        TypeId local_type = binding_type;
+        if (is_enumerated) {
+            const TypeId pair_type = makeEnumeratedType(binding_type);
+            const auto *enumerate  = typed_map.enumerateCalls.get(expr.operands[0].value);
+            typed_map.forInEnumerated.insert(
+                id.value, TypedMap::ForInEnumerated{
+                              enumerate != nullptr ? enumerate->source : source_id, binding_type,
+                              pair_type, indexed_mode});
+            local_type = pair_type;
+        }
+        if (expr.forInBinding) {
+            const TypeId ann = lowerTypeExpr(expr.cast_type);
+            if (ann &&
+                !sameType(resolve(type_table.stripQualifiers(ann)), indexed_element_type)) {
+                report(expr.span,
+                       "array/slice iterator element type does not match loop variable annotation",
+                       diagnostics::err::TypeMismatch);
+            }
+            setLocalType(expr.forInBinding, local_type);
+            preinitializedLocals_.insert(expr.forInBinding.value);
+        }
+        setExprType(id, void_type);
+        (void)inferExpr(expr.operands[1]);
+        active_loop_labels_.pop_back();
+        return void_type;
+    }
+
     const StructType *st = type_table.struct_type(pointee);
     if (st == nullptr && (type_table.kindOf(pointee) != TypeKind::Integer &&
                           type_table.kindOf(pointee) != TypeKind::Float &&
@@ -1367,17 +1463,73 @@ TypeId PerModuleSema::inferForIn(frontend::ExprId id) {
     const auto resolved_methods            = findMethodsForOwner(owner_name, "next");
     const frontend::Declaration *next_decl = nullptr;
     session::ModuleKey next_module;
+    bool has_invalid_next_signature         = false;
+    bool has_inaccessible_next              = false;
     for (const auto &method : resolved_methods) {
-        if (method.decl == nullptr || method.decl->parameters.empty())
+        if (method.decl == nullptr)
             continue;
-        if (method.decl->parameters.front().name != "self")
+        if (method.module != module &&
+            method.decl->visibility != frontend::Visibility::Public) {
+            has_inaccessible_next = true;
             continue;
+        }
+        const auto &parameters = method.decl->parameters;
+        if (parameters.empty() || parameters.front().name != "self") {
+            has_invalid_next_signature = true;
+            continue;
+        }
+        const auto receiver_type_id = parameters.front().type;
+        const PerModuleSema *method_sema =
+            owner != nullptr ? owner->findModuleSema(method.module) : nullptr;
+        const auto &method_snapshot =
+            method_sema != nullptr ? method_sema->snapshot : snapshot;
+        if (parameters.size() != 1U) {
+            has_invalid_next_signature = true;
+            continue;
+        }
+        if (!receiver_type_id) {
+            if (parameters.front().bindingKind != frontend::BindingKind::Var) {
+                has_invalid_next_signature = true;
+                continue;
+            }
+        } else if (receiver_type_id.value > method_snapshot.typeExpressions().size()) {
+            has_invalid_next_signature = true;
+            continue;
+        } else {
+            const auto &receiver_type =
+                method_snapshot.typeExpressions()[receiver_type_id.value - 1U];
+            if (receiver_type.kind != frontend::TypeExprKind::Name ||
+                receiver_type.ownership != frontend::OwnershipKind::Lend ||
+                (receiver_type.name != owner_name && receiver_type.name != "Self")) {
+                has_invalid_next_signature = true;
+                continue;
+            }
+        }
         next_decl   = method.decl;
         next_module = method.module;
         break;
     }
 
-    if (next_decl == nullptr)
+    if (next_decl == nullptr && has_invalid_next_signature) {
+        report(expr.span,
+               "iterator 'next' must have exactly one receiver parameter "
+               "'self: lend Self'",
+               diagnostics::err::TypeMismatch);
+    } else if (next_decl == nullptr && has_inaccessible_next) {
+        report(expr.span, "iterator 'next' method is not public in its defining module",
+               diagnostics::err::TypeMismatch);
+    }
+
+    if (next_decl != nullptr && (expr.forInMode == frontend::ForInMode::View ||
+                                 expr.forInMode == frontend::ForInMode::Lend)) {
+        report(expr.span,
+               "user-defined iterators do not support 'view' or 'lend'; 'next' yields values",
+               diagnostics::err::TypeMismatch);
+        active_loop_labels_.pop_back();
+        return void_type;
+    }
+
+    if (next_decl == nullptr && !has_invalid_next_signature && !has_inaccessible_next)
         report(expr.span,
                "iterator type '" + type_table.typeToString(iterable_type) +
                    "' is missing a 'next' method",
@@ -1390,6 +1542,7 @@ TypeId PerModuleSema::inferForIn(frontend::ExprId id) {
     bool found_end         = false;
     bool valid_union       = false;
     TypeId optional_type   = error_type;
+    size_t next_instance   = ~size_t{0};
     if (next_decl != nullptr) {
         const PerModuleSema *next_sema =
             owner != nullptr ? owner->findModuleSema(next_module) : nullptr;
@@ -1400,7 +1553,65 @@ TypeId PerModuleSema::inferForIn(frontend::ExprId id) {
             report(expr.span, "iterator 'next' method has no function type",
                    diagnostics::err::TypeMismatch);
         } else {
-            const TypeId result = resolve(fn->result);
+            const frontend::Declaration *owner_template = nullptr;
+            const auto find_owner_template =
+                [&](const frontend::FrontendSnapshot &candidate_snapshot) {
+                    for (const auto &candidate : candidate_snapshot.declarations()) {
+                        if (candidate.name == owner_name &&
+                            (candidate.kind == frontend::DeclKind::Struct ||
+                             candidate.kind == frontend::DeclKind::Union) &&
+                            !candidate.genericParams.empty()) {
+                            owner_template = &candidate;
+                            return;
+                        }
+                    }
+                };
+            if (next_sema != nullptr)
+                find_owner_template(next_sema->snapshot);
+            if (owner_template == nullptr)
+                find_owner_template(snapshot);
+
+            std::vector<TypeId> owner_args;
+            if (owner_template != nullptr) {
+                if (const auto *owner_struct = type_table.struct_type(pointee)) {
+                    owner_args.assign(owner_struct->args.begin(), owner_struct->args.end());
+                    if (owner_args.empty() &&
+                        owner_struct->fields.size() == owner_template->genericParams.size()) {
+                        owner_args.assign(owner_struct->fields.begin(), owner_struct->fields.end());
+                    }
+                } else if (const auto *owner_union = type_table.union_type(pointee)) {
+                    owner_args.assign(owner_union->members.begin(), owner_union->members.end());
+                }
+
+                if (owner_args.size() == owner_template->genericParams.size()) {
+                    auto *generic_instantiations =
+                        owner != nullptr ? owner->instantiations() : nullptr;
+                    if (generic_instantiations != nullptr) {
+                        comptime::GenericInstantiationPass::InstanceArgs args;
+                        args.owner_decl = owner_template->id.value;
+                        args.owner_args = owner_args;
+                        next_instance   = generic_instantiations->bindCall(
+                            module, id, next_module, next_decl->id, std::move(args));
+                        if (next_instance == ~size_t{0}) {
+                            report(expr.span, "too many generic instantiations",
+                                   diagnostics::err::GenericExplosion);
+                        }
+                    }
+                }
+            }
+
+            TypeId specialized_result = fn->result;
+            if (next_instance != ~size_t{0}) {
+                const auto *generic_instantiations = owner->instantiations();
+                const auto *instance               = generic_instantiations != nullptr
+                                                         ? generic_instantiations->at(next_instance)
+                                                         : nullptr;
+                if (instance != nullptr) {
+                    specialized_result = generic_instantiations->substituteTypeSplit(
+                        fn->result, instance->substitution());
+                }
+            }
+            const TypeId result = resolve(specialized_result);
             const auto *uf      = type_table.union_type(result);
             const auto *opt     = type_table.optional(result);
             if (opt != nullptr) {
@@ -1408,7 +1619,7 @@ TypeId PerModuleSema::inferForIn(frontend::ExprId id) {
                 // `Some(T)` is an element. `??T` is `?T` payload so the loop
                 // variable itself remains `?T`.
                 element_type  = opt->inner;
-                optional_type = fn->result;
+                optional_type = specialized_result;
             } else if (uf == nullptr || !uf->is_tagged) {
                 report(expr.span,
                        "iterator 'next' method must return a tagged union with one value member "
@@ -1420,7 +1631,7 @@ TypeId PerModuleSema::inferForIn(frontend::ExprId id) {
                     "iterator 'next' return union must have exactly two members: a value and 'End'",
                     diagnostics::err::TypeMismatch);
             } else {
-                union_type = fn->result;
+                union_type = specialized_result;
                 for (uint32_t index = 0; index < uf->members.size(); ++index) {
                     const TypeId member_type = resolve(uf->members[index]);
                     if (sameType(member_type, end_type)) {
@@ -1461,12 +1672,26 @@ TypeId PerModuleSema::inferForIn(frontend::ExprId id) {
     if (expr.forInBinding) {
         const TypeId ann    = lowerTypeExpr(expr.cast_type);
         const TypeId actual = element_type;
-        if (ann && !sameType(ann, actual)) {
+        const bool annotation_matches = !ann || sameType(ann, actual);
+        if (!annotation_matches) {
             report(expr.span, "iterator element type does not match loop variable annotation",
                    diagnostics::err::TypeMismatch);
-            setLocalType(expr.forInBinding, actual);
+        }
+        if (is_enumerated) {
+            const TypeId value_type = enumerationElementType(annotation_matches ? (ann ? ann : actual)
+                                                                               : actual);
+            const TypeId pair_type  = makeEnumeratedType(value_type);
+            const auto *enumerate   = typed_map.enumerateCalls.get(expr.operands[0].value);
+            const auto mode         = expr.forInMode == frontend::ForInMode::Default
+                                          ? frontend::ForInMode::Move
+                                          : expr.forInMode;
+            typed_map.forInEnumerated.insert(
+                id.value,
+                TypedMap::ForInEnumerated{enumerate != nullptr ? enumerate->source : source_id,
+                                          value_type, pair_type, mode});
+            setLocalType(expr.forInBinding, pair_type);
         } else {
-            setLocalType(expr.forInBinding, ann ? ann : actual);
+            setLocalType(expr.forInBinding, annotation_matches && ann ? ann : actual);
         }
         preinitializedLocals_.insert(expr.forInBinding.value);
     }

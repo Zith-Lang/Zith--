@@ -197,8 +197,7 @@ hir::HirExprId HirLowerModern::lowerIf(const frontend::Expression &expr, const t
         // so reads in the guarded branch load it directly. Aggregate `?T` keeps
         // a payload field and needs field extraction instead.
         const TypeKind inner_kind = sema_.typeTable().kindOf(inner_sema);
-        narrowed_optional_payload =
-            inner_kind != TypeKind::Pointer && inner_kind != TypeKind::Dyn;
+        narrowed_optional_payload = inner_kind != TypeKind::Pointer && inner_kind != TypeKind::Dyn;
     };
     if (condition.kind == frontend::ExprKind::IsNull && !condition.operands.empty()) {
         makeOptionalNarrowing(condition.operands[0]);
@@ -366,8 +365,8 @@ hir::HirExprId HirLowerModern::lowerWhen(const frontend::Expression &expr,
             current_fn_->blocks[current_block_].insts.push(emitSlotStore(result_slot, body_value));
         } else if (!has_value && body_value != hir::kInvalidHirExpr &&
                    current_fn_->blocks[current_block_].terminator == hir::kInvalidHirExpr) {
-            const auto &body = current_module_->frontend->expressions()[
-                expr.operands[body_index].value - 1U];
+            const auto &body =
+                current_module_->frontend->expressions()[expr.operands[body_index].value - 1U];
             if (body.kind != frontend::ExprKind::Block)
                 current_fn_->blocks[current_block_].insts.push(body_value);
         }
@@ -556,7 +555,7 @@ hir::HirExprId HirLowerModern::lowerWhile(const frontend::Expression &expr) {
     emitJump(header_block);
 
     beginBlock(header_block);
-    const auto cond                         = lowerCondition(expr.operands[0]);
+    const auto cond = lowerCondition(expr.operands[0]);
     emitCondBranch(cond, body_block, exit_block);
 
     loop_stack_.push_back({header_block, exit_block, expr.label, 0U});
@@ -589,7 +588,7 @@ hir::HirExprId HirLowerModern::lowerFor(const frontend::Expression &expr) {
     emitJump(header_block);
 
     beginBlock(header_block);
-    const auto cond                         = lowerCondition(expr.operands[0]);
+    const auto cond = lowerCondition(expr.operands[0]);
     emitCondBranch(cond, body_block, exit_block);
 
     // `continue` runs the step, so the step is the continue target; `break` exits.
@@ -623,11 +622,15 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
     if (expr.operands.size() < 2U)
         return hir::kInvalidHirExpr;
     const uint32_t loop_alignment = requestedBindingAlignment(expr.forInBindingStmt);
+    const auto *enumerated_plan =
+        current_types_ != nullptr ? current_types_->forInEnumerated.get(expr.id.value) : nullptr;
+    const frontend::ExprId iterable_id =
+        enumerated_plan != nullptr ? enumerated_plan->source : expr.operands[0];
 
     if (current_types_ != nullptr && current_types_->forInRangeLiteral.contains(expr.id.value)) {
-        if (expr.operands[0].value > current_module_->frontend->expressions().size())
+        if (iterable_id.value > current_module_->frontend->expressions().size())
             return hir::kInvalidHirExpr;
-        const auto &range = current_module_->frontend->expressions()[expr.operands[0].value - 1U];
+        const auto &range = current_module_->frontend->expressions()[iterable_id.value - 1U];
         if (range.kind != frontend::ExprKind::Range || range.operands.size() != 2U ||
             !expr.forInBinding)
             return hir::kInvalidHirExpr;
@@ -674,7 +677,7 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         emitJump(header_block);
 
         beginBlock(header_block);
-        const auto counter                      = emitSlotLoad(counter_slot, loop_type);
+        const auto counter = emitSlotLoad(counter_slot, loop_type);
         hir::HirBinary low;
         low.lhs           = counter;
         low.rhs           = emitSlotLoad(bound_lo_slot, loop_type);
@@ -696,7 +699,7 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         emitCondBranch(cond_id, body_block, exit_block);
 
         beginBlock(body_block);
-        const auto loop_slot                  = localSlot(expr.forInBinding);
+        const auto loop_slot = localSlot(expr.forInBinding);
         current_fn_->blocks[body_block].insts.push(
             emitSlotAlloca(loop_slot, loop_type, loop_alignment));
         current_fn_->blocks[body_block].insts.push(
@@ -737,6 +740,157 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         return hir::kInvalidHirExpr;
     }
 
+    const auto iterable_type = typeOfExpr(iterable_id);
+    const auto iterable_kind = types_.kindOf(iterable_type);
+    const auto binding_type  = typeOfLocal(expr.forInBinding);
+    const auto element_type =
+        enumerated_plan != nullptr
+            ? lowerType(substituteCurrentInstance(enumerated_plan->elementType))
+            : binding_type;
+    const auto pair_type = enumerated_plan != nullptr
+                               ? lowerType(substituteCurrentInstance(enumerated_plan->pairType))
+                               : types::kInvalidType;
+    if (element_type == types::kErrorType || element_type == types::kInvalidType)
+        return hir::kInvalidHirExpr;
+    if (iterable_kind == types::TypeKind::Array || iterable_kind == types::TypeKind::Slice) {
+        const auto *indexed_plan =
+            current_types_ != nullptr ? current_types_->forInIndexed.get(expr.id.value) : nullptr;
+        if (!expr.forInBinding || iterable_type == types::kErrorType ||
+            iterable_type == types::kInvalidType || indexed_plan == nullptr)
+            return hir::kInvalidHirExpr;
+        const auto indexed_element_type =
+            lowerType(substituteCurrentInstance(indexed_plan->elementType));
+        const auto index_type          = types_.internInt(types::IntWidth::U64);
+        const auto index_slot          = next_slot_++;
+        hir::HirExprId iterable_object = hir::kInvalidHirExpr;
+        const bool borrow_element      = indexed_plan->mode != frontend::ForInMode::Move;
+        if (iterable_kind == types::TypeKind::Array && borrow_element) {
+            const auto iterable_address = lowerLValueAddr(iterable_id);
+            if (iterable_address != hir::kInvalidHirExpr) {
+                iterable_object =
+                    addExpr(hir::HirUnary{hir::HirUnaryOp::Deref, iterable_address, iterable_type});
+            }
+        }
+        if (iterable_object == hir::kInvalidHirExpr) {
+            const auto iterable = lowerExpr(iterable_id);
+            if (iterable == hir::kInvalidHirExpr)
+                return hir::kInvalidHirExpr;
+            const auto iterable_slot = next_slot_++;
+            current_fn_->blocks[current_block_].insts.push(
+                emitSlotAlloca(iterable_slot, iterable_type));
+            current_fn_->blocks[current_block_].insts.push(emitSlotStore(iterable_slot, iterable));
+            iterable_object = emitSlotLoad(iterable_slot, iterable_type);
+        }
+        if (const auto *array = std::get_if<types::TypeArray>(&types_.lookup(iterable_type));
+            array != nullptr && array->count == 0U) {
+            const auto exit_block = newBlock();
+            emitJump(exit_block);
+            beginBlock(exit_block);
+            return hir::kInvalidHirExpr;
+        }
+        current_fn_->blocks[current_block_].insts.push(emitSlotAlloca(index_slot, index_type));
+        hir::HirLiteral zero;
+        zero.type = index_type;
+        zero.i    = 0;
+        current_fn_->blocks[current_block_].insts.push(
+            emitSlotStore(index_slot, addExpr(std::move(zero))));
+
+        const auto header_block = newBlock();
+        const auto body_block   = newBlock();
+        const auto step_block   = newBlock();
+        const auto exit_block   = newBlock();
+        emitJump(header_block);
+
+        beginBlock(header_block);
+        hir::HirLayoutIntrinsic length;
+        length.which         = hir::HirLayoutIntrinsic::Which::LengthOf;
+        length.operand       = iterable_object;
+        length.operand_type  = iterable_type;
+        length.type          = index_type;
+        const auto length_id = addExpr(std::move(length));
+        hir::HirBinary condition;
+        condition.lhs          = emitSlotLoad(index_slot, index_type);
+        condition.rhs          = length_id;
+        condition.op           = hir::HirBinaryOp::Lt;
+        condition.type         = types::kBoolType;
+        condition.operand_type = index_type;
+        emitCondBranch(addExpr(std::move(condition)), body_block, exit_block);
+
+        beginBlock(body_block);
+        hir::HirIndex element;
+        element.object        = iterable_object;
+        element.index         = emitSlotLoad(index_slot, index_type);
+        element.type          = indexed_element_type;
+        element.obj_type      = iterable_type;
+        element.is_array      = iterable_kind == types::TypeKind::Array;
+        element.safety        = hir::HirSafetyMode::Intrinsic;
+        const auto element_id = addExpr(std::move(element));
+        if (enumerated_plan != nullptr) {
+            hir::HirCast ordinal;
+            ordinal.value = emitSlotLoad(index_slot, index_type);
+            ordinal.from  = index_type;
+            ordinal.to    = types_.internInt(types::IntWidth::I64);
+            const auto ordinal_id = addExpr(std::move(ordinal));
+            hir::HirStructLiteral pair(arena_);
+            pair.type = pair_type;
+            pair.values.push(element_id);
+            pair.values.push(ordinal_id);
+            const auto pair_id  = addExpr(std::move(pair));
+            const auto loop_slot = localSlot(expr.forInBinding);
+            current_fn_->blocks[current_block_].insts.push(
+                emitSlotAlloca(loop_slot, binding_type, loop_alignment));
+            current_fn_->blocks[current_block_].insts.push(emitSlotStore(loop_slot, pair_id));
+            if (enumerated_plan->mode != frontend::ForInMode::Move)
+                for_in_enumerated_value_aliases_.emplace_back(expr.forInBinding, element_id);
+        } else if (borrow_element) {
+            for_in_binding_aliases_.emplace_back(expr.forInBinding, element_id);
+        } else {
+            const auto loop_slot = localSlot(expr.forInBinding);
+            current_fn_->blocks[current_block_].insts.push(
+                emitSlotAlloca(loop_slot, binding_type, loop_alignment));
+            current_fn_->blocks[current_block_].insts.push(emitSlotStore(loop_slot, element_id));
+        }
+
+        loop_stack_.push_back({step_block, exit_block, expr.label, 0U});
+        const frontend::StmtId saved_for_in_stmt = current_for_in_binding_stmt_;
+        const frontend::LocalId saved_for_in_local = current_for_in_binding_local_;
+        current_for_in_binding_stmt_             = expr.forInBindingStmt;
+        current_for_in_binding_local_            = expr.forInBinding;
+        cleanup_stack_.push_back(CleanupFrame(arena_));
+        loop_stack_.back().cleanup_depth = cleanup_stack_.size() - 1U;
+        (void)lowerExpr(expr.operands[1]);
+        emitCleanupFrom(cleanup_stack_.size() - 1U);
+        cleanup_stack_.pop_back();
+        current_for_in_binding_stmt_  = saved_for_in_stmt;
+        current_for_in_binding_local_ = saved_for_in_local;
+        if (enumerated_plan != nullptr &&
+            enumerated_plan->mode != frontend::ForInMode::Move)
+            for_in_enumerated_value_aliases_.pop_back();
+        else if (enumerated_plan == nullptr && borrow_element)
+            for_in_binding_aliases_.pop_back();
+        if (current_fn_->blocks[current_block_].terminator == hir::kInvalidHirExpr)
+            emitJump(step_block);
+        loop_stack_.pop_back();
+
+        beginBlock(step_block);
+        hir::HirLiteral one;
+        one.type = index_type;
+        one.i    = 1;
+        hir::HirBinary increment;
+        increment.lhs          = emitSlotLoad(index_slot, index_type);
+        increment.rhs          = addExpr(std::move(one));
+        increment.op           = hir::HirBinaryOp::Add;
+        increment.type         = index_type;
+        increment.operand_type = index_type;
+        current_fn_->blocks[current_block_].insts.push(
+            emitSlotStore(index_slot, addExpr(std::move(increment))));
+        if (current_fn_->blocks[current_block_].terminator == hir::kInvalidHirExpr)
+            emitJump(header_block);
+
+        beginBlock(exit_block);
+        return hir::kInvalidHirExpr;
+    }
+
     // The `next` method and the two union member indexes were validated by
     // sema. If any is missing this lowering ran before a successful sema pass.
     const auto *next_ptr =
@@ -759,22 +913,27 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
 
     const frontend::DeclId next_decl     = next_ptr->decl;
     const session::ModuleKey next_module = next_ptr->module;
-    const auto loop_type                 = typeOfLocal(expr.forInBinding);
-    if (loop_type == types::kErrorType)
+    if (binding_type == types::kErrorType || binding_type == types::kInvalidType)
         return hir::kInvalidHirExpr;
 
-    // Keep the iterable alive for the whole loop. A value receiver is copied
-    // into a slot and its address is passed as the implicit self argument; a
-    // pointer receiver can pass the loaded value directly.
-    const auto iterable = lowerExpr(expr.operands[0]);
-    if (iterable == hir::kInvalidHirExpr)
-        return hir::kInvalidHirExpr;
-    const auto iterable_type                 = typeOfExpr(expr.operands[0]);
-    const sema::modern::TypeId sema_iterable = semaTypeOfExpr(expr.operands[0]);
-    const auto iterable_slot                 = next_slot_++;
-    current_fn_->blocks[current_block_].insts.push(emitSlotAlloca(iterable_slot, iterable_type));
-    current_fn_->blocks[current_block_].insts.push(emitSlotStore(iterable_slot, iterable));
-    const auto iterable_addr = addExpr(hir::HirSlotAddr{iterable_slot, iterable_type});
+    // Preserve iterator state for addressable values. Pointer iterables already
+    // contain the receiver address; non-lvalue values need backing storage.
+    hir::HirExprId iterable_addr = hir::kInvalidHirExpr;
+    if (iterable_kind == types::TypeKind::Ptr) {
+        iterable_addr = lowerExpr(iterable_id);
+    } else {
+        iterable_addr = lowerLValueAddr(iterable_id);
+    }
+    if (iterable_addr == hir::kInvalidHirExpr) {
+        const auto iterable = lowerExpr(iterable_id);
+        if (iterable == hir::kInvalidHirExpr)
+            return hir::kInvalidHirExpr;
+        const auto iterable_slot = next_slot_++;
+        current_fn_->blocks[current_block_].insts.push(
+            emitSlotAlloca(iterable_slot, iterable_type));
+        current_fn_->blocks[current_block_].insts.push(emitSlotStore(iterable_slot, iterable));
+        iterable_addr = addExpr(hir::HirSlotAddr{iterable_slot, iterable_type});
+    }
 
     const auto makeMethodCall = [&](const session::ModuleKey &decl_module,
                                     const frontend::DeclId decl_id) -> hir::HirExprId {
@@ -787,35 +946,65 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
             return hir::kInvalidHirExpr;
         const auto key             = internFunctionKey(interner_, module_artifact->key, decl_id);
         const auto *function_index = function_index_by_key_.get(key);
-        if (function_index == nullptr)
+        hir::HirFunctionId resolved_fn = function_index != nullptr
+                                             ? functions_[*function_index].hir_function_id
+                                             : hir::kInvalidHirFunction;
+        if (auto *instantiations = sema_.instantiations(); instantiations != nullptr) {
+            if (const auto *binding = instantiations->callBinding(current_module_->key, expr.id)) {
+                const auto *instance = instantiations->at(binding->instance);
+                if (instance == nullptr)
+                    return hir::kInvalidHirExpr;
+                resolved_fn = concretizeCallTarget(*instance);
+                if (resolved_fn == hir::kInvalidHirFunction)
+                    return hir::kInvalidHirExpr;
+            }
+        }
+        if (resolved_fn == hir::kInvalidHirFunction)
             return hir::kInvalidHirExpr;
 
         memory::DynArray<hir::HirExprId> args(arena_);
         memory::DynArray<types::TypeId> arg_types(arena_);
-        (void)sema_iterable;
-        const auto self_type = iterable_type;
+        const auto *method_sema = sema_.findModuleSema(decl_module);
+        const auto method_type =
+            method_sema != nullptr ? method_sema->typeOfDecl(decl_id) : kInvalidTypeId;
+        const auto *method_fn =
+            method_type != kInvalidTypeId ? sema_.typeTable().function(method_type) : nullptr;
+        if (method_fn == nullptr || method_fn->params.empty())
+            return hir::kInvalidHirExpr;
         args.push(iterable_addr);
-        arg_types.push(self_type);
+        arg_types.push(lowerType(substituteCurrentInstance(method_fn->params[0])));
 
         hir::HirCall call{hir::kInvalidHirExpr, std::move(args), std::move(arg_types)};
-        call.resolved_fn = functions_[*function_index].hir_function_id;
+        call.resolved_fn = resolved_fn;
         return addExpr(std::move(call));
     };
 
     const auto header_block = newBlock();
     const auto body_block   = newBlock();
     const auto exit_block   = newBlock();
+    const auto step_block   = enumerated_plan != nullptr ? newBlock() : header_block;
+    const auto ordinal_type = types_.internInt(types::IntWidth::I64);
+    const auto ordinal_slot = enumerated_plan != nullptr ? next_slot_++ : hir::kInvalidHirSlot;
+    if (enumerated_plan != nullptr) {
+        current_fn_->blocks[current_block_].insts.push(emitSlotAlloca(ordinal_slot, ordinal_type));
+        hir::HirLiteral zero;
+        zero.type = ordinal_type;
+        zero.i    = 0;
+        current_fn_->blocks[current_block_].insts.push(
+            emitSlotStore(ordinal_slot, addExpr(std::move(zero))));
+    }
 
     emitJump(header_block);
 
     // Header: `let step = iter.next(); if (step is End) break;`.
     beginBlock(header_block);
-    const auto next_call                    = makeMethodCall(next_module, next_decl);
+    const auto next_call = makeMethodCall(next_module, next_decl);
     if (next_call == hir::kInvalidHirExpr)
         return hir::kInvalidHirExpr;
     const auto next_slot = next_slot_++;
-    const auto next_type =
-        has_optional ? lowerType(*optional_sema_type_ptr) : lowerType(*union_sema_type_ptr);
+    const auto next_type = has_optional
+                               ? lowerType(substituteCurrentInstance(*optional_sema_type_ptr))
+                               : lowerType(substituteCurrentInstance(*union_sema_type_ptr));
     current_fn_->blocks[header_block].insts.push(emitSlotAlloca(next_slot, next_type));
     current_fn_->blocks[header_block].insts.push(emitSlotStore(next_slot, next_call));
     hir::HirExprId cond_expr = addExpr(hir::HirMakeNone{next_type});
@@ -825,8 +1014,8 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         const bool niche = isNicheOptional(next_type);
         if (!niche) {
             const auto next_addr = addExpr(hir::HirSlotAddr{next_slot, next_type});
-            cond_expr = addExpr(hir::HirField{next_addr, 1U, types::kBoolType, next_type,
-                                              hir::HirSafetyMode::Intrinsic});
+            cond_expr            = addExpr(hir::HirField{next_addr, 1U, types::kBoolType, next_type,
+                                                         hir::HirSafetyMode::Intrinsic});
             cond_expr = addExpr(hir::HirUnary{hir::HirUnaryOp::Not, cond_expr, types::kBoolType});
         } else {
             const auto loaded = addExpr(hir::HirSlotLoad{next_slot, next_type});
@@ -835,15 +1024,15 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         }
     } else {
         const uint32_t end_index = *end_index_ptr;
-        const auto union_type    = lowerType(*union_sema_type_ptr);
+        const auto union_type    = lowerType(substituteCurrentInstance(*union_sema_type_ptr));
         const auto *union_def    = std::get_if<types::TypeUnion>(&types_.lookup(union_type));
         const auto *def = union_def != nullptr ? types_.lookupUnionDef(union_def->def_id) : nullptr;
         if (def == nullptr || !def->is_tagged)
             return hir::kInvalidHirExpr;
         const auto tag_type = tagType(types_, static_cast<uint32_t>(def->members.size()));
-        const auto tag = addExpr(hir::HirField{addExpr(hir::HirSlotAddr{next_slot, union_type}),
-                                               1U, tag_type, union_type,
-                                               hir::HirSafetyMode::Intrinsic});
+        const auto tag =
+            addExpr(hir::HirField{addExpr(hir::HirSlotAddr{next_slot, union_type}), 1U, tag_type,
+                                  union_type, hir::HirSafetyMode::Intrinsic});
         hir::HirUnionCheck check;
         check.value        = tag;
         check.union_type   = union_type;
@@ -854,32 +1043,45 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
 
     // Body: loop = step as Element; lower the user block.
     beginBlock(body_block);
-    auto payload                          = emitSlotLoad(next_slot, next_type);
+    auto payload            = emitSlotLoad(next_slot, next_type);
+    const auto yielded_type = enumerated_plan != nullptr ? element_type : binding_type;
     if (has_optional) {
         // Optional payload extraction: field 0 for aggregate `?T`; the value
         // itself for nullable pointers. `??T` extracts the outer payload,
         // which is still `?T` and becomes the loop variable type directly.
         if (!isNicheOptional(next_type)) {
             payload = addExpr(hir::HirField{addExpr(hir::HirSlotAddr{next_slot, next_type}), 0U,
-                                            loop_type, next_type,
-                                            hir::HirSafetyMode::Guarded});
+                                            yielded_type, next_type, hir::HirSafetyMode::Guarded});
         }
     } else {
         hir::HirUnionCast cast;
         cast.value        = payload;
-        cast.from         = lowerType(*union_sema_type_ptr);
-        cast.to           = loop_type;
+        cast.from         = lowerType(substituteCurrentInstance(*union_sema_type_ptr));
+        cast.to           = yielded_type;
         cast.member_index = *element_index_ptr;
         cast.safety       = hir::HirSafetyMode::Guarded;
         payload           = addExpr(std::move(cast));
     }
     const auto loop_slot = localSlot(expr.forInBinding);
-    current_fn_->blocks[body_block].insts.push(
-        emitSlotAlloca(loop_slot, loop_type, loop_alignment));
-    current_fn_->blocks[body_block].insts.push(emitSlotStore(loop_slot, payload));
+    if (enumerated_plan != nullptr) {
+        hir::HirStructLiteral pair(arena_);
+        pair.type = pair_type;
+        pair.values.push(payload);
+        pair.values.push(emitSlotLoad(ordinal_slot, ordinal_type));
+        const auto pair_id = addExpr(std::move(pair));
+        current_fn_->blocks[body_block].insts.push(
+            emitSlotAlloca(loop_slot, binding_type, loop_alignment));
+        current_fn_->blocks[body_block].insts.push(emitSlotStore(loop_slot, pair_id));
+        if (enumerated_plan->mode != frontend::ForInMode::Move)
+            for_in_enumerated_value_aliases_.emplace_back(expr.forInBinding, payload);
+    } else {
+        current_fn_->blocks[body_block].insts.push(
+            emitSlotAlloca(loop_slot, binding_type, loop_alignment));
+        current_fn_->blocks[body_block].insts.push(emitSlotStore(loop_slot, payload));
+    }
 
     // `continue` re-tests by jumping to the header, which calls `next` again.
-    loop_stack_.push_back({header_block, exit_block, expr.label, 0U});
+    loop_stack_.push_back({step_block, exit_block, expr.label, 0U});
     const frontend::StmtId saved_for_in_stmt = current_for_in_binding_stmt_;
     current_for_in_binding_stmt_             = expr.forInBindingStmt;
     current_for_in_binding_local_            = expr.forInBinding;
@@ -890,9 +1092,29 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
     cleanup_stack_.pop_back();
     current_for_in_binding_stmt_  = saved_for_in_stmt;
     current_for_in_binding_local_ = {};
+    if (enumerated_plan != nullptr &&
+        enumerated_plan->mode != frontend::ForInMode::Move)
+        for_in_enumerated_value_aliases_.pop_back();
     if (current_fn_->blocks[current_block_].terminator == hir::kInvalidHirExpr)
-        emitJump(header_block);
+        emitJump(step_block);
     loop_stack_.pop_back();
+
+    if (enumerated_plan != nullptr) {
+        beginBlock(step_block);
+        hir::HirLiteral one;
+        one.type = ordinal_type;
+        one.i    = 1;
+        hir::HirBinary increment;
+        increment.lhs          = emitSlotLoad(ordinal_slot, ordinal_type);
+        increment.rhs          = addExpr(std::move(one));
+        increment.op           = hir::HirBinaryOp::Add;
+        increment.type         = ordinal_type;
+        increment.operand_type = ordinal_type;
+        current_fn_->blocks[current_block_].insts.push(
+            emitSlotStore(ordinal_slot, addExpr(std::move(increment))));
+        if (current_fn_->blocks[current_block_].terminator == hir::kInvalidHirExpr)
+            emitJump(header_block);
+    }
 
     beginBlock(exit_block);
     return hir::kInvalidHirExpr;

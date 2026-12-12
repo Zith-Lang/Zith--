@@ -177,6 +177,25 @@ void writeThroughViewIsRejected() {
           "a write through 'view' reports WriteThroughView (E4004)");
 }
 
+void forInViewWriteIsRejected() {
+    for (const std::string_view mode : {"", "view "}) {
+        const std::string source = "struct Cell { value: i32 }\n"
+                                   "fn main(): i32 {\n"
+                                   "    let values: [1]Cell = [Cell { value: 1 }];\n"
+                                   "    for (cell in " +
+                                   std::string(mode) +
+                                   "values) {\n"
+                                   "        cell.value = 2;\n"
+                                   "    }\n"
+                                   "    return 0;\n"
+                                   "}\n";
+        const auto result        = check(source);
+        CHECK(!result.ok, "writing through a default or explicit view for-in binding is rejected");
+        CHECK(result.hasErrorCode(diagnostics::err::WriteThroughView),
+              "a view for-in write reports WriteThroughView (E4004)");
+    }
+}
+
 void writeThroughViewLocalIsRejected() {
     auto r = check("fn main(): i32 {\n"
                    "    var n: view i32 = 1;\n"
@@ -750,6 +769,7 @@ void test_memory_qualifiers() {
     lendAndViewAreAccepted();
     removedQualifiersAreRejected();
     writeThroughViewIsRejected();
+    forInViewWriteIsRejected();
     writeThroughViewLocalIsRejected();
     twoOwnershipQualifiersAreRejected();
     mutViewIsRejected();
