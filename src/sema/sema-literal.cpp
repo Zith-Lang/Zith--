@@ -166,7 +166,7 @@ TypeId PerModuleSema::resolveGenericStructLiteral(frontend::TextSpan span,
                     "'");
             return error_type;
         }
-        if (pointerAliasEscapesScope(expr.operands[provided_operands[i]])) {
+        if (directPointerEscape(expr.operands[provided_operands[i]])) {
             report(expr.span, "pointer to local storage cannot escape the current scope",
                    diagnostics::err::PointerEscapesScope);
         }
@@ -341,7 +341,7 @@ TypeId PerModuleSema::inferStructLiteral(frontend::ExprId id) {
                                       (named ? expr.field_names[i] : fieldName(decl_idx)) + "'");
             return error_type;
         }
-        if (pointerAliasEscapesScope(expr.operands[i])) {
+        if (directPointerEscape(expr.operands[i])) {
             report(expr.span, "pointer to local storage cannot escape the current scope",
                    diagnostics::err::PointerEscapesScope);
         }
@@ -471,7 +471,7 @@ TypeId PerModuleSema::inferArrayLiteral(frontend::ExprId id) {
     // array of `*char` reports E4008 even though the literal's inferred element
     // type was `[]char`.
     for (const auto operand : expr.operands) {
-        if (pointerAliasEscapesScope(operand)) {
+        if (directPointerEscape(operand)) {
             report(expr.span, "pointer to local storage cannot escape the current scope",
                    diagnostics::err::PointerEscapesScope);
         }
@@ -480,6 +480,29 @@ TypeId PerModuleSema::inferArrayLiteral(frontend::ExprId id) {
         return error_type;
     return type_table.internArray(elem, expr.operands.size());
 }
+
+bool PerModuleSema::acceptArrayBroadcast(TypeId target, frontend::ExprId value, TypeId source) {
+    if (!value || !source)
+        return false;
+    const auto *target_array = type_table.array(resolve(target));
+    if (target_array == nullptr)
+        return false;
+    // The initializer carries the element type and is copied to every slot.
+    // A nested array target (`[2][2]i32 = 0`) is rejected because `0` is not a
+    // `[2]i32` element; a literal array initializer keeps its own path.
+    const TypeId element = target_array->element;
+    if (sameType(element, source)) {
+        typed_map.arrayBroadcastInits.insert(value.value, target);
+        setExprType(value, element);
+        return true;
+    }
+    if (coerceValue(value, element, source)) {
+        typed_map.arrayBroadcastInits.insert(value.value, target);
+        return true;
+    }
+    return false;
+}
+
 frontend::ExprId PerModuleSema::findFieldDefault(std::string_view struct_name,
                                                  size_t field_index) const noexcept {
     const std::string_view name = [&]() {

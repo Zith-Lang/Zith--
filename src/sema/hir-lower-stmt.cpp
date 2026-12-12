@@ -97,6 +97,32 @@ bool HirLowerModern::lowerStatement(frontend::StmtId id, hir::HirExprId &last_va
         else
             current_fn_->blocks[current_block_].insts.push(alloca);
         if (statement.binding.initializer) {
+            // `var a: [N]T = v` broadcasts the element-typed value `v` to every
+            // slot. Sema recorded the target array type against the initializer
+            // expression; materialise an N-element literal of copies here rather
+            // than storing the single element value into an array slot.
+            bool broadcast_init = false;
+            if (current_types_ != nullptr &&
+                current_types_->arrayBroadcastInits.get(statement.binding.initializer.value) !=
+                    nullptr)
+                broadcast_init = true;
+            if (broadcast_init) {
+                const auto *target_array = std::get_if<types::TypeArray>(&types_.lookup(type));
+                const auto element       = lowerExpr(statement.binding.initializer);
+                if (element != hir::kInvalidHirExpr && target_array != nullptr) {
+                    hir::HirArrayLiteral lit(arena_);
+                    lit.type = type;
+                    for (uint32_t index = 0; index < target_array->count; ++index)
+                        lit.elements.push(element);
+                    const auto store = emitSlotStore(slot, addExpr(std::move(lit)));
+                    if (defer_body_sink_ != nullptr)
+                        defer_body_sink_->push(store);
+                    else
+                        current_fn_->blocks[current_block_].insts.push(store);
+                }
+                last_value = hir::kInvalidHirExpr;
+                return true;
+            }
             auto init = lowerExpr(statement.binding.initializer);
             // Sema now accepts `T -> ?T`, `?T -> ??T`, and deeper optional
             // coercions. The HIR target is canonical by construction only when

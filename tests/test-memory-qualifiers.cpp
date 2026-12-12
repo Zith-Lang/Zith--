@@ -462,6 +462,60 @@ void addressOfEscapeIsRejected() {
     CHECK(deferred.hasErrorCode(diagnostics::err::PointerEscapesScope), "defer &x reports E4008");
 }
 
+void copyingPointerLocalIntoLiteralsIsAccepted() {
+    // A pointer-storage local is a value: copying it into a struct field or an
+    // array element does not itself escape. The destination binding carries the
+    // alias, so a later `return` of the aggregate still reports E4008.
+    auto field_copy = check("struct Box { ptr: *i32 }\n"
+                            "fn main(): i32 {\n"
+                            "    var x: i32 = 5;\n"
+                            "    var p: *i32 = &x;\n"
+                            "    var b: Box = Box { ptr: p };\n"
+                            "    return 0;\n"
+                            "}\n");
+    CHECK(field_copy.ok, "copying a pointer local into a struct field is accepted");
+
+    auto ptrOf_copy = check("struct Box { ptr: *i32 }\n"
+                            "fn main(): i32 {\n"
+                            "    var data: [2]i32 = [1, 2];\n"
+                            "    var p: *i32 = @ptrOf(data);\n"
+                            "    var b: Box = Box { ptr: p };\n"
+                            "    return 0;\n"
+                            "}\n");
+    CHECK(ptrOf_copy.ok, "copying a @ptrOf pointer local into a struct field is accepted");
+
+    auto array_copy = check("fn main(): i32 {\n"
+                            "    var x: i32 = 5;\n"
+                            "    var p: *i32 = &x;\n"
+                            "    var a: [1]*i32 = [p];\n"
+                            "    return 0;\n"
+                            "}\n");
+    CHECK(array_copy.ok, "copying a pointer local into an array element is accepted");
+
+    // The fresh address-of is still a direct escape even when the aggregate is
+    // only a local; the escape is reported at the `&x` use site.
+    auto direct = check("struct Box { ptr: *i32 }\n"
+                        "fn main(): i32 {\n"
+                        "    var x: i32 = 5;\n"
+                        "    var b: Box = Box { ptr: &x };\n"
+                        "    return 0;\n"
+                        "}\n");
+    CHECK(!direct.ok, "a fresh &x stored in a struct field is still rejected");
+    CHECK(direct.hasErrorCode(diagnostics::err::PointerEscapesScope), "fresh &x reports E4008");
+
+    // Returning the aggregate that now carries the copied alias still escapes.
+    auto return_copy = check("struct Box { ptr: *i32 }\n"
+                             "fn main(): Box {\n"
+                             "    var x: i32 = 5;\n"
+                             "    var p: *i32 = &x;\n"
+                             "    var b: Box = Box { ptr: p };\n"
+                             "    return b;\n"
+                             "}\n");
+    CHECK(!return_copy.ok, "returning an aggregate that holds a copied pointer local is rejected");
+    CHECK(return_copy.hasErrorCode(diagnostics::err::PointerEscapesScope),
+          "returning the copied alias reports E4008");
+}
+
 void valueIntrinsicSema() {
     auto lengths = check("fn main(): i32 {\n"
                          "    var a: [3]i32 = [1, 2, 3];\n"
@@ -573,6 +627,123 @@ void codeWithoutOwnershipKeepsEmptyResidualAttrs() {
     CHECK(r.ok, "plain integer program without ownership is accepted");
 }
 
+// ── Array broadcast init and element writes ──────────────────
+
+void arrayBroadcastInitIsAccepted() {
+    auto scalar = check("fn main(): i32 {\n"
+                        "    var a: [40]i32 = 0;\n"
+                        "    return 0;\n"
+                        "}\n");
+    CHECK(scalar.ok, "`var a: [N]T = v` broadcasts an element-typed value to every slot");
+
+    auto float_ = check("fn main(): i32 {\n"
+                        "    var a: [3]f64 = 1.5;\n"
+                        "    return 0;\n"
+                        "}\n");
+    CHECK(float_.ok, "broadcast accepts a float element initializer");
+
+    auto struct_ = check("struct P { x: i32 = 0, y: i32 = 0 }\n"
+                         "fn main(): i32 {\n"
+                         "    var ps: [3]P = P{};\n"
+                         "    return 0;\n"
+                         "}\n");
+    CHECK(struct_.ok, "broadcast accepts a struct element initializer");
+
+    auto expression = check("fn main(): i32 {\n"
+                            "    var a: [3]i32 = 1 + 2;\n"
+                            "    return 0;\n"
+                            "}\n");
+    CHECK(expression.ok, "broadcast accepts a non-literal element expression");
+
+    auto literal = check("fn main(): i32 {\n"
+                         "    var a: [3]i32 = [1, 2, 3];\n"
+                         "    return 0;\n"
+                         "}\n");
+    CHECK(literal.ok, "a full array literal initializer keeps its own path");
+}
+
+void arrayBroadcastRejectsNonElementInitializer() {
+    auto nested = check("fn main(): i32 {\n"
+                        "    var a: [2][2]i32 = 0;\n"
+                        "    return 0;\n"
+                        "}\n");
+    CHECK(!nested.ok,
+          "`[2][2]i32 = 0` is rejected: the element type is `[2]i32`, not `i32`");
+    CHECK(nested.hasErrorCode(diagnostics::err::TypeMismatch),
+          "the rejected broadcast reports a type mismatch (E3001)");
+}
+
+void elementWritesDoNotReadUninitializedRoot() {
+    auto array = check("fn main(): i32 {\n"
+                       "    var a: [3]i32;\n"
+                       "    a[0] = 5;\n"
+                       "    return 0;\n"
+                       "}\n");
+    CHECK(array.ok, "writing `a[0]` on an uninitialized array binding is not a read (no E2010)");
+
+    auto raw = check("fn main(): i32 {\n"
+                     "    var a: [3]i32;\n"
+                     "    raw a[0] = 5;\n"
+                     "    return 0;\n"
+                     "}\n");
+    CHECK(raw.ok, "a `raw a[0] = v` write is likewise accepted without E2010");
+
+    auto field = check("struct S { a: i32, b: i32 }\n"
+                       "fn main(): i32 {\n"
+                       "    var s: S;\n"
+                       "    s.a = 5;\n"
+                       "    return 0;\n"
+                       "}\n");
+    CHECK(field.ok, "writing `s.a` on an uninitialized struct binding is not a read");
+}
+
+// ── Generic field defaults and the `_` placeholder ───────────
+
+void genericFieldDefaultIsTypeChecked() {
+    auto templated = check("struct Box<t> { value: t = 0 }\n"
+                           "fn main(): i32 {\n"
+                           "    var b: Box<i32> = Box<i32>{};\n"
+                           "    return 0;\n"
+                           "}\n");
+    CHECK(templated.ok,
+          "a generic field default (`value: t = 0`) is accepted at the template and instance");
+
+    auto mismatched = check("struct Box<t> { value: t = 0 }\n"
+                            "fn main(): i32 {\n"
+                            "    var b: Box<*i32> = Box<*i32>{};\n"
+                            "    return 0;\n"
+                            "}\n");
+    CHECK(!mismatched.ok,
+          "the generic default is re-checked per instantiation: `0` is not a `*i32`");
+
+    auto non_generic = check("struct S { x: i32 = true }\n"
+                             "fn main(): i32 { return 0; }\n");
+    CHECK(!non_generic.ok, "a non-generic field default mismatch still fails");
+}
+
+void placeholderWorksInGenericLiterals() {
+    auto positional = check("struct Foo<t> { a: t = 1, b: t }\n"
+                            "fn main(): i32 {\n"
+                            "    var f: Foo<i32> = Foo<i32>{ _, 5 };\n"
+                            "    return 0;\n"
+                            "}\n");
+    CHECK(positional.ok, "`_` selects a field default in a generic literal (positional)");
+
+    auto named = check("struct Foo<t> { a: t, b: i32 = 2 }\n"
+                       "fn main(): i32 {\n"
+                       "    var f: Foo<i32> = Foo<i32>{ a: 5, b: _ };\n"
+                       "    return 0;\n"
+                       "}\n");
+    CHECK(named.ok, "`_` selects a field default in a generic literal (named)");
+
+    auto non_generic = check("struct Foo { a: i32 = 1, b: i32 }\n"
+                             "fn main(): i32 {\n"
+                             "    var f: Foo = Foo{ _, 5 };\n"
+                             "    return 0;\n"
+                             "}\n");
+    CHECK(non_generic.ok, "the non-generic `_` placeholder keeps working");
+}
+
 } // namespace
 
 void test_memory_qualifiers() {
@@ -592,10 +763,16 @@ void test_memory_qualifiers() {
     addressOfMovesAndAssignRevives();
     nonNullNarrowingIsInvalidatedByReassignment();
     addressOfEscapeIsRejected();
+    copyingPointerLocalIntoLiteralsIsAccepted();
     sliceToPointerEscapeIsRejected();
     valueIntrinsicSema();
     addressOfMoveLeavesResidualConsumedSlot();
     codeWithoutOwnershipKeepsEmptyResidualAttrs();
+    arrayBroadcastInitIsAccepted();
+    arrayBroadcastRejectsNonElementInitializer();
+    elementWritesDoNotReadUninitializedRoot();
+    genericFieldDefaultIsTypeChecked();
+    placeholderWorksInGenericLiterals();
 }
 
 TEST_MAIN(memory_qualifiers)

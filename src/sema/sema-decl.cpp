@@ -1032,6 +1032,16 @@ void PerModuleSema::checkStructFieldDefaults() {
             const auto default_id = decl.parameters[index].defaultValue;
             if (!default_id)
                 continue;
+            // A default on a field whose declared type is still an unresolved
+            // generic parameter (`struct Box<t> { value: t = 0 }`) cannot be
+            // checked against a concrete type here: the template declaration is
+            // not an instance. The default is validated per instantiation when
+            // it is substituted (`instantiateTemplateFromArgs`), so skip the
+            // template-level check instead of reporting a spurious implicit
+            // numeric conversion for `t = 0`.
+            if (type_table.kindOf(type_table.stripQualifiers(st->fields[index])) ==
+                TypeKind::GenericParam)
+                continue;
             const TypeId value_type = inferExpr(default_id);
             if (!coerceValue(default_id, st->fields[index], value_type)) {
                 reportCoercionFailure(decl.parameters[index].span, st->fields[index], value_type,

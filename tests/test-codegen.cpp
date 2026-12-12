@@ -727,6 +727,56 @@ static void test_array_of_structs() {
     CHECK_EQ(r.exitCode, 14, "items[i].field writes target the selected aggregate element");
 }
 
+static void test_array_broadcast_init() {
+    CodegenTest t;
+    auto r = t.run("codegen-array-broadcast.zithm",
+                   "fn main(): i32 {\n"
+                   "    var a: [3]i32 = 7;\n"
+                   "    return must a[0] + must a[2];\n"
+                   "}\n");
+    CHECK(r.ok, "`var a: [N]T = v` broadcasts the element value to every slot");
+    CHECK_EQ(r.exitCode, 14, "each of the three slots holds the broadcast value");
+
+    auto zero = t.run("codegen-array-broadcast-zero.zithm",
+                      "fn main(): i32 {\n"
+                      "    var a: [40]i32 = 0;\n"
+                      "    return must a[0] + must a[39];\n"
+                      "}\n");
+    CHECK(zero.ok, "a 40-element zero broadcast lowers");
+    CHECK_EQ(zero.exitCode, 0, "the broadcast fills every slot, including the last");
+
+    auto struct_ = t.run("codegen-array-broadcast-struct.zithm",
+                         "struct P { x: i32 = 0, y: i32 = 0 }\n"
+                         "fn main(): i32 {\n"
+                         "    var ps: [3]P = P{ x: 1, y: 2 };\n"
+                         "    let p = must ps[2];\n"
+                         "    return p.x + p.y;\n"
+                         "}\n");
+    CHECK(struct_.ok, "a struct broadcast materialises N copies of the aggregate");
+    CHECK_EQ(struct_.exitCode, 3, "the last broadcast struct slot holds the copied values");
+}
+
+static void test_element_write_on_uninitialized_aggregate() {
+    CodegenTest t;
+    auto array = t.run("codegen-array-element-write.zithm",
+                       "fn main(): i32 {\n"
+                       "    var a: [3]i32;\n"
+                       "    a[0] = 5;\n"
+                       "    return 0;\n"
+                       "}\n");
+    CHECK(array.ok, "writing one element of an uninitialized array binding is accepted");
+    CHECK_EQ(array.exitCode, 0, "the write compiles without reading untouched elements");
+
+    auto raw = t.run("codegen-array-element-raw-write.zithm",
+                     "fn main(): i32 {\n"
+                     "    var a: [3]i32;\n"
+                     "    raw a[0] = 9;\n"
+                     "    return 0;\n"
+                     "}\n");
+    CHECK(raw.ok, "a `raw` element write is accepted");
+    CHECK_EQ(raw.exitCode, 0, "the raw write compiles without reading untouched elements");
+}
+
 static void test_enum_values() {
     CodegenTest t;
     auto r = t.run("codegen-enum-values.zithm", "enum Color: u8 { Red = 2, Green }\n"
@@ -5218,6 +5268,10 @@ static void test_codegen() {
     test_struct_fields_and_parameter();
     printf("Running test_array_of_structs\n");
     test_array_of_structs();
+    printf("Running test_array_broadcast_init\n");
+    test_array_broadcast_init();
+    printf("Running test_element_write_on_uninitialized_aggregate\n");
+    test_element_write_on_uninitialized_aggregate();
     printf("Running test_enum_values\n");
     test_enum_values();
     printf("Running test_offsetof_and_alignof_runtime\n");

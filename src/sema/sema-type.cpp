@@ -596,8 +596,14 @@ TypeId PerModuleSema::instantiateTemplateFromArgs(frontend::TextSpan span,
     if (args.empty())
         concrete_name += "?";
     concrete_name += ">";
-    if (const TypeId existing = type_table.lookupReifiedStruct(concrete_name, args))
+    if (const TypeId existing = type_table.lookupReifiedStruct(concrete_name, args)) {
+        // The instance already exists (often reified during the suppressed
+        // return-inference probe). Field defaults whose declared type is a
+        // generic parameter are validated against the concrete field types
+        // here, so a cache hit still checks `Box<bool>{ value: t = 0 }`.
+        validateGenericFieldDefaults(template_decl, existing);
         return existing;
+    }
 
     // The template body is lowered in the module that declares the template.
     // `importedTemplateModule_` is set by the qualified struct-literal path; when
@@ -648,6 +654,12 @@ TypeId PerModuleSema::instantiateTemplateFromArgs(frontend::TextSpan span,
         type_table.setDefiningModule(st, defining_module);
         type_table.registerNamed(concrete_name, st);
         concrete = st;
+        // Validate each field default against the substituted field type. The
+        // template-level check in `checkStructFieldDefaults` skips fields whose
+        // declared type is a GenericParam (`value: t = 0`); this is where such a
+        // default is checked against the concrete instance (`Box<bool>` with
+        // `value: t = 0` is rejected, `Box<i32>` is accepted).
+        field_sema->validateGenericFieldDefaults(template_decl, st);
         break;
     }
     case frontend::DeclKind::Enum: {
@@ -729,6 +741,48 @@ TypeId PerModuleSema::instantiateTemplateFromArgs(frontend::TextSpan span,
     for (auto &binding : saved_active)
         active_storage.push_back(std::move(binding));
     return concrete;
+}
+
+void PerModuleSema::validateGenericFieldDefaults(const frontend::Declaration &template_decl,
+                                                 TypeId instance) {
+    if (template_decl.kind != frontend::DeclKind::Struct || suppressDiagnostics_)
+        return;
+    const auto *st = type_table.struct_type(type_table.stripQualifiers(instance));
+    if (st == nullptr)
+        return;
+    // The template's own registered type keeps the field as the unresolved
+    // generic parameter (`t`); the instance carries the substituted type.
+    const auto *templ =
+        type_table.struct_type(resolve(type_table.lookupNamed(template_decl.name)));
+    if (templ == nullptr)
+        return;
+    const size_t field_count = std::min(template_decl.parameters.size(), st->fields.size());
+    for (size_t index = 0; index < field_count; ++index) {
+        const auto default_id = template_decl.parameters[index].defaultValue;
+        if (!default_id || index >= templ->fields.size())
+            continue;
+        // Only fields whose declared (template) type is a generic parameter are
+        // validated here. A field with a concrete declared type is already
+        // checked by `checkStructFieldDefaults`, and checking it again would
+        // duplicate the diagnostic.
+        if (type_table.kindOf(type_table.stripQualifiers(templ->fields[index])) !=
+            TypeKind::GenericParam)
+            continue;
+        const TypeId field_type = st->fields[index];
+        const TypeId value_type = inferExpr(default_id);
+        if (!value_type || value_type == error_type)
+            continue;
+        if (coerceValue(default_id, field_type, value_type))
+            continue;
+        std::string diagnostic_key(st->name);
+        diagnostic_key += "#";
+        diagnostic_key += std::to_string(index);
+        if (!reportedGenericFieldDefaultErrors_.insert(std::move(diagnostic_key)))
+            continue;
+        reportCoercionFailure(template_decl.parameters[index].span, field_type, value_type,
+                              "struct field default type mismatch for '" +
+                                  template_decl.parameters[index].name + "'");
+    }
 }
 
 const frontend::Declaration *

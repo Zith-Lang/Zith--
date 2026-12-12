@@ -115,6 +115,10 @@ struct TypedMap {
     /// the value expression id. HIR lowering uses this to materialise the
     /// `{ *void, typeId }` payload from the concrete value.
     memory::FlatMap<uint32_t, TypeId> opaqueSourceTypes;
+    /// Array broadcast initializers (`var a: [N]T = v`), keyed by the value
+    /// expression id; the value is the target array type. HIR materialises N
+    /// copies of the element-typed value instead of a single value store.
+    memory::FlatMap<uint32_t, TypeId> arrayBroadcastInits;
     /// Concrete type erased by an implicit `T -> dyn Trait` coercion whose
     /// lowered payload differs from the dyn value itself.
     memory::FlatMap<uint32_t, TypeId> dynSourceTypes;
@@ -146,9 +150,10 @@ struct TypedMap {
     explicit TypedMap(memory::Arena &)
         : exprTypes(), declTypes(), localTypes(), forInRangeLiteral(), forInNext(), containsCall(),
           forInElementIndex(), forInEndIndex(), forInUnionType(), forInOptionalType(),
-          traitQualifiedReceiverBase(), opaqueSourceTypes(), dynSourceTypes(), provenNonNullExprs(),
-          provenNonNullOptionalExprs(), optionalPayloadReads(), variadicCallPlans(),
-          expandedCallArguments(), expandedStmtArguments(), variadicStmtPlans() {}
+          traitQualifiedReceiverBase(), opaqueSourceTypes(), arrayBroadcastInits(), dynSourceTypes(),
+          provenNonNullExprs(), provenNonNullOptionalExprs(), optionalPayloadReads(),
+          variadicCallPlans(), expandedCallArguments(), expandedStmtArguments(),
+          variadicStmtPlans() {}
 
     /// Clears the maps that hold *provisional* inference state (the probe pass),
     /// so they cannot leak into the definitive checkExpressions pass. The
@@ -166,6 +171,7 @@ struct TypedMap {
         forInOptionalType.clear();
         traitQualifiedReceiverBase.clear();
         opaqueSourceTypes.clear();
+        arrayBroadcastInits.clear();
         dynSourceTypes.clear();
         provenNonNullExprs.clear();
         provenNonNullOptionalExprs.clear();
@@ -312,6 +318,10 @@ private:
     /// is cleared after the first direct assignment, and reads through `raw`
     /// are the explicit escape hatch.
     memory::FlatSet<uint32_t> uninitializedLocals_;
+    /// Locals whose place is currently being written through (`a[i] = v`).
+    /// This suppresses an uninitialized-value diagnostic for the lvalue root
+    /// without treating untouched aggregate elements as initialized.
+    memory::FlatSet<uint32_t> assignmentTargetLocals_;
     /// Locals that are logically initialized before their body statement runs.
     /// The for-in element binding is created without an initializer and typed
     /// by `inferForIn` before the loop body is visited.
@@ -359,6 +369,11 @@ private:
     /// Component field checks can be reached from repeated type-lowering
     /// probes that intern structurally identical generic arguments separately.
     memory::FlatSet<std::string> reportedComponentFieldErrors_;
+    /// Generic field default mismatches are detected while reifying an instance;
+    /// the same concrete name can be reified more than once (the registry entry
+    /// is replaced by a fresh TypeId on each probe), so report each concrete
+    /// field default mismatch only once.
+    memory::FlatSet<std::string> reportedGenericFieldDefaultErrors_;
     /// Decl id of the declaration currently being lowered or inferred (0 = none).
     uint32_t currentDeclId_ = 0;
     /// Labels of loops currently being inferred. A non-empty label must be
@@ -502,6 +517,12 @@ private:
     TypeId instantiateTemplateFromArgs(frontend::TextSpan span,
                                        const frontend::Declaration &template_decl,
                                        const std::vector<TypeId> &args);
+    /// Re-checks a generic struct field default (`value: t = 0`) against the
+    /// field type of a concrete instance. Fields whose declared type is not a
+    /// generic parameter are skipped because `checkStructFieldDefaults` already
+    /// covers them. Diagnostics are suppressed outside the definitive pass.
+    void validateGenericFieldDefaults(const frontend::Declaration &template_decl,
+                                      TypeId instance);
     /// Locates a generic type template named `name` that is visible from this
     /// module: a local declaration first, then the imported module hinted by
     /// `importedTemplateModule_` or a `from`-import binding. `out_module` receives
@@ -625,6 +646,13 @@ private:
     void checkMovedRoot(const frontend::Expression &target);
     /// True when `id` is, or flows from, a pointer tied to local storage.
     [[nodiscard]] bool pointerAliasEscapesScope(frontend::ExprId id) const;
+    /// Like `pointerAliasEscapesScope`, but a copy of a pointer-storage local
+    /// (`var p: *i32 = &x; Box { ptr: p }`) is not itself an escape. Storing such
+    /// a value in local storage only makes the destination carry the alias,
+    /// which the destination binding records; a fresh address-of or ptrOf
+    /// intrinsic nested in the same literal is still a direct escape and must be
+    /// reported.
+    [[nodiscard]] bool directPointerEscape(frontend::ExprId id) const;
     /// True when a binding type directly stores a pointer, including optional
     /// pointers such as `?*T`. Optional pointers are nullable aliases and do
     /// not themselves mean the escape is meant to become persistent storage.
@@ -668,6 +696,10 @@ private:
     /// raw union's first/selected member storage.
     TypeId inferUnionLiteral(frontend::ExprId id, TypeId union_tid, const UnionType &union_data);
     TypeId inferArrayLiteral(frontend::ExprId id);
+    /// Accepts `var a: [N]T = v` where `v` has the element type `T` and is
+    /// copied to every element (broadcast initialization). Returns true and
+    /// records the element-typed value so HIR can materialise the N copies.
+    bool acceptArrayBroadcast(TypeId target, frontend::ExprId value, TypeId source);
     TypeId inferCast(frontend::ExprId id);
     /// True for the two supported pointer casts: `raw opaque as *T` and `*T as raw opaque`.
     [[nodiscard]] bool isOpaquePointerCast(TypeId from, TypeId to) const;

@@ -34,15 +34,13 @@ ExprId AstLowerer::parseFunctionLiteral() {
 }
 
 ExprId AstLowerer::parseStructFieldValue(bool generic_postfix, bool named_field) {
-    // The postfix `name<...>{...}` variant routes a named `_` field through
-    // `parsePrimary()`, which builds the node on the normal path; its
-    // positional fields always use `parseExpression()`. The other variants
-    // build the explicit placeholder for `_` in both positions.
-    if (generic_postfix) {
-        if (named_field && text(index_) == "_")
-            return parsePrimary();
-        return parseExpression();
-    }
+    // `_` is a field placeholder that selects the declaration's default, in
+    // both positional and named positions and in both the plain and the
+    // generic-postfix literal forms (`Foo{ _, 5 }` and `Foo<i32>{ _, 5 }`).
+    // It is never a valid expression or binding name, so it is recognised
+    // before the generic-postfix split below.
+    (void)generic_postfix;
+    (void)named_field;
     if (index_ < token_count_ && text(index_) == "_" &&
         snapshot_.tokens_[index_].kind == TokenKind::Identifier) {
         Expression placeholder;

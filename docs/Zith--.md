@@ -502,6 +502,29 @@ fn main(): i32 {
 
 Campos regulares continuam permitidos, com ou sem default. Atribuição a um campo `const` é rejeitada.
 
+Um campo regular pode declarar um default com `name: T = expr`. O literal de struct pode omitir
+esse campo, ou escrever `_` na posição (ou com o nome) para selecionar explicitamente o default:
+
+```zith
+struct Config {
+    retries: i32 = 3,
+    verbose: bool = false,
+    label: *char,
+}
+
+fn main(): i32 {
+    let a: Config = Config { label: "x" };        // retries=3, verbose=false
+    let b: Config = Config { retries: _, verbose: _, label: "y" };  // `_` selecciona o default
+    return a.retries;
+}
+```
+
+`_` não é um valor nem um binding: só é válido na posição de um campo de struct literal e exige
+que esse campo tenha default; caso contrário reporta `E3001`. Num struct genérico o default é
+verificado contra o parâmetro já substituído: `struct Box<t> { value: t = 0 }` aceita
+`Box<i32>{}` mas rejeita `Box<*i32>{}` porque `0` não é `*i32`. O mesmo `_` funciona em literais
+genéricos posicionais e nomeados (`Box<i32>{ _, 5 }`, `Box<i32>{ a: 5, b: _ }`).
+
 A mesma regra aplica-se a campos `const` dentro de union e a valores de union armazenados por casts/construção: a imutabilidade da raiz não permite alterar o storage interior através de caminhos Root Field/Arrow/Index.
 
 ## Enums
@@ -980,6 +1003,31 @@ var st: Point;
 var n: i32;
 let ready: bool;
 ```
+
+Uma escrita de campo ou de elemento conta como escrita do binding e não como leitura, pelo que
+`var a: [3]i32; a[0] = 5;` e `var s: Point; s.x = 5;` são aceites sem `raw` e sem reportar
+`E2010`. O array ou a struct já existe no storage local; escrever um slot não lê o valor
+anterior. Uma escrita parcial **não** marca o agregado inteiro como inicializado: uma leitura
+normal de `a[1]` ou de um campo ainda não escrito continua a reportar `E2010`. É a regra
+conservadora sem análise de inicialização por elemento; atribuir o agregado inteiro inicializa-o.
+A fuga explícita `raw a[0] = 5` permite a escrita, mas não altera esse estado de inicialização.
+
+### Inicialização por broadcast de arrays
+
+Um array local pode ser inicializado a partir de um único valor do tipo do elemento, que é
+copiado para todos os slots:
+
+```zith
+var zeros: [40]i32 = 0;        // cada elemento é 0
+var flags: [3]bool = true;     // cada elemento é true
+var points: [3]Point = Point{ x: 1, y: 2 };
+```
+
+O valor inicial tem o tipo do elemento (`T` em `[N]T`), não o tipo do array, e é copiado para os
+`N` elementos; `[1]T = v` é equivalente a `[v]`. Uma expressão do tipo do elemento, como `1 + 2`
+ou `Point{}`, também é aceite. Um array aninhado continua a exigir um elemento do tipo aninhado:
+`[2][2]i32 = 0` é rejeitado porque o elemento é `[2]i32`, não `i32`. O literal completo
+`var a: [3]i32 = [1, 2, 3];` mantém o seu caminho próprio.
 
 ## Ownership
 

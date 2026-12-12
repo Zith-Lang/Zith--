@@ -147,12 +147,18 @@ TypeId PerModuleSema::inferAssign(frontend::ExprId id) {
     if (expr.operands.size() < 2)
         return error_type;
     checkMovedRoot(expr);
-    // Mark a direct bind as initialized before re-inferring the left name on
-    // the standalone sweep; the later read (in the same expression statement)
-    // is then allowed without an extra flow pass.
-    if (const auto *lhs_resolved = findResolvedExpr(expr.operands[0]);
-        lhs_resolved != nullptr && lhs_resolved->local)
-        uninitializedLocals_.erase(lhs_resolved->local.value);
+    // A direct binding write initializes the whole value. A field/element
+    // write is not a read of its root, but does not prove that the untouched
+    // parts are initialized, so suppress E2010 only while inferring this LHS.
+    const frontend::ExprId lhs_root = assignmentRoot(expr.operands[0]);
+    const auto *root_resolved = lhs_root ? findResolvedExpr(lhs_root) : nullptr;
+    const bool direct_binding_write = lhs_root == expr.operands[0];
+    if (root_resolved != nullptr && root_resolved->local) {
+        if (direct_binding_write)
+            uninitializedLocals_.erase(root_resolved->local.value);
+        else
+            assignmentTargetLocals_.insert(root_resolved->local.value);
+    }
     TypeId left_type = kInvalidTypeId;
     prepareLValueIndexTypes(expr.operands[0]);
     const auto *left_resolved = findResolvedExpr(expr.operands[0]);
@@ -218,6 +224,8 @@ TypeId PerModuleSema::inferAssign(frontend::ExprId id) {
     if (expr.operands[0] && !typeOfExpr(expr.operands[0])) {
         (void)inferExpr(expr.operands[0]);
     }
+    if (root_resolved != nullptr && root_resolved->local && !direct_binding_write)
+        assignmentTargetLocals_.erase(root_resolved->local.value);
     TypeId right_type                = inferExpr(expr.operands[1]);
     const bool rhs_is_escaping_alias = pointerAliasEscapesScope(expr.operands[1]);
     const bool direct_pointer_rebind =
@@ -341,6 +349,43 @@ bool PerModuleSema::pointerAliasEscapesScope(frontend::ExprId id) const {
     }
     return false;
 }
+bool PerModuleSema::directPointerEscape(frontend::ExprId id) const {
+    if (!id || id.value > snapshot.expressions().size())
+        return false;
+    const auto &expr = snapshot.expressions()[id.value - 1U];
+    if (expr.kind == frontend::ExprKind::Name) {
+        // A copy of a pointer-storage local is a value copy, not a fresh
+        // escape: `var p: *i32 = &x; Box { ptr: p }` stores the alias locally
+        // and only the destination aggregate carries it. A fresh `&x`/`@ptrOf`
+        // is still reported at its own use site.
+        const auto *resolved = findResolvedExpr(id);
+        if (resolved != nullptr && resolved->local &&
+            isPointerStorageType(typeOfLocal(resolved->local)))
+            return false;
+        return pointerAliasEscapesScope(id);
+    }
+    if (expr.kind == frontend::ExprKind::Call || expr.kind == frontend::ExprKind::MacroCall ||
+        expr.kind == frontend::ExprKind::DockCall) {
+        return false;
+    }
+    if (expr.text == "&" ||
+        (expr.kind == frontend::ExprKind::LayoutIntrinsic && expr.text == "ptrOf"))
+        return true;
+    if (expr.kind == frontend::ExprKind::Unary && expr.text == "*")
+        return false;
+    if (expr.kind == frontend::ExprKind::Index && expr.operands.size() >= 2U) {
+        const auto *resolved = findResolvedExpr(expr.operands[0]);
+        if (resolved != nullptr && resolved->local &&
+            !escapingPointerLocals_.contains(resolved->local.value))
+            return false;
+    }
+    for (const auto operand : expr.operands) {
+        if (directPointerEscape(operand))
+            return true;
+    }
+    return false;
+}
+
 bool PerModuleSema::isPointerStorageType(TypeId id) const {
     if (!id)
         return false;

@@ -68,6 +68,7 @@ void PerModuleSema::probeFunctionCallTargets(const frontend::Declaration &decl) 
     escapingPointerExprs_.clear();
     escapingPointerLocals_.clear();
     uninitializedLocals_.clear();
+    assignmentTargetLocals_.clear();
     preinitializedLocals_.clear();
     typeInferredByAssignment_.clear();
     expectedResultType_ = kInvalidTypeId;
@@ -106,6 +107,7 @@ void PerModuleSema::inferExpressionTypesForDecls() {
         escapingPointerExprs_.clear();
         escapingPointerLocals_.clear();
         uninitializedLocals_.clear();
+        assignmentTargetLocals_.clear();
         preinitializedLocals_.clear();
         inStateBody_ = decl.kind == frontend::DeclKind::Function &&
                        decl.functionKind == frontend::FunctionKind::State;
@@ -188,6 +190,7 @@ void PerModuleSema::inferFunctionReturnType(const frontend::Declaration &decl) {
     escapingPointerExprs_.clear();
     escapingPointerLocals_.clear();
     uninitializedLocals_.clear();
+    assignmentTargetLocals_.clear();
     preinitializedLocals_.clear();
     typeInferredByAssignment_.clear();
     suppressDiagnostics_        = true;
@@ -495,7 +498,8 @@ void PerModuleSema::inferBindingStatement(const frontend::Statement &stmt) {
                            ? inferExprExpected(stmt.binding.initializer, ann_type)
                            : invalid_type;
     if (ann_type && stmt.binding.initializer &&
-        !coerceValue(stmt.binding.initializer, ann_type, init_type)) {
+        !coerceValue(stmt.binding.initializer, ann_type, init_type) &&
+        !acceptArrayBroadcast(ann_type, stmt.binding.initializer, init_type)) {
         reportCoercionFailure(stmt.span, ann_type, init_type,
                               "binding initializer type does not match annotation");
     }
@@ -518,15 +522,20 @@ void PerModuleSema::inferBindingStatement(const frontend::Statement &stmt) {
     else
         uninitializedLocals_.insert(stmt.binding.id.value);
     if (stmt.binding.initializer && pointerAliasEscapesScope(stmt.binding.initializer)) {
+        // The binding carries the alias whether the pointer is a fresh
+        // `&x`/`@ptrOf` or a copy of an existing pointer-storage local. Only a
+        // fresh escape reports; a copy (`var q: *i32 = p`, `Box { ptr: p }`) is
+        // a value store and the destination is the thing that now aliases.
+        escapingPointerLocals_.insert(stmt.binding.id.value);
+        const bool direct = directPointerEscape(stmt.binding.initializer);
         const TypeId local_type =
             stmt.binding.type ? lowerTypeExpr(stmt.binding.type) : invalid_type;
         const TypeId binding_type = local_type ? local_type : typeOfLocal(stmt.binding.id);
         const TypeId stripped     = type_table.stripQualifiers(binding_type);
-        if (!isPointerStorageType(stripped)) {
+        if (direct && !isPointerStorageType(stripped)) {
             report(stmt.span, "pointer to local storage cannot escape the current scope",
                    diagnostics::err::PointerEscapesScope);
         }
-        escapingPointerLocals_.insert(stmt.binding.id.value);
     }
 }
 TypeId PerModuleSema::inferBlock(frontend::ExprId id) {

@@ -45,7 +45,8 @@ TypeId PerModuleSema::inferExpr(frontend::ExprId id) {
         }
         if (const auto *resolved = findResolvedExpr(id);
             resolved != nullptr && resolved->local &&
-            uninitializedLocals_.contains(resolved->local.value) && !expr.isRawName) {
+            uninitializedLocals_.contains(resolved->local.value) &&
+            !assignmentTargetLocals_.contains(resolved->local.value) && !expr.isRawName) {
             report(expr.span,
                    "binding '" + expr.text +
                        "' is used before it is initialized; assign a value first or use 'raw'",
