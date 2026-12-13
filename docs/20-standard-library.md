@@ -84,6 +84,9 @@ line through `std/io/format`, and return the plain `IoError` status. `println`
 appends the trailing newline. `#` in `msg` marks a value slot; `\x1f` is the
 literal-`#` escape.
 
+The standard library implements `Formatable` for `[]char`, `*char`, `bool`,
+`i32`, `u32`, `i64`, `u64`, `f32`, and `f64`.
+
 The console, and `format` below, are the only free functions that offer an
 allocator-less overload. The overload injects `HeapAllocator {}` and delegates
 to the explicit form. Resource-owning constructors keep the allocator

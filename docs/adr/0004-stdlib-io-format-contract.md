@@ -9,7 +9,10 @@ Considered Options:
 - Using `string` or `*char` as the message type. The current compiler models string literals as `*char` with an implicit `[]char` adapter; `[]char` keeps a length and avoids mixing raw pointers with format parsing.
 - Using `T!`/`void!` for output failures. Zith-- intentionally keeps the stdlib surface simple and the user explicitly rejected failable error unions here; a named `IoError` result is idiomatic and stable.
 - Treating placeholders as compile-time syntax. The lexer already decodes `\#` into a literal `#`, so a runtime parser alone cannot know which `#` was escaped; the contract therefore introduces an internal sentinel for `\#` so the runtime scanner can distinguish a literal mark from a placeholder.
-- Restricting `Formatable` to aggregates. `dyn` erasure already exists for structs/enums/unions, but supporting primitives requires extending erasure to `bool`, `f32`, `f64`, `u32`, and `*char`; this ADR explicitly includes that compiler change.
+- Restricting `Formatable` to aggregates. `dyn` erasure already exists for
+  structs/enums/unions, but supporting built-in values requires extending
+  erasure to `[]char`, `*char`, `bool`, `i32`, `u32`, `i64`, `u64`, `f32`, and
+  `f64`; this ADR explicitly includes that compiler change.
 
 Consequences:
 

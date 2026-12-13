@@ -185,6 +185,38 @@ void test_println_format_argument_default_allocator() {
                  false, "", 0, &expected);
 }
 
+void test_println_i64_u64_boundaries() {
+    Runner runner;
+    const std::string expected = "i64 min=-9223372036854775808 max=9223372036854775807 neg=-42; "
+                                 "u64 zero=0 max=18446744073709551615\n";
+    expectParity(runner, "println-i64-u64-boundaries",
+                 "from std/io/console\n"
+                 "fn main(): i32 {\n"
+                 "    let min: i64 = -9223372036854775807i64 - 1i64;\n"
+                 "    let max: i64 = 9223372036854775807i64;\n"
+                 "    let neg: i64 = -42i64;\n"
+                 "    let zero: u64 = 0u64;\n"
+                 "    let umax: u64 = 18446744073709551615u64;\n"
+                 "    _ = println(\"i64 min=# max=# neg=#; u64 zero=# max=#\", "
+                 "min, max, neg, zero, umax);\n"
+                 "    return 0;\n"
+                 "}\n",
+                 "from std/io/console\n"
+                 "from soon/memory\n"
+                 "fn main(): i32 {\n"
+                 "    let heap = HeapAllocator {};\n"
+                 "    let min: i64 = -9223372036854775807i64 - 1i64;\n"
+                 "    let max: i64 = 9223372036854775807i64;\n"
+                 "    let neg: i64 = -42i64;\n"
+                 "    let zero: u64 = 0u64;\n"
+                 "    let umax: u64 = 18446744073709551615u64;\n"
+                 "    _ = println(heap, \"i64 min=# max=# neg=#; u64 zero=# max=#\", "
+                 "min, max, neg, zero, umax);\n"
+                 "    return 0;\n"
+                 "}\n",
+                 false, "", 0, &expected);
+}
+
 // ── format (std/io/format) ────────────────────────────────────────
 
 void test_format_default_allocator() {
@@ -381,6 +413,7 @@ void test_allocator_default() {
     test_println_default_allocator();
     test_print_default_allocator();
     test_println_format_argument_default_allocator();
+    test_println_i64_u64_boundaries();
     test_format_default_allocator();
     test_input_default_allocator();
     test_input_default_allocator_eof();

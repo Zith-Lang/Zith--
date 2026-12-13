@@ -306,6 +306,25 @@ pub fn formatU32(self: u32, dest: lend FormatBuffer): IoError {
     return appendNumberBuffer(lend dest, self);
 }
 
+pub fn formatU64(self: u64, dest: lend FormatBuffer): IoError {
+    if (self < 1000000000u64) {
+        return appendNumberBuffer(lend dest, self as u32);
+    }
+    let high = self / 1000000000u64;
+    var low = self % 1000000000u64;
+    var status = formatU64(high, lend dest);
+    var divisor = 100000000u64;
+    for (divisor > 0u64) {
+        if (status == IoError.Ok) {
+            let digit = (low / divisor) as u32;
+            status = appendCharBuffer(lend dest, (digit + 48u32) as char);
+            low = low % divisor;
+        }
+        divisor = divisor / 10u64;
+    }
+    return status;
+}
+
 pub fn formatI32(self: i32, dest: lend FormatBuffer): IoError {
     var scratch: ?raw opaque = allocate(dest.allocator, 64u64, 1u64);
     if (scratch is null) {
@@ -320,6 +339,18 @@ pub fn formatI32(self: i32, dest: lend FormatBuffer): IoError {
     let status = appendRawBuffer(lend dest, raw chars, written as u64);
     deallocate(dest.allocator, scratch, 64u64, 1u64);
     return status;
+}
+
+pub fn formatI64(self: i64, dest: lend FormatBuffer): IoError {
+    if (self < 0) {
+        let status = appendCharBuffer(lend dest, '-');
+        if (status != IoError.Ok) {
+            return status;
+        }
+        let magnitude: u64 = (-(self + 1)) as u64 + 1u64;
+        return formatU64(magnitude, lend dest);
+    }
+    return formatU64(self as u64, lend dest);
 }
 
 pub fn formatPtr(self: *char, dest: lend FormatBuffer): IoError {
@@ -357,9 +388,21 @@ implement u32 as Formatable {
     }
 }
 
+implement u64 as Formatable {
+    fn format(self: u64, dest: lend FormatBuffer): IoError {
+        return formatU64(self, lend dest);
+    }
+}
+
 implement i32 as Formatable {
     fn format(self: i32, dest: lend FormatBuffer): IoError {
         return formatI32(self, lend dest);
+    }
+}
+
+implement i64 as Formatable {
+    fn format(self: i64, dest: lend FormatBuffer): IoError {
+        return formatI64(self, lend dest);
     }
 }
 
