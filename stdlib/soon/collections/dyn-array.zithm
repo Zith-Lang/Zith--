@@ -138,14 +138,14 @@ pub fn cleanElements<T: InPlace>(var self: lend DynArray<T>) {
 
 /// Frees only the backing storage. Call `cleanElements` first when elements
 /// own resources that require `InPlace.clean`.
-pub fn destroy<T>(var self: lend DynArray<T>) {
-    var data = self->data;
+pub fn destroy<T>(var self: DynArray<T>) {
+    var data = self.data;
     if (not (data is null)) {
-        let bytes = self->capacity * @sizeOf(T);
-        deallocate(self->allocator, data as raw opaque, bytes,
+        let bytes = self.capacity * @sizeOf(T);
+        deallocate(self.allocator, data as raw opaque, bytes,
                    @alignOf(DynArraySlot<T>) as u64);
     }
-    self->data = null;
-    self->length = 0u64;
-    self->capacity = 0u64;
+    self.data = null;
+    self.length = 0u64;
+    self.capacity = 0u64;
 }
