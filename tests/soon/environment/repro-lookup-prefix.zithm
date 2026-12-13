@@ -1,0 +1,56 @@
+import soon/environment as environment
+from soon/result
+from soon/string
+from soon/memory/allocators/allocator
+from c/stdlib
+
+struct Counter {
+    allocs: *u64,
+    frees: *u64,
+}
+
+struct TrackingAllocator {
+    counter: Counter,
+    shouldFail: bool,
+}
+
+implement TrackingAllocator as Allocator {
+    fn alloc(self, size: u64, align: u64): ?raw opaque {
+        (*self.counter.allocs) = (*self.counter.allocs) + 1u64;
+        if (self.shouldFail) {
+            return null;
+        }
+        return malloc(size);
+    }
+
+    fn free(self, mem: raw opaque, size: u64, align: u64): void {
+        (*self.counter.frees) = (*self.counter.frees) + 1u64;
+        free(mem);
+    }
+
+    fn realloc(self, old: raw opaque, os: u64, oa: u64, ns: u64, na: u64): ?raw opaque {
+        return null;
+    }
+}
+
+fn expectInvalidName(allocator: TrackingAllocator, name: *char): bool {
+    let result = environment.get(allocator, name);
+    if (isOk(result)) {
+        return false;
+    }
+    return unwrapErr(result).kind == environment.EnvironmentErrorKind.InvalidName;
+}
+
+fn main(): i32 {
+    let allocsMem = malloc(8u64);
+    let freesMem = malloc(8u64);
+    var allocs: *u64 = allocsMem as *u64;
+    var frees: *u64 = freesMem as *u64;
+    (*allocs) = 0u64;
+    (*frees) = 0u64;
+    let counter = Counter { allocs: allocs, frees: frees };
+    let allocator = TrackingAllocator { counter: counter, shouldFail: false };
+    if (not expectInvalidName(allocator, "")) { return 1; }
+    if (not expectInvalidName(allocator, "BAD=NAME")) { return 2; }
+    return 0;
+}

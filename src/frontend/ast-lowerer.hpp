@@ -128,6 +128,7 @@ private:
 
     static bool isIntrinsicName(std::string_view name) noexcept;
     [[nodiscard]] static int precedence(std::string_view op) noexcept;
+    static constexpr int kRangePrecedence = 6;
     static constexpr int kUnaryPrecedence = 12;
     [[nodiscard]] static bool isAssignmentOp(std::string_view op) noexcept;
     [[nodiscard]] static std::string_view compoundBaseOp(std::string_view op) noexcept;

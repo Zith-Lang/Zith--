@@ -506,8 +506,8 @@ private:
                                                frontend::ExprId expression, hir::HirExprId value);
     hir::HirExprId lowerField(const frontend::Expression &expr, types::TypeId type);
     hir::HirExprId lowerArrow(const frontend::Expression &expr, types::TypeId type);
-    /// When `operand` is a Name that resolves to an enum declaration and `variant` is a
-    /// known variant, returns its discriminant; nullopt otherwise (no diagnostics).
+    /// When `operand` has an enum type and `variant` is known, returns its discriminant;
+    /// nullopt otherwise (no diagnostics).
     memory::Optional<int64_t> enumVariantValue(frontend::ExprId operand, std::string_view variant);
     hir::HirExprId lowerStructLiteral(const frontend::Expression &expr, types::TypeId type);
     hir::HirExprId lowerPackLiteral(const frontend::Expression &expr, types::TypeId type);

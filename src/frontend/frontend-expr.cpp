@@ -194,7 +194,8 @@ ExprId AstLowerer::parseExpression(int minimum_precedence) {
 
     while (index_ < token_count_) {
         const bool range_open_lo = isRangeOpenAt(0);
-        if ((isRangeDotAt(0) || range_open_lo) && !no_range_literal_) {
+        if ((isRangeDotAt(0) || range_open_lo) && !no_range_literal_ &&
+            kRangePrecedence >= minimum_precedence) {
             Expression range_expr;
             range_expr.kind  = ExprKind::Range;
             range_expr.scope = current_scope_;
@@ -209,7 +210,7 @@ ExprId AstLowerer::parseExpression(int minimum_precedence) {
                 range_expr.openAtHi = true;
                 ++index_;
             }
-            range_expr.operands.push_back(parseExpression(kUnaryPrecedence));
+            range_expr.operands.push_back(parseExpression(kRangePrecedence + 1));
             range_expr.span = range(start, index_);
             left            = addExpression(std::move(range_expr));
             continue;

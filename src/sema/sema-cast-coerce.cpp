@@ -68,6 +68,47 @@ bool constantIntegerFits(const IntegerType &source, const IntegerType &target,
     return static_cast<std::uint64_t>(value) <= max;
 }
 
+bool parseUnsuffixedRangeIntegerLiteral(const frontend::FrontendSnapshot &snapshot,
+                                        frontend::ExprId value,
+                                        support::ParsedIntegerLiteral &parsed) noexcept {
+    if (!value || value.value > snapshot.expressions().size())
+        return false;
+    const auto *literal = &snapshot.expressions()[value.value - 1U];
+    bool negative       = false;
+    if (literal->kind == frontend::ExprKind::Unary && literal->text == "-" &&
+        literal->operands.size() == 1U) {
+        negative           = true;
+        const auto operand = literal->operands[0];
+        if (!operand || operand.value > snapshot.expressions().size())
+            return false;
+        literal = &snapshot.expressions()[operand.value - 1U];
+    }
+    if (literal->kind != frontend::ExprKind::Literal ||
+        !support::integerSuffix(literal->text).empty() ||
+        support::parseIntegerLiteralValue(literal->text, parsed) != support::IntLiteralStatus::Ok)
+        return false;
+    parsed.negative = parsed.negative != negative;
+    return true;
+}
+
+bool rangeIntegerLiteralFits(const support::ParsedIntegerLiteral &value,
+                             const IntegerType &target) noexcept {
+    if (target.bits == 0U)
+        return false;
+    if (!target.isSigned) {
+        if (value.negative && value.magnitude != 0U)
+            return false;
+        if (target.bits >= 64U)
+            return true;
+        const std::uint64_t max = (std::uint64_t{1} << target.bits) - 1U;
+        return value.magnitude <= max;
+    }
+    if (target.bits > 64U)
+        return true;
+    const std::uint64_t sign_bit = std::uint64_t{1} << (target.bits - 1U);
+    return value.negative ? value.magnitude <= sign_bit : value.magnitude < sign_bit;
+}
+
 } // namespace
 
 TypeId PerModuleSema::pointerBase(TypeId type) const noexcept {
@@ -444,15 +485,59 @@ TypeId PerModuleSema::inferIsType(frontend::ExprId id) {
            diagnostics::err::InvalidCast);
     return error_type;
 }
+TypeId PerModuleSema::inferRangeBounds(frontend::ExprId lo_expr, frontend::ExprId hi_expr) {
+    const TypeId lo_type = inferExpr(lo_expr);
+    const TypeId hi_type = inferExpr(hi_expr);
+    if (lo_type == error_type || hi_type == error_type)
+        return error_type;
+    if (!lo_type || !hi_type)
+        return error_type;
+
+    support::ParsedIntegerLiteral lo_literal;
+    support::ParsedIntegerLiteral hi_literal;
+    const bool lo_is_literal = parseUnsuffixedRangeIntegerLiteral(snapshot, lo_expr, lo_literal);
+    const bool hi_is_literal = parseUnsuffixedRangeIntegerLiteral(snapshot, hi_expr, hi_literal);
+    if (lo_is_literal != hi_is_literal) {
+        const frontend::ExprId literal_expr = lo_is_literal ? lo_expr : hi_expr;
+        const TypeId literal_type           = lo_is_literal ? lo_type : hi_type;
+        const TypeId target_type            = lo_is_literal ? hi_type : lo_type;
+        const auto *target_integer =
+            type_table.integer(resolve(type_table.stripQualifiers(target_type)));
+        if (target_integer != nullptr) {
+            const auto &literal = lo_is_literal ? lo_literal : hi_literal;
+            if (!rangeIntegerLiteralFits(literal, *target_integer)) {
+                const auto &literal_node = snapshot.expressions()[literal_expr.value - 1U];
+                const std::string literal_text(sourceText(literal_node.span));
+                report(
+                    literal_node.span,
+                    "integer range bound '" + literal_text + "' is not representable as '" +
+                        type_table.typeToString(resolve(type_table.stripQualifiers(target_type))) +
+                        "'",
+                    diagnostics::err::TypeMismatch);
+                return error_type;
+            }
+            if (!sameType(literal_type, target_type) &&
+                !adaptNumericLiteral(literal_expr, target_type))
+                return kInvalidTypeId;
+            return target_type;
+        }
+    }
+
+    // Preserve the pre-existing upper-bound float-literal adaptation. The new
+    // symmetric contextual rule is intentionally limited to integer literals.
+    if (!sameType(lo_type, hi_type) && adaptNumericLiteral(hi_expr, lo_type))
+        return lo_type;
+    return sameType(lo_type, hi_type) ? lo_type : kInvalidTypeId;
+}
+
 TypeId PerModuleSema::inferRange(frontend::ExprId id) {
     const auto &expr = snapshot.expressions()[id.value - 1U];
     if (expr.operands.size() != 2U)
         return error_type;
-    const TypeId lo = inferExpr(expr.operands[0]);
-    const TypeId hi = inferExpr(expr.operands[1]);
-    if (lo == error_type || hi == error_type)
+    const TypeId bounds_type = inferRangeBounds(expr.operands[0], expr.operands[1]);
+    if (bounds_type == error_type)
         return error_type;
-    if (!sameType(lo, hi) && !adaptNumericLiteral(expr.operands[1], lo)) {
+    if (!bounds_type) {
         report(expr.span, "range pattern bounds must have the same type",
                diagnostics::err::TypeMismatch);
         return error_type;
@@ -465,11 +550,11 @@ void PerModuleSema::validateWhenPatternIsland(frontend::ExprId island, TypeId su
         return;
     const auto &node = snapshot.expressions()[island.value - 1U];
     if (node.kind == frontend::ExprKind::Range) {
-        // Range pattern `lo..hi`: the subject must be comparable with the bounds.
-        const auto &lo_node = snapshot.expressions()[node.operands[0].value - 1U];
-        const TypeId bound  = inferExpr(node.operands[0]);
-        if (!sameType(subject, bound)) {
-            report(lo_node.span, "when range pattern must match the subject type",
+        // Infer the pair without using the subject as context, then require the
+        // resulting range type to match it.
+        const TypeId bounds_type = inferRangeBounds(node.operands[0], node.operands[1]);
+        if (bounds_type && bounds_type != error_type && !sameType(subject, bounds_type)) {
+            report(node.span, "when range pattern must match the subject type",
                    diagnostics::err::TypeMismatch);
         }
         return;
@@ -538,10 +623,10 @@ TypeId PerModuleSema::inferWhen(frontend::ExprId id) {
         } else {
             const TypeId cond_type = inferExpr(condition);
             if (cond_node.kind == frontend::ExprKind::Range) {
-                const auto &lo_node = snapshot.expressions()[cond_node.operands[0].value - 1U];
-                const TypeId bound  = inferExpr(cond_node.operands[0]);
-                if (!sameType(subject, bound)) {
-                    report(lo_node.span, "when range pattern must match the subject type",
+                const TypeId bounds_type =
+                    inferRangeBounds(cond_node.operands[0], cond_node.operands[1]);
+                if (bounds_type && bounds_type != error_type && !sameType(subject, bounds_type)) {
+                    report(cond_node.span, "when range pattern must match the subject type",
                            diagnostics::err::TypeMismatch);
                 }
             } else if (cond_type != bool_type && cond_type != error_type &&

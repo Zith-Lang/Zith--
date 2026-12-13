@@ -613,6 +613,10 @@ com esse método pode ser testado com `value in rhs`. Um literal de range é
 um RHS válido sem método adicional e baixa diretamente para as comparações
 dos bounds.
 
+O separador de range tem precedência acima de `in` e abaixo das operações
+aritméticas. Assim, `value in 0..upper + 1` usa `upper + 1` como bound
+superior, enquanto `-1..upper` mantém `-1` como bound inferior.
+
 Um range literal guarda os bounds brutos e a condição de cada bound:
 
 | Sintaxe | Semântica | AST |
@@ -621,6 +625,20 @@ Um range literal guarda os bounds brutos e a condição de cada bound:
 | `lo>..hi` | `(lo, hi]` | `openAtLo` |
 | `lo..<hi` | `[lo, hi)` | `openAtHi` |
 | `lo>..<hi` | `(lo, hi)` | `openAtLo`, `openAtHi` |
+
+Os bounds de um range inteiro têm o mesmo tipo. Se exatamente um bound for
+um literal inteiro sem sufixo, incluindo `-literal`, e o outro bound tiver
+tipo inteiro, o literal infere o tipo do outro bound quando o seu valor
+matemático for representável nesse tipo. Dois bounds sem sufixo mantêm o tipo
+default `i32`. Sufixos explícitos e expressões tipadas não são adaptados para
+resolver incompatibilidades. Um valor que não caiba no tipo do outro bound
+reporta `E3001` no literal; literais com magnitude acima de 64 bits continuam
+a reportar `E0004`.
+
+Esta inferência é independente do contexto: um subject de `when` não escolhe o
+tipo dos bounds. Depois de inferidos entre si, os bounds de um pattern de range
+têm de corresponder ao tipo do subject. A regra aplica-se a `in`, `for-in` e
+patterns de range em `when`, sem alargar a inferência a floats.
 
 ```zith
 fn main(x: f64): bool {
@@ -1427,7 +1445,9 @@ As decisões de ownership, pipelines, testes de categoria de tipo e macros
 variádicas estão registadas no ADR-0055. O spread geral de packs está registado
 no ADR-0061. Ainda não definem uma ordem de implementação nem alteram o contrato
 descrito neste documento. A limpeza automática por `drop` foi rejeitada para
-Zith--. A limpeza continua explícita.
+Zith--. A limpeza continua explícita. O ADR-0070 regista a decisão aceite de
+permitir `if`, `when`/`match` e `for` como estágios de pipeline. Essa extensão
+ainda não faz parte do contrato operacional até ser implementada e verificada.
 
 ### Fora do núcleo até prova em contrário
 

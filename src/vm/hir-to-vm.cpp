@@ -889,7 +889,8 @@ auto lowerCall(LowerState &state, const hir::HirCall &call, bool tailTransfer = 
                 name == "aligned_alloc" || name == "free" || name == "realloc" ||
                 name == "printf" || name == "snprintf" || name == "strlen" ||
                 name == "memcpy" || name == "calloc" || name == "strncmp" || name == "strcpy" ||
-                name == "strcat" || name == "strcmp" || name == "memcmp" || name == "getchar") {
+                name == "strcat" || name == "strcmp" || name == "memcmp" || name == "getchar" ||
+                startsWith(name, "zith_environment_runtime_")) {
                 if ((name == "printf" || name == "snprintf") && hirFn.isVariadic) {
                     const std::size_t fixedCount = name == "printf" ? 1U : 3U;
                     if (call.args.size() < fixedCount) {

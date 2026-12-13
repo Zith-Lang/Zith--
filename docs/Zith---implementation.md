@@ -734,6 +734,15 @@ podem conter um pipeline próprio. Como funções anónimas não capturam, não 
 regra especial para `it` em closures: o `it` de um pipeline interior nunca se
 refere ao valor de um pipeline exterior.
 
+O design aceite em [ADR-0070](adr/0070-control-flow-expressions-as-pipeline-stages.md)
+estende a posição de stage a `if`, `when`/`match` e todas as formas de `for`,
+em `|>` e `also`. A inferência tem de preservar o resultado normal de cada
+expressão: `void` não mantém implicitamente o valor da chain. O consumo de
+`it` continua por caminho; leituras em condições compostas não contam como
+consumo, e um `for-in` consumidor transfere o iterable uma vez antes das
+iterações. A extensão mantém a rejeição de pipelines aninhados. O sema e o
+lowering ainda não aceitam este design de forma completa.
+
 ## Expansão de Packs em Chamadas
 
 `...pack` expande um valor `Pack` em argumentos posicionais ordenados antes da
@@ -773,10 +782,23 @@ O frontend representa `lo..hi`, `lo>..hi`, `lo..<hi` e `lo>..<hi` como
 bounds ficam brutos no AST e no HIR; o lowering não pré-computa `lo + 1` ou
 `hi - 1`.
 
+`inferRangeBounds` é partilhado por `for-in`, `in`, expressões de range e
+patterns de range em `when`. Quando exatamente um bound é um literal inteiro
+sem sufixo, incluindo um literal precedido de `-`, e o outro é inteiro, o
+sema adapta o literal ao tipo do outro bound apenas se o valor matemático for
+representável. Dois bounds sem sufixo mantêm `i32`; bounds explicitamente
+tipados incompatíveis continuam a falhar. O subject de `when` só é comparado
+com o tipo já resolvido dos bounds, nunca o infere. Floats mantêm a adaptação
+preexistente do literal no bound superior e não recebem a nova regra
+simétrica. O separador `..` fica acima de `in` e abaixo da aritmética, para
+que o bound superior possa conter operações como `upper + 1`. A precedência
+unária mantém `-literal` como um único bound.
+
 `in` é um operador binário normal de precedência de comparação. O sema
 resolves o RHS por ordem:
 
-- Um `ExprKind::Range`: tipos iguais em `inferContains`, sem método chamado.
+- Um `ExprKind::Range`: bounds resolvidos em conjunto por `inferContains`,
+  sem método chamado.
   O HIR baixa para `(value > lo or value >= lo) and (value < hi or value <=
   hi)` conforme `openAtLo`/`openAtHi`.
 - Um tipo com método `contains(self, value): bool`: `inferContains` grava a

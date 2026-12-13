@@ -44,6 +44,7 @@ public:
 
 private:
     llvm::Function *declareFn(const hir::HirFunction &fn);
+    void emitEnvironmentEntryBridge(const hir::HirModule &hirModule);
     void emitConstGlobals(hir::HirModule &hirModule);
     void emitVtables(hir::HirModule &hirModule);
     void emitForeignAdapterThunks(const hir::HirModule &hirModule);

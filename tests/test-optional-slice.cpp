@@ -1,11 +1,14 @@
 #include "cli/options.hpp"
+#include "diagnostics/error-codes.hpp"
 #include "session/compilation-session.hpp"
 #include "test-common.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace zith;
 
@@ -34,9 +37,17 @@ struct Workspace {
 };
 
 struct CheckResult {
+    struct Error {
+        uint32_t code = 0;
+        size_t start  = 0;
+        size_t end    = 0;
+        std::string message;
+    };
+
     bool ok = false;
     std::string messages;
     bool hasNullDeref = false;
+    std::vector<Error> errors;
 };
 
 /// Runs the modern file-based pipeline up to type checking.
@@ -57,6 +68,8 @@ CheckResult check(std::string_view source) {
             continue;
         result.messages += diagnostic.message;
         result.messages += "\n";
+        result.errors.push_back(
+            {diagnostic.code, diagnostic.primary.start, diagnostic.primary.end, diagnostic.message});
         if (diagnostic.code == diagnostics::err::NullDerefUnproven)
             result.hasNullDeref = true;
     }
@@ -76,6 +89,21 @@ void expectRejected(std::string_view source, std::string_view expected, const ch
     if (!failed)
         std::printf("    diagnostics: %s", result.messages.c_str());
     CHECK(failed, message);
+}
+
+void expectDiagnosticAt(std::string_view source, std::string_view literal, uint32_t code,
+                        std::string_view expected_message, const char *message) {
+    const auto result  = check(source);
+    const size_t start = source.find(literal);
+    const auto found   = std::find_if(
+        result.errors.begin(), result.errors.end(), [&](const CheckResult::Error &error) {
+            return error.code == code && error.start == start &&
+                   error.end == start + literal.size() &&
+                   error.message.find(expected_message) != std::string::npos;
+        });
+    if (found == result.errors.end())
+        std::printf("    diagnostics: %s", result.messages.c_str());
+    CHECK(found != result.errors.end(), message);
 }
 
 void expectNullDerefRejected(std::string_view source, std::string_view expected,
@@ -142,6 +170,10 @@ void test_slice_and_array_indexing() {
 }
 
 void test_range_boundaries_and_empty_ranges() {
+    expectAccepted("fn f(upper: u64): void {\n"
+                   "    for (i in 0..upper) { }\n"
+                   "}\n",
+                   "an unsuffixed lower range bound adapts to a typed upper bound");
     expectAccepted("fn f(): i32 {\n"
                    "    var total: i32 = 0;\n"
                    "    for (i in 5..5) { total = total + 1; }\n"
@@ -158,6 +190,89 @@ void test_range_boundaries_and_empty_ranges() {
                    "empty and open/closed range boundary semantics are accepted");
     expectRejected("fn f(): bool { return 3 in 1..<4.0; }\n",
                    "range bounds must have the same type", "mixed-type range bounds are rejected");
+}
+
+void test_contextual_range_bound_inference() {
+    expectAccepted("fn f(lower: u64, upper: u64): void {\n"
+                   "    for (i in 0..upper) { }\n"
+                   "    for (i in 0..upper + 1) { }\n"
+                   "    for (i in lower..3) { }\n"
+                   "}\n",
+                   "for-in infers unsuffixed bounds and parses arithmetic in the upper bound");
+    expectAccepted("fn f(lower: u64, upper: u64, value: u64): bool {\n"
+                   "    if (value in 0..upper) { return true; }\n"
+                   "    if (value in 0..upper + 1) { return true; }\n"
+                   "    return lower in lower..3;\n"
+                   "}\n",
+                   "membership ranges infer bounds and preserve upper-bound arithmetic");
+    expectAccepted("fn f(upper: u64): bool {\n"
+                   "    return 3 in 0u64..upper;\n"
+                   "}\n",
+                   "membership still adapts its value to the range bound type");
+    expectAccepted("fn f(subject: u64, lower: u64, upper: u64): i32 {\n"
+                   "    return when (subject) {\n"
+                   "        (0..upper) and (subject > 0) 1,\n"
+                   "        (0..upper + 1) 3,\n"
+                   "        (lower..3) 2,\n"
+                   "        (_) 0\n"
+                   "    };\n"
+                   "}\n",
+                   "when range patterns and guarded islands infer from the other bound");
+    expectAccepted("fn f(lower: f32): bool { return lower in lower..1.0; }\n",
+                   "existing upper float-literal adaptation remains unchanged");
+    expectRejected("fn f(subject: i32): i32 {\n"
+                   "    return when (subject) { (0..3u64) 1, (_) 0 };\n"
+                   "}\n",
+                   "when range pattern must match the subject type",
+                   "a when subject does not choose the range bound type");
+    expectAccepted("fn take(value: i32): void { }\n"
+                   "fn f(): void {\n"
+                   "    for (i in 0..3) { take(i); }\n"
+                   "}\n",
+                   "two unsuffixed integer bounds retain the default i32 type");
+
+    expectRejected("fn f(upper: u64): void {\n"
+                   "    for (i in 0u32..upper) { }\n"
+                   "}\n",
+                   "range iterator bounds must have the same type",
+                   "explicitly incompatible for-in bounds remain rejected");
+    expectRejected("fn f(upper: u64): bool { return 0u32 in 0u32..upper; }\n",
+                   "range bounds must have the same type",
+                   "explicitly incompatible membership bounds remain rejected");
+    expectRejected("fn f(subject: u32, upper: u64): i32 {\n"
+                   "    return when (subject) { (0u32..upper) 1, (_) 0 };\n"
+                   "}\n",
+                   "range pattern bounds must have the same type",
+                   "explicitly incompatible when bounds remain rejected");
+    expectRejected("fn f(lower: i32, upper: u64): void {\n"
+                   "    for (i in lower..upper) { }\n"
+                   "}\n",
+                   "range iterator bounds must have the same type",
+                   "incompatible typed expressions remain rejected");
+
+    expectAccepted("fn f(): void { for (i in 0u8..255) { } }\n",
+                   "the largest u8 value is representable as a range bound");
+    expectAccepted("fn f(): void { for (i in -128..127i8) { } }\n",
+                   "the minimum i8 value is representable as a range bound");
+    expectAccepted("fn f(): void { for (i in 0u64..18446744073709551615) { } }\n",
+                   "u64 maximum is representable as an unsuffixed range bound");
+
+    const std::string u8_overflow = "fn f(): void { for (i in 0u8..256) { } }\n";
+    expectDiagnosticAt(u8_overflow, "256", diagnostics::err::TypeMismatch, "integer range bound",
+                       "256 does not fit u8 and points at the literal");
+    const std::string i8_positive_overflow = "fn f(): void { for (i in 0i8..128) { } }\n";
+    expectDiagnosticAt(i8_positive_overflow, "128", diagnostics::err::TypeMismatch,
+                       "integer range bound", "128 does not fit i8 and points at the literal");
+    const std::string i8_negative_overflow = "fn f(): void { for (i in -129..0i8) { } }\n";
+    expectDiagnosticAt(i8_negative_overflow, "-129", diagnostics::err::TypeMismatch,
+                       "integer range bound", "-129 does not fit i8 and points at the literal");
+    const std::string negative_unsigned = "fn f(): void { for (i in 0u64..-1) { } }\n";
+    expectDiagnosticAt(negative_unsigned, "-1", diagnostics::err::TypeMismatch,
+                       "integer range bound", "-1 does not fit u64 and points at the literal");
+    const std::string over_64_bits = "fn f(): void { for (i in 0u64..18446744073709551616) { } }\n";
+    expectDiagnosticAt(over_64_bits, "18446744073709551616", diagnostics::err::InvalidIntLiteral,
+                       "does not fit in 64 bits",
+                       "integer literals wider than 64 bits retain E0004");
 }
 
 void test_nullable_pointer_narrowing() {
@@ -238,6 +353,7 @@ static void test_optional_slice() {
     test_optional_across_calls();
     test_slice_and_array_indexing();
     test_range_boundaries_and_empty_ranges();
+    test_contextual_range_bound_inference();
     test_nullable_pointer_narrowing();
 }
 

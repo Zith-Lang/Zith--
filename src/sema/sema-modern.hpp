@@ -768,6 +768,11 @@ private:
     TypeId inferIsType(frontend::ExprId id);
     TypeId inferWhen(frontend::ExprId id);
     TypeId inferRange(frontend::ExprId id);
+    /// Infers both range bounds and adapts one unsuffixed integer literal to
+    /// the other bound when the value is exactly representable. Returns an
+    /// invalid type for an ordinary bound mismatch and `error_type` after a
+    /// diagnostic.
+    TypeId inferRangeBounds(frontend::ExprId lo, frontend::ExprId hi);
     void validateWhenPatternIsland(frontend::ExprId island, TypeId subject,
                                    const frontend::Expression *&narrow_cond);
     TypeId inferLayoutIntrinsic(frontend::ExprId id);

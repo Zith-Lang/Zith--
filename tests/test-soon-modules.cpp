@@ -21,14 +21,233 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #ifndef _WIN32
+#include <cerrno>
+#include <fcntl.h>
 #include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace {
 
 namespace fs = std::filesystem;
+
+#ifndef _WIN32
+// Launch a child with a caller-supplied argv[0] and, when provided, an exact
+// environment. Output is redirected to files so no shell parses either list.
+int runChild(const std::string &executable, const std::vector<std::string> &arguments,
+             const std::vector<std::string> *environment, const fs::path &stdoutPath,
+             const fs::path &stderrPath) {
+    if (arguments.empty())
+        return -1;
+
+    std::vector<char *> argv;
+    argv.reserve(arguments.size() + 1U);
+    for (const auto &argument : arguments)
+        argv.push_back(const_cast<char *>(argument.c_str()));
+    argv.push_back(nullptr);
+
+    std::vector<char *> envp;
+    if (environment != nullptr) {
+        envp.reserve(environment->size() + 1U);
+        for (const auto &entry : *environment)
+            envp.push_back(const_cast<char *>(entry.c_str()));
+        envp.push_back(nullptr);
+    }
+
+    const pid_t child = fork();
+    if (child < 0)
+        return -1;
+    if (child == 0) {
+        const int out = open(stdoutPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        const int err = open(stderrPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (out < 0 || err < 0 || dup2(out, STDOUT_FILENO) < 0 ||
+            dup2(err, STDERR_FILENO) < 0)
+            _exit(126);
+        close(out);
+        close(err);
+        if (environment == nullptr)
+            execv(executable.c_str(), argv.data());
+        else
+            execve(executable.c_str(), argv.data(), envp.data());
+        _exit(127);
+    }
+
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR)
+            return -1;
+    }
+    if (WIFEXITED(status))
+        return WEXITSTATUS(status);
+    if (WIFSIGNALED(status))
+        return 128 + WTERMSIG(status);
+    return -1;
+}
+
+void test_environment_process_context(const fs::path &root) {
+#ifndef ZITHC_BINARY
+    (void)root;
+    CHECK(true, "environment process fixture is not built without the CLI target");
+#else
+    const fs::path work = root / "environment-process";
+    std::error_code ec;
+    fs::create_directories(work, ec);
+    CHECK(!ec, "environment process fixture scratch directory is created");
+    if (ec)
+        return;
+
+    const fs::path source = work / "process-context.zithm";
+    fs::copy_file(fs::path(ZITH_SOON_CORPUS_DIR) / "environment" /
+                      "process-context.zithm",
+                  source, fs::copy_options::overwrite_existing, ec);
+    CHECK(!ec, "environment process fixture is staged outside the repository");
+    if (ec)
+        return;
+
+    const fs::path executable = work / "process-context";
+    const fs::path compileOut = work / "compile.stdout";
+    const fs::path compileErr = work / "compile.stderr";
+    const std::vector<std::string> compileArgs{
+        ZITHC_BINARY, "--include", ZITH_STDLIB_DIR, "--no-cache", "build",
+        source.string(), "--output", executable.string()};
+    const int compileCode =
+        runChild(ZITHC_BINARY, compileArgs, nullptr, compileOut, compileErr);
+    CHECK_EQ(compileCode, 0, "environment process fixture compiles natively");
+    if (compileCode != 0) {
+        std::cerr << "    compiler stdout:\n" << readFile(compileOut) << "\n"
+                  << "    compiler stderr:\n" << readFile(compileErr) << "\n";
+        return;
+    }
+
+    const fs::path nativeOut = work / "native.stdout";
+    const fs::path nativeErr = work / "native.stderr";
+    const std::vector<std::string> arguments{
+        "fixed-program-name", "first", "", "last", std::string("\xc3\xa9", 2U)};
+    const std::vector<std::string> environment{"ZITH_ENV_TEST_VALUE=isolated"};
+    const int nativeCode =
+        runChild(executable.string(), arguments, &environment, nativeOut, nativeErr);
+    CHECK_EQ(nativeCode, 0,
+             "native process fixture observes argv[0], ordered arguments, and exact bytes");
+
+    const fs::path lookupSource = work / "lookup.zithm";
+    fs::copy_file(fs::path(ZITH_SOON_CORPUS_DIR) / "environment" / "lookup.zithm",
+                  lookupSource, fs::copy_options::overwrite_existing, ec);
+    CHECK(!ec, "environment lookup fixture is staged outside the repository");
+    if (ec)
+        return;
+
+    const fs::path lookupExecutable = work / "environment-lookup";
+    const std::vector<std::string> lookupCompileArgs{
+        ZITHC_BINARY, "--include", ZITH_STDLIB_DIR, "--no-cache", "build",
+        lookupSource.string(), "--output", lookupExecutable.string()};
+    const fs::path lookupCompileOut = work / "lookup-compile.stdout";
+    const fs::path lookupCompileErr = work / "lookup-compile.stderr";
+    const int lookupCompileCode =
+        runChild(ZITHC_BINARY, lookupCompileArgs, nullptr, lookupCompileOut, lookupCompileErr);
+    CHECK_EQ(lookupCompileCode, 0, "environment lookup fixture compiles natively");
+    if (lookupCompileCode != 0) {
+        std::cerr << "    compiler stdout:\n" << readFile(lookupCompileOut) << "\n"
+                  << "    compiler stderr:\n" << readFile(lookupCompileErr) << "\n";
+        return;
+    }
+
+    const std::vector<std::string> lookupArguments{"fixed-lookup-program-name"};
+    const std::vector<std::string> lookupEnvironment{
+        std::string("ZITH_ENV_TEST_VALUE=v\xc3\xa9", 23U)};
+    const fs::path lookupOut = work / "lookup.stdout";
+    const fs::path lookupErr = work / "lookup.stderr";
+    const int lookupCode = runChild(lookupExecutable.string(), lookupArguments,
+                                    &lookupEnvironment, lookupOut, lookupErr);
+    CHECK_EQ(lookupCode, 0,
+             "native environment lookup copies exact bytes and follows allocator ownership");
+    if (lookupCode != 0)
+        std::cerr << "    lookup stdout:\n" << readFile(lookupOut) << "\n"
+                  << "    lookup stderr:\n" << readFile(lookupErr) << "\n";
+
+    const std::vector<std::string> emptyArguments{"fixed-program-name"};
+    const int emptyCode =
+        runChild(executable.string(), emptyArguments, &environment, nativeOut, nativeErr);
+    CHECK_EQ(emptyCode, 0, "native process fixture accepts an empty user-argument view");
+
+    const fs::path unsupportedSource = work / "unsupported.zithm";
+    fs::copy_file(fs::path(ZITH_SOON_CORPUS_DIR) / "environment" / "unsupported.zithm",
+                  unsupportedSource, fs::copy_options::overwrite_existing, ec);
+    CHECK(!ec, "unsupported-backend environment fixture is staged");
+    if (ec)
+        return;
+
+    const std::vector<std::string> vmArgs{
+        ZITHC_BINARY, "--include", ZITH_STDLIB_DIR, "--no-cache", "--virtual-machine", "run",
+        unsupportedSource.string()};
+    const fs::path vmOut = work / "unsupported-vm.stdout";
+    const fs::path vmErr = work / "unsupported-vm.stderr";
+    const int vmCode = runChild(ZITHC_BINARY, vmArgs, nullptr, vmOut, vmErr);
+    CHECK_EQ(vmCode, 0, "VM v2 reports Unsupported through soon/environment");
+    if (vmCode != 0)
+        std::cerr << "    VM stdout:\n" << readFile(vmOut) << "\n"
+                  << "    VM stderr:\n" << readFile(vmErr) << "\n";
+
+    const std::vector<std::string> interpreterArgs{
+        ZITHC_BINARY, "--include", ZITH_STDLIB_DIR, "--no-cache", "--interpreted", "run",
+        unsupportedSource.string()};
+    const fs::path interpreterOut = work / "unsupported-interpreter.stdout";
+    const fs::path interpreterErr = work / "unsupported-interpreter.stderr";
+    const int interpreterCode =
+        runChild(ZITHC_BINARY, interpreterArgs, nullptr, interpreterOut, interpreterErr);
+    CHECK_EQ(interpreterCode, 0, "HIR interpreter reports Unsupported through soon/environment");
+    if (interpreterCode != 0)
+        std::cerr << "    interpreter stdout:\n" << readFile(interpreterOut) << "\n"
+                  << "    interpreter stderr:\n" << readFile(interpreterErr) << "\n";
+
+    const fs::path unknownExternSource = work / "unknown-runtime-extern.zithm";
+    fs::copy_file(fs::path(ZITH_SOON_CORPUS_DIR) / "environment" / "unknown-runtime-extern.zithm",
+                  unknownExternSource, fs::copy_options::overwrite_existing, ec);
+    CHECK(!ec, "unknown environment runtime extern fixture is staged");
+    if (ec)
+        return;
+
+    const std::vector<std::string> unknownVmArgs{ZITHC_BINARY,
+                                                 "--include",
+                                                 ZITH_STDLIB_DIR,
+                                                 "--no-cache",
+                                                 "--virtual-machine",
+                                                 "run",
+                                                 unknownExternSource.string()};
+    const fs::path unknownVmOut = work / "unknown-runtime-extern-vm.stdout";
+    const fs::path unknownVmErr = work / "unknown-runtime-extern-vm.stderr";
+    const int unknownVmCode =
+        runChild(ZITHC_BINARY, unknownVmArgs, nullptr, unknownVmOut, unknownVmErr);
+    CHECK(unknownVmCode != 0, "VM v2 rejects an unknown environment runtime extern");
+    CHECK(readFile(unknownVmErr)
+                  .find("unsupported extern 'zith_environment_runtime_unknown' in VM v2") !=
+              std::string::npos,
+          "VM v2 preserves the unsupported extern diagnostic");
+
+    const std::vector<std::string> unknownInterpreterArgs{ZITHC_BINARY,
+                                                          "--include",
+                                                          ZITH_STDLIB_DIR,
+                                                          "--no-cache",
+                                                          "--interpreted",
+                                                          "run",
+                                                          unknownExternSource.string()};
+    const fs::path unknownInterpreterOut = work / "unknown-runtime-extern-interpreter.stdout";
+    const fs::path unknownInterpreterErr = work / "unknown-runtime-extern-interpreter.stderr";
+    const int unknownInterpreterCode     = runChild(ZITHC_BINARY, unknownInterpreterArgs, nullptr,
+                                                    unknownInterpreterOut, unknownInterpreterErr);
+    CHECK(unknownInterpreterCode != 0,
+          "HIR interpreter rejects an unknown environment runtime extern");
+    CHECK(
+        readFile(unknownInterpreterErr)
+                .find(
+                    "HIR interpreter does not support extern 'zith_environment_runtime_unknown'") !=
+            std::string::npos,
+        "HIR interpreter preserves the unsupported extern diagnostic");
+#endif
+}
+#endif
 
 // Run `zithc --include <stdlib> [--virtual-machine] test <root>/soon`, write the
 // captured output to `stdoutPath`/`stderrPath`, and return the process exit code.
@@ -82,6 +301,12 @@ void test_soon_modules() {
     fs::create_directories(root, ec);
     fs::copy(fs::path(ZITH_SOON_CORPUS_DIR), root / "soon", fs::copy_options::recursive, ec);
     CHECK(!ec, "the soon/ corpus is staged into a scratch directory");
+    if (ec)
+        return;
+    fs::remove_all(root / "soon" / "environment", ec);
+    CHECK(!ec, "process fixtures are kept out of the test-function corpus");
+    if (ec)
+        return;
 
     const fs::path nativeOut = root / "soon-native.stdout";
     const fs::path nativeErr = root / "soon-native.stderr";
@@ -96,6 +321,12 @@ void test_soon_modules() {
     checkBackend(vmOut, vmErr, vmCode, "VM v2",
                  "string::construction::init_owns_and_terminates");
 
+#ifndef _WIN32
+    test_environment_process_context(root);
+#else
+    CHECK(true, "native POSIX environment process fixture is skipped on Windows");
+#endif
+
     // Simulate promotion without editing the legacy test corpus: place the same
     // string implementation under std/string while leaving stdlib/soon/string
     // available as a stale copy. The resolver must prefer std for every legacy
@@ -109,6 +340,10 @@ void test_soon_modules() {
     fs::copy(fs::path(ZITH_SOON_CORPUS_DIR), promoted_tests,
              fs::copy_options::recursive, ec);
     CHECK(!ec, "the unchanged soon corpus is staged for promotion");
+    if (ec)
+        return;
+    fs::remove_all(promoted_tests / "environment", ec);
+    CHECK(!ec, "process fixtures are kept out of the promoted test-function corpus");
     if (ec)
         return;
     fs::remove(promoted_tests / "ZithProject.toml", ec);

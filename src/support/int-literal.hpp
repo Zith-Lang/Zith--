@@ -15,6 +15,11 @@ enum class IntLiteralStatus : std::uint8_t {
     Overflow,
 };
 
+struct ParsedIntegerLiteral {
+    bool negative           = false;
+    std::uint64_t magnitude = 0;
+};
+
 /// Integer type suffixes are accepted by the lexer as part of a literal token and
 /// only affect the literal's type, never its bit pattern.
 [[nodiscard]] constexpr std::string_view integerSuffix(std::string_view text) noexcept {
@@ -90,12 +95,9 @@ struct IntLiteralShape {
     return detail::shapeOf(text, shape);
 }
 
-/// Parses an integer literal honouring its radix prefix. An unsigned magnitude above
-/// `INT64_MAX` is kept as its two's-complement bit pattern so masks such as
-/// `0xFFFFFFFFFFFFFFFF` survive; anything wider than 64 bits is reported as Overflow
-/// instead of being silently truncated.
-[[nodiscard]] constexpr IntLiteralStatus parseIntegerLiteral(std::string_view text,
-                                                             std::int64_t &out) noexcept {
+/// Parses an integer literal into its mathematical sign and magnitude.
+[[nodiscard]] constexpr IntLiteralStatus
+parseIntegerLiteralValue(std::string_view text, ParsedIntegerLiteral &out) noexcept {
     detail::IntLiteralShape shape;
     if (!detail::shapeOf(text, shape))
         return IntLiteralStatus::NotInteger;
@@ -109,14 +111,29 @@ struct IntLiteralShape {
         magnitude = magnitude * shape.base + digit;
     }
 
-    if (shape.negative) {
+    out = ParsedIntegerLiteral{shape.negative, magnitude};
+    return IntLiteralStatus::Ok;
+}
+
+/// Parses an integer literal honouring its radix prefix. An unsigned magnitude above
+/// `INT64_MAX` is kept as its two's-complement bit pattern so masks such as
+/// `0xFFFFFFFFFFFFFFFF` survive; anything wider than 64 bits is reported as Overflow
+/// instead of being silently truncated.
+[[nodiscard]] constexpr IntLiteralStatus parseIntegerLiteral(std::string_view text,
+                                                             std::int64_t &out) noexcept {
+    ParsedIntegerLiteral value;
+    const auto status = parseIntegerLiteralValue(text, value);
+    if (status != IntLiteralStatus::Ok)
+        return status;
+
+    if (value.negative) {
         constexpr std::uint64_t kMinMagnitude = std::uint64_t{1} << 63U;
-        if (magnitude > kMinMagnitude)
+        if (value.magnitude > kMinMagnitude)
             return IntLiteralStatus::Overflow;
-        out = magnitude == kMinMagnitude ? std::numeric_limits<std::int64_t>::min()
-                                         : -static_cast<std::int64_t>(magnitude);
+        out = value.magnitude == kMinMagnitude ? std::numeric_limits<std::int64_t>::min()
+                                               : -static_cast<std::int64_t>(value.magnitude);
     } else {
-        out = static_cast<std::int64_t>(magnitude);
+        out = static_cast<std::int64_t>(value.magnitude);
     }
     return IntLiteralStatus::Ok;
 }

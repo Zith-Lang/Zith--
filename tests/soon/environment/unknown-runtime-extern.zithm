@@ -1,0 +1,5 @@
+extern fn zith_environment_runtime_unknown(): i32
+
+fn main(): i32 {
+    return zith_environment_runtime_unknown();
+}

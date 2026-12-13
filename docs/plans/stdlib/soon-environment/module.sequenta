@@ -1,0 +1,12 @@
+# module: soon-environment
+
+1. process_context() -> NativeProcessContext
+
+2. environment_lookup(context: NativeProcessContext) -> OwnedEnvironmentLookup
+   depends_on: soon-environment::process_context
+
+3. unsupported_backends(lookup: OwnedEnvironmentLookup) -> UnsupportedBackends
+   depends_on: soon-environment::environment_lookup
+
+4. status_and_review(unsupported: UnsupportedBackends) -> ImplementedEnvironment
+   depends_on: soon-environment::unsupported_backends

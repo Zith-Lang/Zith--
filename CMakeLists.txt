@@ -451,6 +451,8 @@ target_compile_definitions(zithcLib PUBLIC
     ZITH_LLD_AVAILABLE=$<BOOL:${ZITH_LLD_AVAILABLE}>
     ZITH_ENABLE_DEBUG_PRINT=$<BOOL:${ZITH_ENABLE_DEBUG_PRINT}>
     ZITH_C_COMPILER_PATH="${CMAKE_C_COMPILER}")
+target_compile_definitions(zithcLib PRIVATE
+    ZITH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 # The VM macro follows the `ZITH_ENABLE_C_INTEROP` convention: define it only
 # when the slice is present, so `#ifdef ZITH_HAS_VM` gates real code.
 if(ZITH_HAS_VM)

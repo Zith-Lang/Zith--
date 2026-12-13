@@ -147,6 +147,12 @@ An `also` block discards its final value: the chain keeps the source value.
 rejected; `break`/`continue` aimed at loops declared inside the stage are
 allowed.
 
+> **Accepted design, not implemented:** [ADR-0070](adr/0070-control-flow-expressions-as-pipeline-stages.md)
+> allows `if`, `when`/`match`, and all `for` forms as stages in both operators.
+> It preserves per-path consumption for `|>`, the source value for `also`, and
+> the ban on nested pipelines. Check [impl-status.md](impl-status.md) before
+> relying on this syntax.
+
 ### 9.4 `state` Functions & State Machines
 
 A `state` function declares one state in a machine. `dock` starts a machine and evaluates to

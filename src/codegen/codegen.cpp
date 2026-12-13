@@ -6,6 +6,7 @@
 #include <llvm/Analysis/LoopAnalysisManager.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/IR/CallingConv.h>
+#include <llvm/IR/Constants.h>
 #include <llvm/IR/GlobalVariable.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Instructions.h>
@@ -283,8 +284,91 @@ void CodeGen::emit(hir::HirModule &hirModule, std::string_view moduleName) {
             emitFnBody(fn, hirModule);
     }
 
+    emitEnvironmentEntryBridge(hirModule);
+
     // Invariant: no consumer ever sees a module that fails verifyModule.
     verifyWholeModule();
+}
+
+void CodeGen::emitEnvironmentEntryBridge(const hir::HirModule &hirModule) {
+    bool hasEnvironmentRuntime = false;
+    for (size_t index = 0; index < hirModule.getFnCount(); ++index) {
+        if (interner_.lookup(hirModule.getFn(index).name) ==
+            "zith_environment_runtime_supported") {
+            hasEnvironmentRuntime = true;
+            break;
+        }
+    }
+    if (!hasEnvironmentRuntime)
+        return;
+
+    const auto triple = effectiveTriple();
+    const bool posixTarget =
+        triple.find("-linux") != std::string::npos ||
+        triple.find("-darwin") != std::string::npos ||
+        triple.find("-freebsd") != std::string::npos ||
+        triple.find("-openbsd") != std::string::npos ||
+        triple.find("-netbsd") != std::string::npos ||
+        triple.find("-dragonfly") != std::string::npos;
+
+    if (!posixTarget) {
+        static constexpr std::string_view runtimeNames[] = {
+            "zith_environment_runtime_supported",
+            "zith_environment_runtime_program_name_ptr",
+            "zith_environment_runtime_program_name_len",
+            "zith_environment_runtime_arguments_ptr",
+            "zith_environment_runtime_arguments_len",
+            "zith_environment_runtime_arguments_status",
+            "zith_environment_runtime_getenv",
+        };
+        for (const auto runtimeName : runtimeNames) {
+            auto *runtimeFn = module_->getFunction(
+                llvm::StringRef(runtimeName.data(), runtimeName.size()));
+            if (runtimeFn == nullptr || !runtimeFn->isDeclaration())
+                continue;
+            auto *entry = llvm::BasicBlock::Create(*ctx_, "entry", runtimeFn);
+            llvm::IRBuilder<> builder(entry);
+            builder.CreateRet(llvm::Constant::getNullValue(runtimeFn->getReturnType()));
+            verifyCurrentFunction(runtimeFn);
+        }
+        return;
+    }
+
+    llvm::Function *sourceMain = module_->getFunction("main");
+    if (sourceMain == nullptr || sourceMain->isDeclaration())
+        return;
+    if (sourceMain->arg_size() != 0U ||
+        (!sourceMain->getReturnType()->isVoidTy() &&
+         !sourceMain->getReturnType()->isIntegerTy())) {
+        llvmError("soon/environment requires a parameterless main returning void or an integer");
+        invalidIR_ = true;
+        return;
+    }
+
+    sourceMain->setName("zith_environment_language_main");
+
+    auto *voidType = llvm::Type::getVoidTy(*ctx_);
+    auto *i32Type = llvm::Type::getInt32Ty(*ctx_);
+    auto *ptrType = llvm::PointerType::get(*ctx_, 0);
+    auto *initType = llvm::FunctionType::get(voidType, {i32Type, ptrType}, false);
+    auto init = module_->getOrInsertFunction("zith_environment_runtime_init", initType);
+
+    auto *entryType = llvm::FunctionType::get(i32Type, {i32Type, ptrType}, false);
+    auto *entryFn = llvm::Function::Create(entryType, llvm::GlobalValue::ExternalLinkage,
+                                           "main", module_.get());
+    auto *block = llvm::BasicBlock::Create(*ctx_, "entry", entryFn);
+    llvm::IRBuilder<> builder(block);
+    auto argument = entryFn->arg_begin();
+    llvm::Value *argc = &*argument++;
+    llvm::Value *argv = &*argument;
+    builder.CreateCall(init, {argc, argv});
+    auto *programResult = builder.CreateCall(sourceMain);
+    if (programResult->getType()->isVoidTy()) {
+        builder.CreateRet(builder.getInt32(0));
+    } else {
+        builder.CreateRet(builder.CreateIntCast(programResult, i32Type, true));
+    }
+    verifyCurrentFunction(entryFn);
 }
 
 void CodeGen::emitConstGlobals(hir::HirModule &hirModule) {

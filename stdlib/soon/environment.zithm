@@ -1,0 +1,92 @@
+/// Read-only access to process arguments and environment variables.
+from soon/result
+from soon/string
+from soon/memory/allocators/allocator
+
+extern fn zith_environment_runtime_getenv(name: *char): ?*char
+
+pub enum EnvironmentErrorKind {
+    InvalidName,
+    AllocationFailure,
+    ProgramNameUnavailable,
+    Unsupported,
+    HostFailure,
+}
+
+pub struct EnvironmentError {
+    pub kind: EnvironmentErrorKind,
+    pub hostCode: ?i64,
+}
+
+extern fn zith_environment_runtime_supported(): bool
+extern fn zith_environment_runtime_program_name_ptr(): ?*char
+extern fn zith_environment_runtime_program_name_len(): u64
+extern fn zith_environment_runtime_arguments_ptr(): raw opaque
+extern fn zith_environment_runtime_arguments_len(): u64
+extern fn zith_environment_runtime_arguments_status(): i32
+
+fn makeError(kind: EnvironmentErrorKind): EnvironmentError {
+    return EnvironmentError { kind, null };
+}
+
+/// Returns an owned copy of an environment value, or null when the name is absent.
+pub fn get(allocator: dyn Allocator, name: *char): Result<?string, EnvironmentError> {
+    if (not zith_environment_runtime_supported()) {
+        return Result<?string, EnvironmentError>{
+            makeError(EnvironmentErrorKind.Unsupported) };
+    }
+
+    var length: u64 = 0u64;
+    for (raw name[length] != '\0') {
+        if (raw name[length] == '=') {
+            return Result<?string, EnvironmentError>{
+                makeError(EnvironmentErrorKind.InvalidName) };
+        }
+        length = length + 1u64;
+    }
+    if (length == 0u64) {
+        return Result<?string, EnvironmentError>{
+            makeError(EnvironmentErrorKind.InvalidName) };
+    }
+
+    let value = zith_environment_runtime_getenv(name);
+    if (value is null) {
+        return Result<?string, EnvironmentError>{ null };
+    }
+
+    let owned = string.init(allocator, raw value);
+    if (owned is null) {
+        return Result<?string, EnvironmentError>{
+            makeError(EnvironmentErrorKind.AllocationFailure) };
+    }
+    return Result<?string, EnvironmentError>{ owned };
+}
+
+/// Returns the launcher-provided program name as a read-only process-lifetime view.
+pub fn programName(): Result<view []char, EnvironmentError> {
+    if (not zith_environment_runtime_supported()) {
+        return Err(makeError(EnvironmentErrorKind.Unsupported));
+    }
+
+    let ptr = zith_environment_runtime_program_name_ptr();
+    if (ptr is null) {
+        return Err(makeError(EnvironmentErrorKind.ProgramNameUnavailable));
+    }
+
+    let len = zith_environment_runtime_program_name_len();
+    return Ok<view []char, EnvironmentError>(raw ptr[0u64..len]);
+}
+
+/// Returns user arguments in order, excluding the launcher-provided program name.
+pub fn arguments(): Result<view [][]char, EnvironmentError> {
+    if (not zith_environment_runtime_supported()) {
+        return Err(makeError(EnvironmentErrorKind.Unsupported));
+    }
+    if (zith_environment_runtime_arguments_status() != 0) {
+        return Err(makeError(EnvironmentErrorKind.AllocationFailure));
+    }
+
+    let ptr = zith_environment_runtime_arguments_ptr() as *view []char;
+    let len = zith_environment_runtime_arguments_len();
+    return Ok<view [][]char, EnvironmentError>(raw ptr[0u64..len]);
+}

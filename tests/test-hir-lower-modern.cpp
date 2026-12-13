@@ -3497,6 +3497,61 @@ void test_pipe_accepts_mutually_exclusive_consumption() {
     CHECK(!session.hasErrors(), "exclusive branch consumption reports no diagnostics");
 }
 
+void test_pipe_if_condition_observes_before_branch_consumption() {
+    Workspace workspace;
+    workspace.writeFile("main.zithm", "fn consume(value: i32): i32 { value }\n"
+                                     "fn main(): i32 {\n"
+                                     "    10 |> if (it > 5 and it < 20) {\n"
+                                     "        consume(it)\n"
+                                     "    } else {\n"
+                                     "        consume(it)\n"
+                                     "    }\n"
+                                     "}\n");
+
+    memory::Arena arena;
+    Options options(arena);
+    auto session = makeSession(workspace, arena, options, "main.zithm");
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "non-consuming condition observations do not count against branch consumption");
+    CHECK(!session.hasErrors(), "condition observations and branch transfer are accepted");
+}
+
+void test_pipe_for_in_transfers_iterable_once() {
+    Workspace workspace;
+    workspace.writeFile("main.zithm", "fn consume(value: i32): void {}\n"
+                                     "fn main(): i32 {\n"
+                                     "    let values: [2]i32 = [3, 4];\n"
+                                     "    values |> for (value in move it) { consume(value); }\n"
+                                     "    return 0;\n"
+                                     "}\n");
+
+    memory::Arena arena;
+    Options options(arena);
+    auto session = makeSession(workspace, arena, options, "main.zithm");
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "a consuming for-in stage transfers its iterable once");
+    CHECK(!session.hasErrors(), "for-in consumption is independent of body iteration count");
+}
+
+void test_pipe_when_uses_current_as_subject() {
+    Workspace workspace;
+    workspace.writeFile("main.zithm", "fn main(): i32 {\n"
+                                     "    10 |> when (it) { (10) 2, (_) 3 }\n"
+                                     "}\n");
+
+    memory::Arena arena;
+    Options options(arena);
+    auto session = makeSession(workspace, arena, options, "main.zithm");
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "when consumes the current pipeline value as its subject");
+    CHECK(!session.hasErrors(), "value-producing when stage satisfies exhaustivity and typing");
+}
+
+void test_pipe_rejects_while_control_stage() {
+    checkPipeDiagnostic("fn main(): i32 { 10 also while (false) {} 0 }\n",
+                        "while is not supported as a pipeline stage");
+}
+
 void test_pipe_rejects_short_circuit_consumption() {
     checkPipeDiagnostic(
         "fn main(): i32 { false |> if (false and it) { 1 } else { 0 } }\n",
@@ -3715,6 +3770,10 @@ static void test_hir_lower_modern() {
     test_pipe_rejects_missing_placeholder();
     test_pipe_rejects_multiple_placeholders();
     test_pipe_accepts_mutually_exclusive_consumption();
+    test_pipe_if_condition_observes_before_branch_consumption();
+    test_pipe_for_in_transfers_iterable_once();
+    test_pipe_when_uses_current_as_subject();
+    test_pipe_rejects_while_control_stage();
     test_pipe_rejects_short_circuit_consumption();
     test_pipe_rejects_placeholder_outside_stage();
     test_pipe_also_requires_view_parameters();

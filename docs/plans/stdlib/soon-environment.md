@@ -4,23 +4,25 @@ Status: drawing
 
 This drawing proposes a `soon/environment` module for read-only access to the
 current process context: environment variables and the program's command-line
-arguments. The intended entry point is `main()` with no argument parameters;
-programs query arguments through this module instead. This drawing does not
-change compiler behavior or add process-launch APIs.
+arguments. Programs query arguments through this module instead of receiving
+them as `main` parameters. A separate compiler change that rejects parameters
+on the designated entry point is a prerequisite, but is not part of this
+drawing. This drawing does not add process-launch APIs.
 
 Environment-variable lookup copies a value into storage owned by the caller,
 so it does not return libc's borrowed `getenv` pointer. The process name and all
 user arguments are exposed as borrowed views; the full argument list is one
-`view [][]char`, a view of byte-slice views. `main` remains parameterless, and
-the designated entry point must reject declared parameters. The module does not
-grow or reallocate a caller's container implicitly.
+`view [][]char`, a view of byte-slice views. The designated entry point remains
+parameterless. The module does not grow or reallocate a caller's container
+implicitly.
 
 Size: module, read-only process-context access.
 
 ## Motivation
 
-Programs need a small portable way to read configuration supplied by the
-process launcher, including environment variables and command-line arguments.
+Programs need a small standard-library surface to read configuration supplied
+by the process launcher, including environment variables and command-line
+arguments.
 Today the standard library has no such process-context surface. Direct C calls
 would expose platform-specific declarations and unclear pointer lifetime to
 every caller.
@@ -50,14 +52,17 @@ separate operations with additional mutation, ownership, and platform concerns.
 - The `soon/` tree is experimental and not on the default include path. New
   modules remain there until they meet the promotion gate in
   `soon-promotion.md`.
-- The exact host bindings and runtime support for environment lookup have not
-  been verified for every backend and supported target. In particular, a
-  native C binding alone would not establish VM v2 or WASM behavior.
+- The initial implementation target is native POSIX. VM v2, WASM, Windows, and
+  other targets remain unsupported until their host contracts are specified.
+- The compiler does not currently pass process arguments to a Zith-- program's
+  `main`. Native argument access therefore needs a runtime entry bridge in
+  addition to a standard-library binding for environment lookup.
 
 ## Proposed Surface
 
-Names and exact error syntax are provisional. `main` remains parameterless;
-the process name and all user arguments are obtained through the module:
+The signatures below are conceptual. The error type's exact declaration is
+still open. The process name and all user arguments are obtained through the
+module:
 
 ```zith
 import soon/environment as environment
@@ -85,13 +90,13 @@ pub fn programName(): Result<view []char, EnvironmentError>;
 pub fn arguments(): Result<view [][]char, EnvironmentError>;
 ```
 
-`programName()` exposes the process-provided name (`argv[0]` on C-style native
-hosts), not a promise of a canonical executable path. `arguments()` excludes
-that name. Its first element is the first user-supplied argument. The returned
-outer view and each inner `view []char` alias immutable process-lifetime data;
-they do not transfer ownership and callers must not mutate or free through them.
-The outer view contains one descriptor per user argument and is returned as a
-single borrow, not a growable container.
+`programName()` exposes the process-provided name (`argv[0]` on the initial
+native POSIX target), not a promise of a canonical executable path.
+`arguments()` excludes that name. Its first element is the first user-supplied
+argument. The returned outer view and each inner `view []char` are read-only
+borrows of process-lifetime data. They do not transfer ownership, and callers
+must not mutate or free through them. The outer view contains one descriptor
+per user argument and is returned as a single borrow, not a growable container.
 
 Conceptual signature for environment-variable lookup:
 
@@ -111,95 +116,111 @@ containers. It creates exactly one owned value when a variable exists, or no
 value when it does not. Any growth of a larger data structure that the caller
 chooses to use remains an explicit caller operation with an allocator.
 
-## Proposed Program-Name And Argument Semantics
+## Program-Name And Argument Semantics
 
 - `programName()` returns the process-provided program name, corresponding to
-  `argv[0]` on C-style native hosts. It does not promise a canonical path or
-  that the value identifies the executable file.
+  `argv[0]` on the initial native POSIX target. It does not promise a canonical
+  path or that the value identifies the executable file.
 - `arguments()` excludes the program name. Element zero is the first argument
   supplied by the launcher.
 - The outer `view [][]char` and every inner `view []char` alias process-lifetime
   storage. They are read-only borrows; callers must not mutate or free through
   them.
-- The API exposes bytes, not decoded text. It does not promise UTF-8 validity
-  or a platform-independent encoding; Windows wide-character arguments and WASM
-  host encoding need explicit backend decisions before conformance.
-- The views are immutable after startup. If an ABI cannot directly expose the
-  host argument representation as `view [][]char`, the runtime may create one
-  fixed descriptor table at startup, but must not grow or reallocate it later.
-- A backend without program-name or argument support returns a documented
-  unsupported error rather than fabricating an empty list.
+- The native POSIX API exposes bytes, not decoded text. It does not validate
+  UTF-8 or promise a platform-independent encoding.
+- If `argc` is zero, `programName()` returns an error because no `argv[0]`
+  exists. If `argv[0]` exists but contains zero bytes, `programName()` returns
+  an empty view. `arguments()` returns an empty view when there are no user
+  arguments.
+- The runtime receives `argc` and `argv` before invoking the program entry. It
+  creates the `view []char` descriptor table once, with space for exactly the
+  user arguments, and retains it until process exit. The table is never grown
+  or reallocated. Initialization failure is reported by `arguments()`.
+- The runtime owns the descriptor table for process lifetime. The argument
+  bytes remain borrowed from host storage and are read-only through this API.
+  The library adds no mutable global state for argument access.
 
-## `main` Entry-Point Rule
+## Separate Compiler Prerequisite
 
-The language's general function call rules may allow a function named `main` to
-have parameters, but the designated program entry point is invoked by runtime
-code with a fixed ABI. Depending on backend and launch path, accepting a
-parameterized entry may leave the runtime without valid argument values. The
-program entry contract therefore forbids parameters on the designated `main`;
-command-line data is obtained through `soon/environment` instead.
-
-This is a compile-time contract, not a runtime convention. The compiler must
-reject a designated entry `main` with one or more parameters and point the
-diagnostic at the parameter list, with a correction to remove the parameters
-and use `environment.programName()` or `environment.arguments()`. It must not
-silently zero-initialize parameters, pass arbitrary host pointers, or defer the
-failure to a backend trap.
-
-The rule applies only to the actual top-level program entry selected for a
-build/run, not to unrelated functions named `main` in non-entry modules. The
-exact entry-selection boundary must match the compiler's existing module entry
-rules.
+The designated program entry must have no parameters so the runtime can invoke
+it through its fixed entry ABI. A separate compiler change must reject
+parameters on the selected entry and must not reject unrelated functions named
+`main`. That compiler change owns the diagnostic details, entry-selection
+boundary, and compiler tests. This library drawing depends on that prerequisite
+but does not define or implement it.
 
 ## Proposed Environment-Variable Semantics
 
-- `name` is a non-empty, NUL-terminated C string. An empty name and names
-  containing `=` are invalid input; the exact error representation remains
-  open.
+- `name` is a valid, non-null, NUL-terminated C string passed as `*char`. An
+  empty name and names containing `=` are invalid input.
 - Environment names and values are byte strings, not UTF-8 text. NUL cannot
   occur inside a name or value because the host process-environment interfaces
   use NUL-terminated strings.
-- Lookup distinguishes absence from operational failure: absence returns a
-  successful `null`; host/runtime failure returns an error.
+- Lookup distinguishes absence from failure: absence returns successful
+  `null`; invalid input, allocation failure, or a reported host/runtime failure
+  returns an error.
 - A successful lookup copies the value before returning. The result remains
   valid after later lookups and is independent of the host's borrowed pointer.
-- Environment lookup is read-only in its first cut. It does not alter
-  process-global state, so it avoids introducing invalidation or thread-race
-  rules for values returned by earlier calls.
+- Environment lookup is read-only. It does not alter process-global state or
+  add library-owned mutable global state.
+- The caller supplies the allocator for a present value. The module returns
+  the existing owning `soon/string` type and does not choose an ambient
+  allocator or grow a caller-owned container.
+- The native POSIX implementation calls `getenv` through a private `c/`
+  declaration. `getenv` does not report an OS error code, so this operation
+  leaves the optional host-code field empty and must not infer a code from
+  `errno`.
+- The caller must prevent host code from mutating the process environment while
+  `get` reads and copies a value. The operation provides no snapshot guarantee
+  during concurrent mutation, and the caller owns synchronization.
 - Command-line argument views are borrowed from process-lifetime runtime state;
   they do not allocate or mutate it.
-- The API makes no promise that all targets provide an environment or command
-  line. A target without a supported host operation must return a documented
-  unsupported error, not silently return absence or an empty argument list.
+- Native POSIX is the initial implementation target. On other targets, the API
+  remains callable and returns an unsupported error. It must not report a
+  fabricated successful absence or empty argument list.
 
 ## Ownership And Allocator Rule
 
 The caller chooses the allocator for each owning environment-variable result.
 The module must not select an ambient allocator, keep a hidden value buffer, or
 reallocate a result behind the caller's back. The returned owner is the existing
-`soon/string` value; consumers that only need to inspect bytes use its `get()`
+`soon/string` value. Consumers that only need to inspect bytes use its `get()`
 view rather than receiving another owning wrapper. Program-name and argument
-views are borrowed process-lifetime data; any fixed descriptor table needed to
-expose `view [][]char` is a runtime representation detail, created once and
-never grown or reallocated.
+views are borrowed process-lifetime data. The runtime creates the fixed
+descriptor table before calling the designated entry, with exactly one
+descriptor per user argument, and never grows or reallocates it.
 
-A failed allocation must not leak partial storage. If the host interface does
-not provide a stable value during the copy, the runtime binding must define how
-it obtains a consistent snapshot or report a failure; it must not return a
-potentially dangling borrowed pointer as if it were an owned result.
+A failed allocation must not leak partial storage. While the caller's
+synchronization precondition holds, the runtime binding must copy the host
+value before returning. It must report failure rather than return a borrowed
+pointer as if it were an owned result if it cannot copy the value safely.
+
+## Future Concurrency Direction
+
+This drawing does not define thread ownership, resource acquisition, or
+acquire/release operations. The future thread and I/O design is expected to
+treat resources such as `Environment` and `Io` as objects: a thread acquires
+the right to use a resource, works with it, then releases it for another
+thread. The design should prefer such explicit exclusive resource objects over
+new mutable library globals. This direction may require a later change to
+`Console`; that interface is not changed here.
+
+This future direction does not create a compiler-enforced exclusivity
+guarantee in Zith--. It also does not remove the host process environment as
+external process state. Zith-- aims to reduce globals, not prohibit them. Full
+Zith may provide exclusivity management for globals as a convenience.
 
 ## Backend And Binding Boundary
 
-The high-level `soon/environment` module should express the same result shape
-on every supported backend. The low-level binding location is not decided here.
-Possible approaches include a small raw `c/` declaration where the ABI is
-portable, or a runtime host operation for targets where a libc environment is
-not available. Native, VM v2, and WASM support must be stated separately and
-verified; a declaration that type-checks is not runtime evidence.
+`soon/environment` uses a private native POSIX `c/` declaration for `getenv`.
+Argument access uses a native runtime entry bridge that receives `argc` and
+`argv`, builds the descriptor table before the designated entry is called, and
+keeps the table alive until process exit. This bridge does not change the
+source-level `main` signature.
 
-No platform-specific behavior should be guessed. Before signing the contract,
-verify name matching, missing-variable behavior, allocation/copy safety, and the
-host failure signal on each target that is intended to support this module.
+VM v2, WASM, Windows, and other targets are outside the initial support set.
+The API remains callable on these targets and returns an unsupported error.
+Their host contracts must be specified and verified before support is claimed.
 
 ## Non-goals
 
@@ -211,13 +232,34 @@ host failure signal on each target that is intended to support this module.
 - Does not pass `argc`/`argv` as parameters to `main`.
 - Does not promise UTF-8 validation, normalization, or case-folding.
 - Does not add an implicit/default allocator or a growing container API.
-- Does not change compiler syntax, process semantics, or the stable `std/` API.
-- Does not promise availability on a backend or operating system without a
-  verified host implementation.
+- Does not implement the separate compiler change for rejecting parameters on
+  the designated entry `main`.
+- Does not add mutable environment-variable operations or library-owned
+  mutable global state.
+- Does not change process-launch APIs or the stable `std/` API.
 
-## Contract-Test Direction
+## Contract-Test Protocol
 
-After the drawing is accepted, the conformance corpus should cover at least:
+Every `soon/environment` contract test follows the same native process-launch
+path. The language fixtures live under the `soon/environment/` directory of
+the existing `tests/soon/` corpus. The existing `test-soon-modules` harness
+stages the corpus in a fresh system-temporary directory, compiles the relevant
+fixture as a native POSIX program, and launches the resulting executable as a
+child process. It does not use the VM to claim native process-context
+conformance.
+
+The harness starts each fixture with an explicit argument vector, including a
+fixed `argv[0]`, and a child environment prepared for that case. It uses a
+process-launch API rather than shell interpolation so argument bytes and
+environment values are passed exactly as specified. Environment fixtures use
+dedicated names, set required values in the child, and explicitly omit names
+that are meant to be absent. They do not read ambient machine configuration or
+mutate the test harness process environment. Each case checks observable
+program results, such as its reported bytes and exit status, rather than
+runtime tables or binding details. Scratch files and generated artifacts stay
+under the temporary directory.
+
+The corpus covers at least:
 
 1. A present variable returns an owned copy with the exact byte contents.
 2. An absent variable returns successful `null`, not an error.
@@ -231,43 +273,28 @@ After the drawing is accepted, the conformance corpus should cover at least:
 8. `arguments()` excludes the program name and returns the user-supplied
    arguments, in order, as `view [][]char`.
 9. Empty arguments, non-ASCII bytes, and out-of-range slice behavior follow the
-   signed byte/slice contract; views are read-only and have the specified
-   lifetime.
-10. `main()` with no parameters remains accepted. The designated entry `main`
-    with one or more parameters is rejected during checking/compilation with a
-    diagnostic at the parameter list on every applicable backend path.
-11. A non-entry function named `main` in another module is not rejected solely
-    because it has parameters.
-12. Each supported backend has the same observable result for the same fixture;
-    unsupported process-context facilities return the specified unsupported
-    error, not fabricated empty values.
+   byte-view contract. Views are read-only and have the specified lifetime.
+10. An absent `argv[0]` returns an error, a present empty `argv[0]` returns an
+    empty view, and an empty user-argument list returns an empty outer view.
+11. Repeated calls preserve the ordered argument contents, and previously
+    returned views remain readable for the documented process lifetime.
+12. The native child receives the exact fixed `argv[0]` and user arguments,
+    including order and empty arguments, and the API excludes `argv[0]`.
+13. Unsupported targets report the unsupported error rather than successful
+    absence or empty arguments.
 
-The test harness must set up and clean up any fixture state without relying on
-ambient variables that may already exist on the test machine. If the first cut
-stays read-only at the public API, fixture setup belongs to the harness/runtime,
-not to a public `set` function added just for tests.
+The harness owns fixture setup and child-process launch. Tests must not add
+public mutation APIs, inspect implementation details, or rely on ambient
+machine state. Compiler tests for the parameterless-entry prerequisite belong
+to the separate compiler change.
 
-## Open Decisions
+## Deferred Implementation Details
 
-- Can the runtime expose its native argument storage directly as `view [][]char`
-  on each supported backend, or is a fixed descriptor table required? Confirm
-  the table's lifetime, initialization point, and allocation strategy without
-  introducing later growth or reallocation.
-- What byte encoding and lifetime can each supported backend guarantee for
-  program-name and argument views, particularly Windows and WASM?
-- Should `programName()` return exact host `argv[0]` bytes, or another
-  platform-defined name? It must not imply a canonical executable path unless
-  that is independently guaranteed.
-- Is the first public environment-variable surface strictly read-only `get`, or
-  should it include `set`/`unset`? Recommendation: keep mutation out of the
-  first cut.
-- Is `Result<?string, EnvironmentError>` the accepted `get` return shape?
-- Which name-validation rules and host error details are part of the contract?
-- Which exact backends and operating systems support these operations, and what
-  runtime operation implements them on VM v2 and WASM?
-- Which low-level boundary owns the host call: raw `c/` bindings, a runtime
-  intrinsic, or both by target?
-- What exact compiler test seam identifies the designated entry `main`, rejects
-  parameters consistently, and distinguishes unrelated functions named `main`?
-- How will contract tests provide isolated environment variables and argument
-  fixtures without exposing public mutation APIs solely for tests?
+`EnvironmentError` must distinguish invalid names, allocation failure,
+unavailable `argv[0]`, unsupported targets, and host failures. It includes an
+optional host-code field that preserves a supplied host value without
+normalization. The current POSIX `getenv` operation leaves this field empty.
+The concrete Zith-- declaration, error-kind names, and host-code integer
+representation are deferred until implementation.
+
+This drawing has no remaining design decisions.

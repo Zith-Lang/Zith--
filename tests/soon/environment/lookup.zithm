@@ -1,0 +1,115 @@
+import soon/environment as environment
+from soon/result
+from soon/string
+from soon/memory/allocators/allocator
+from c/stdlib
+
+struct Counter {
+    allocs: *u64,
+    frees: *u64,
+}
+
+struct TrackingAllocator {
+    counter: Counter,
+    shouldFail: bool,
+}
+
+implement TrackingAllocator as Allocator {
+    fn alloc(self, size: u64, align: u64): ?raw opaque {
+        (*self.counter.allocs) = (*self.counter.allocs) + 1u64;
+        if (self.shouldFail) {
+            return null;
+        }
+        return malloc(size);
+    }
+
+    fn free(self, mem: raw opaque, size: u64, align: u64): void {
+        (*self.counter.frees) = (*self.counter.frees) + 1u64;
+        free(mem);
+    }
+
+    fn realloc(self, old: raw opaque, os: u64, oa: u64, ns: u64, na: u64): ?raw opaque {
+        return null;
+    }
+}
+
+fn expectInvalidName(allocator: TrackingAllocator, name: *char): bool {
+    let result = environment.get(allocator, name);
+    if (isOk(result)) {
+        return false;
+    }
+    return unwrapErr(result).kind == environment.EnvironmentErrorKind.InvalidName;
+}
+
+fn main(): i32 {
+    let allocsMem = malloc(8u64);
+    let freesMem = malloc(8u64);
+    var allocs: *u64 = allocsMem as *u64;
+    var frees: *u64 = freesMem as *u64;
+    (*allocs) = 0u64;
+    (*frees) = 0u64;
+    let counter = Counter { allocs: allocs, frees: frees };
+    let allocator = TrackingAllocator { counter: counter, shouldFail: false };
+    if (not expectInvalidName(allocator, "")) { return 1; }
+    if (not expectInvalidName(allocator, "BAD=NAME")) { return 2; }
+
+    let firstResult = environment.get(allocator, "ZITH_ENV_TEST_VALUE");
+    if (isErr(firstResult)) { return 3; }
+    let firstOptional = unwrap(firstResult);
+    if (firstOptional is null) { return 4; }
+    var first: string = raw firstOptional;
+    if (first.len() != 3u64) { return 5; }
+    let firstBytes = first.get();
+    if (raw firstBytes[0u64] != 'v' or raw firstBytes[1u64] != '\xC3' or
+        raw firstBytes[2u64] != '\xA9') {
+        return 6;
+    }
+
+    var firstPtr = first.ptr();
+    if (firstPtr is null) { return 7; }
+    raw firstPtr[0u64] = 'x';
+
+    let secondResult = environment.get(allocator, "ZITH_ENV_TEST_VALUE");
+    if (isErr(secondResult)) { return 8; }
+    let secondOptional = unwrap(secondResult);
+    if (secondOptional is null) { return 9; }
+    var second: string = raw secondOptional;
+    let secondBytes = second.get();
+    if (second.len() != 3u64 or raw secondBytes[0u64] != 'v' or
+        raw secondBytes[1u64] != '\xC3' or raw secondBytes[2u64] != '\xA9') {
+        return 10;
+    }
+
+    let missingResult = environment.get(allocator, "ZITH_ENV_TEST_ABSENT");
+    if (isErr(missingResult)) {
+        let missingError = unwrapErr(missingResult);
+        if (missingError.kind == environment.EnvironmentErrorKind.Unsupported) { return 21; }
+        if (missingError.kind == environment.EnvironmentErrorKind.InvalidName) { return 22; }
+        if (missingError.kind == environment.EnvironmentErrorKind.AllocationFailure) { return 23; }
+        return 24;
+    }
+    let missingValue = unwrap(missingResult);
+    if (not (missingValue is null)) { return 12; }
+    if ((*counter.allocs) != 2u64 or (*counter.frees) != 0u64) { return 13; }
+
+    let failedAllocsMem = malloc(8u64);
+    let failedFreesMem = malloc(8u64);
+    var failedAllocs: *u64 = failedAllocsMem as *u64;
+    var failedFrees: *u64 = failedFreesMem as *u64;
+    (*failedAllocs) = 0u64;
+    (*failedFrees) = 0u64;
+    let failedCounter = Counter { allocs: failedAllocs, frees: failedFrees };
+    let failing = TrackingAllocator { counter: failedCounter, shouldFail: true };
+    let failedResult = environment.get(failing, "ZITH_ENV_TEST_VALUE");
+    if (isOk(failedResult)) { return 14; }
+    if (unwrapErr(failedResult).kind != environment.EnvironmentErrorKind.AllocationFailure) {
+        return 15;
+    }
+    if ((*failedCounter.allocs) != 1u64 or (*failedCounter.frees) != 0u64) { return 16; }
+
+    first.destroy();
+    if ((*counter.frees) != 1u64) { return 17; }
+    second.destroy();
+    if ((*counter.frees) != 2u64) { return 18; }
+    return 0;
+}

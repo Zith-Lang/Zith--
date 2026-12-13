@@ -144,6 +144,46 @@ bool CompilationSession::prepareNativeLinkInputs() {
     const fs::path objectRoot = fs::path(mProjectRoot) / "cache" / "c-obj" / targetKey;
     fs::create_directories(objectRoot);
 
+    bool hasEnvironmentRuntime = false;
+    if (mInterner != nullptr) {
+        for (size_t index = 0; index < mHirModule.getFnCount(); ++index) {
+            if (mInterner->lookup(mHirModule.getFn(index).name) ==
+                "zith_environment_runtime_supported") {
+                hasEnvironmentRuntime = true;
+                break;
+            }
+        }
+    }
+    const bool posixTarget =
+        targetKey.find("linux") != std::string::npos ||
+        targetKey.find("darwin") != std::string::npos ||
+        targetKey.find("freebsd") != std::string::npos ||
+        targetKey.find("openbsd") != std::string::npos ||
+        targetKey.find("netbsd") != std::string::npos;
+    if (hasEnvironmentRuntime && posixTarget) {
+        const fs::path runtimeSource =
+            fs::path(ZITH_SOURCE_DIR) / "src" / "runtime" / "environment-posix.c";
+        const fs::path runtimeObject = objectRoot / "environment-posix.o";
+        cc::CCompileRequest request;
+        request.inputPath      = runtimeSource.string();
+        request.outputPath     = runtimeObject.string();
+        request.targetTriple   = mOpts.get().targetTriple;
+        request.sysroot        = mOpts.get().sysroot;
+        request.driverOverride = mOpts.get().ccDriverOverride;
+        request.verbose        = mOpts.get().flags.verbose();
+        const auto result = cc::compileCSource(request);
+        if (!result.ok) {
+            for (const auto &diag : result.diagnostics) {
+                writeOutput("%s[error]%s %s\n", ansicolor("\033[31m"),
+                            ansicolor("\033[0m"), diag.message.c_str());
+            }
+            if (!result.toolOutput.empty())
+                writeOutput("%s", result.toolOutput.c_str());
+            return false;
+        }
+        mExtraObjectPaths.push_back(runtimeObject.string());
+    }
+
     for (size_t i = 0; i < discovery.sourcePaths.size(); ++i) {
         const auto &sourcePath = discovery.sourcePaths[i];
         const fs::path objectPath =

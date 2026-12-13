@@ -18,8 +18,6 @@ memory::Optional<int64_t> HirLowerModern::enumVariantValue(frontend::ExprId oper
         return {};
     }
     const auto &op = current_module_->frontend->expressions()[operand.value - 1U];
-    if (op.kind != frontend::ExprKind::Name)
-        return {};
 
     // Imported enums resolve through the sema type table even when the
     // frontend declaration belongs to another module. Prefer that table here
@@ -33,6 +31,9 @@ memory::Optional<int64_t> HirLowerModern::enumVariantValue(frontend::ExprId oper
                 return et->discriminants[i];
         }
     }
+
+    if (op.kind != frontend::ExprKind::Name)
+        return {};
 
     const auto *resolved = findResolvedExpr(operand);
     if (resolved == nullptr || !resolved->declaration)
@@ -143,8 +144,10 @@ hir::HirExprId HirLowerModern::lowerField(const frontend::Expression &expr,
         }
     }
     // `Color.Green` resolves to an enum variant constant, not a struct field read.
-    if (const auto variant = enumVariantValue(expr.operands[0], expr.text))
-        return addExpr(hir::HirEnumValue{*variant, type});
+    if (const auto variant = enumVariantValue(expr.operands[0], expr.text)) {
+        const auto enum_type = lowerType(semaTypeOfExpr(expr.operands[0]));
+        return addExpr(hir::HirEnumValue{*variant, enum_type});
+    }
     auto object      = lowerExpr(expr.operands[0]);
     auto object_type = typeOfExpr(expr.operands[0]);
     if (object == hir::kInvalidHirExpr)

@@ -417,6 +417,10 @@ constexpr std::array<ExternEntry, 17> kValidatedExterns{{
 
 auto dispatchScalarExtern(RunState &state, std::string_view name, const ExternCall &args,
                           std::int64_t &result) -> bool {
+    if (name == "zith_environment_runtime_supported") {
+        result = 0;
+        return true;
+    }
     for (const auto &entry : kValidatedExterns) {
         if (entry.name == name)
             return entry.handler(state, args, result);

@@ -1331,19 +1331,19 @@ TypeId PerModuleSema::inferForIn(frontend::ExprId id) {
             active_loop_labels_.pop_back();
             return void_type;
         }
-        const TypeId lo = inferExpr(source_node->operands[0]);
-        const TypeId hi = inferExpr(source_node->operands[1]);
-        if (lo == error_type || hi == error_type) {
+        const TypeId bounds_type =
+            inferRangeBounds(source_node->operands[0], source_node->operands[1]);
+        if (bounds_type == error_type) {
             active_loop_labels_.pop_back();
             return void_type;
         }
-        if (!sameType(lo, hi) && !adaptNumericLiteral(source_node->operands[1], lo)) {
+        if (!bounds_type) {
             report(expr.span, "range iterator bounds must have the same type",
                    diagnostics::err::TypeMismatch);
             active_loop_labels_.pop_back();
             return void_type;
         }
-        const TypeId bound_resolved = resolve(type_table.stripQualifiers(lo));
+        const TypeId bound_resolved = resolve(type_table.stripQualifiers(bounds_type));
         if (type_table.integer(bound_resolved) == nullptr) {
             if (expr.forInBinding) {
                 setLocalType(expr.forInBinding, bound_resolved);

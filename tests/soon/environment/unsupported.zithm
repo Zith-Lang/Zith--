@@ -1,0 +1,22 @@
+import soon/environment as environment
+from soon/result
+from soon/memory/allocators/heap
+
+fn main(): i32 {
+    let allocator = HeapAllocator {};
+    let valueResult = environment.get(allocator, "ZITH_ENV_TEST_VALUE");
+    if (isOk(valueResult)) { return 1; }
+    let valueError = unwrapErr(valueResult);
+    if (valueError.kind != environment.EnvironmentErrorKind.Unsupported) { return 2; }
+
+    let nameResult = environment.programName();
+    if (isOk(nameResult)) { return 3; }
+    let nameError = unwrapErr(nameResult);
+    if (nameError.kind != environment.EnvironmentErrorKind.Unsupported) { return 4; }
+
+    let argsResult = environment.arguments();
+    if (isOk(argsResult)) { return 5; }
+    let argsError = unwrapErr(argsResult);
+    if (argsError.kind != environment.EnvironmentErrorKind.Unsupported) { return 6; }
+    return 0;
+}

@@ -1,0 +1,66 @@
+[1]
+task: soon-environment::process_context
+status: done
+desc: Implement read-only program-name and argument views over native POSIX process startup data.
+impl:
+  - Keep the designated source main parameterless.
+  - Add a codegen entry bridge only when the soon/environment runtime helpers are present.
+  - On native POSIX, receive argc and argv before invoking source main and retain a fixed descriptor table for the process lifetime.
+  - Keep all runtime helper declarations scalar or slice-shaped so VM v2 lowering does not use external globals.
+  - Return process-lifetime borrowed views. Do not add setters or implicit container growth.
+  - Extend tests/test-soon-modules.cpp to compile a language fixture and launch its executable with explicit argv and envp through a process API, not shell interpolation.
+  - Keep fixture sources under tests/soon/environment and stage scratch artifacts outside the repository.
+tests:
+  | id | dado | quando | então |
+  | E-P1 | argv[0] is a fixed noncanonical name and argv has ordered user arguments | run the native fixture | programName returns argv[0] and arguments returns only user arguments in order |
+  | E-P2 | argv contains empty and non-ASCII byte arguments | run the native fixture | each returned byte view preserves exact bytes, including the empty argument |
+  | E-P3 | argc is one and argv[0] exists | run the native fixture | arguments returns an empty outer view |
+  | E-P4 | VM v2 runs the same fixture | call programName and arguments | both calls return the Unsupported error |
+
+[2]
+task: soon-environment::environment_lookup
+status: done
+desc: Implement read-only environment lookup that returns absent as null and copies present values through the caller allocator.
+impl:
+  - Add stdlib/soon/environment.zithm using soon/result, soon/string, and soon/memory/allocators/allocator.
+  - Represent error kind and optional host code explicitly. Leave host code absent for getenv.
+  - Reject empty names and names containing '=' before calling getenv.
+  - Use getenv only on the supported native POSIX path and copy a present value through the supplied allocator.
+  - Add fixture coverage for present, absent, invalid, allocator failure, independent copy lifetime, and exactly-once deallocation.
+tests:
+  | id | dado | quando | então |
+  | E-G1 | a dedicated child variable has a byte value | call get with a tracking allocator | the result is Ok with an independently owned exact copy |
+  | E-G2 | a dedicated child variable is absent | call get | the result is Ok(null) |
+  | E-G3 | the name is empty or contains '=' | call get | the result is InvalidName and getenv is not needed |
+  | E-G4 | the tracking allocator fails its allocation | call get for a present value | the result is AllocationFailure and no allocation remains outstanding |
+  | E-G5 | a present value is returned and then destroyed | inspect allocator events | the copy is freed exactly once through the supplied allocator |
+
+[3]
+task: soon-environment::unsupported_backends
+status: done
+desc: Make VM v2 and the interpreter return the public Unsupported error without host access.
+impl:
+  - Add explicit false support responses for soon/environment runtime helper externs in VM v2 and the HIR interpreter.
+  - Ensure environment APIs check support before invoking getenv or process-data helpers.
+  - Keep the complete soon/environment fixture corpus runnable under VM v2 and assert Unsupported for every API.
+  - Preserve unrelated unknown-extern behavior and its existing diagnostics.
+tests:
+  | id | dado | quando | então |
+  | E-U1 | the VM v2 backend runs the environment corpus | call get, programName, and arguments | each returns the public Unsupported error and the corpus exits zero |
+  | E-U2 | the HIR interpreter runs the environment fixture | call an environment API | it returns the public Unsupported error without a missing-extern failure |
+
+[4]
+task: soon-environment::status_and_review
+status: planned
+desc: Align the accepted contract and implementation status with the verified implementation.
+impl:
+  - Update docs/plans/stdlib/soon-environment.md from drawing to implemented only after all contract tests pass.
+  - Update docs/impl-status.md with the actual target and backend limitations.
+  - Build the affected targets incrementally in the existing build directory and run focused tests after each slice.
+  - Run the complete CTest suite once after focused verification, then run git diff --check and review only this task's diff.
+  - Record successful verification through Sequenta verify and commit only this task's changes.
+tests:
+  | id | dado | quando | então |
+  | E-R1 | implementation and docs are complete | build affected targets and run focused tests | all environment contract tests pass |
+  | E-R2 | focused tests pass | run full CTest suite once | all registered tests pass or explicitly report unrelated existing failures |
+  | E-R3 | all edits are staged for review | inspect diff and run git diff --check | no unrelated user changes are included and diff check exits zero |

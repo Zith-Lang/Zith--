@@ -815,9 +815,65 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                 return value;
             } else if constexpr (std::is_same_v<T, hir::HirMakeSome>) {
                 return eval(node.value, frame, result);
-            } else if constexpr (std::is_same_v<T, hir::HirCast> ||
-                                 std::is_same_v<T, hir::HirUnionCast>) {
+            } else if constexpr (std::is_same_v<T, hir::HirCast>) {
                 return eval(node.value, frame, result);
+            } else if constexpr (std::is_same_v<T, hir::HirUnionCast>) {
+                auto value = eval(node.value, frame, result);
+                if (result.status != HirInterpStatus::Ok)
+                    return {};
+
+                const auto fromKind = types_.kindOf(node.from);
+                const auto toKind = types_.kindOf(node.to);
+                if (fromKind != types::TypeKind::Union && toKind == types::TypeKind::Union) {
+                    const auto object = addObject(node.to);
+                    if (object == kInvalidObject) {
+                        result.status = HirInterpStatus::InternalError;
+                        result.exitCode = 1;
+                        return {};
+                    }
+                    auto &fields = objects_[object].fields;
+                    fields.resize(2U);
+                    fields[0] = value;
+                    fields[1].kind = Value::Kind::Int;
+                    fields[1].i = static_cast<int64_t>(node.member_index);
+
+                    Value unionValue;
+                    unionValue.kind = Value::Kind::Aggregate;
+                    unionValue.object = object;
+                    return unionValue;
+                }
+                if (fromKind == types::TypeKind::Union && toKind != types::TypeKind::Union &&
+                    value.kind == Value::Kind::Aggregate && value.object < objects_.size()) {
+                    const auto &fields = objects_[value.object].fields;
+                    if (fields.size() < 2U || fields[0].kind == Value::Kind::Invalid) {
+                        result.status = HirInterpStatus::UnsupportedExpr;
+                        result.exitCode = 1;
+                        return {};
+                    }
+                    if (node.safety != hir::HirSafetyMode::Raw &&
+                        (fields[1].kind != Value::Kind::Int ||
+                         fields[1].i != static_cast<int64_t>(node.member_index))) {
+                        result.status = HirInterpStatus::UnsupportedExpr;
+                        result.exitCode = 1;
+                        result.message = "checked union cast selected the inactive member";
+                        return {};
+                    }
+                    return fields[0];
+                }
+                return value;
+            } else if constexpr (std::is_same_v<T, hir::HirUnionCheck>) {
+                const auto tag = eval(node.value, frame, result);
+                if (result.status != HirInterpStatus::Ok)
+                    return {};
+                if (tag.kind != Value::Kind::Int || node.member_index == ~0U) {
+                    result.status = HirInterpStatus::UnsupportedExpr;
+                    result.exitCode = 1;
+                    return {};
+                }
+                Value matches;
+                matches.kind = Value::Kind::Int;
+                matches.i = tag.i == static_cast<int64_t>(node.member_index);
+                return matches;
             } else if constexpr (std::is_same_v<T, hir::HirMakeSlice>) {
                 const auto source = eval(node.object, frame, result);
                 if (result.status != HirInterpStatus::Ok)
@@ -1289,6 +1345,10 @@ bool HirInterpreter::runExtern(const hir::HirFunction &fn, memory::DynArray<Valu
         return true;
     };
 
+    if (name == "zith_environment_runtime_supported") {
+        returnValue = makeInt(0);
+        return true;
+    }
     if (name == "puts" && !args.empty()) {
         const auto text = textOf(args[0]);
         if (!text.empty()) {

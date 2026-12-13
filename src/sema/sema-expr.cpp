@@ -550,6 +550,59 @@ static PipeUseRange branchPipeUses(PipeUseRange left, PipeUseRange right) {
     return {std::min(left.minimum, right.minimum), std::max(left.maximum, right.maximum)};
 }
 
+static void collectPipeConditionObservations(frontend::ExprId id,
+                                             const frontend::FrontendSnapshot &snapshot,
+                                             std::vector<uint32_t> &observed_uses,
+                                             bool observing_value = false) {
+    if (!id || id.value > snapshot.expressions().size())
+        return;
+    const auto &expr = snapshot.expressions()[id.value - 1U];
+    if (expr.kind == frontend::ExprKind::PipeCurrent) {
+        if (observing_value)
+            observed_uses.push_back(expr.id.value);
+        return;
+    }
+    if (expr.kind == frontend::ExprKind::FunctionLiteral)
+        return;
+
+    if (expr.kind == frontend::ExprKind::Call) {
+        // A by-value call still consumes a direct `it` argument. Built-in
+        // expressions inside an argument only inspect their operands.
+        for (size_t index = 1U; index < expr.operands.size(); ++index)
+            collectPipeConditionObservations(expr.operands[index], snapshot, observed_uses);
+        return;
+    }
+    if (expr.kind == frontend::ExprKind::If) {
+        if (!expr.operands.empty())
+            collectPipeConditionObservations(expr.operands[0], snapshot, observed_uses, true);
+        return;
+    }
+
+    switch (expr.kind) {
+    case frontend::ExprKind::Unary:
+        if (expr.text == "&")
+            return;
+        break;
+    case frontend::ExprKind::Binary:
+    case frontend::ExprKind::Field:
+    case frontend::ExprKind::Arrow:
+    case frontend::ExprKind::Index:
+    case frontend::ExprKind::OptionalProp:
+    case frontend::ExprKind::Cast:
+    case frontend::ExprKind::IsNull:
+    case frontend::ExprKind::IsType:
+    case frontend::ExprKind::SliceRange:
+    case frontend::ExprKind::Range:
+    case frontend::ExprKind::WhenGuard:
+        break;
+    default:
+        return;
+    }
+
+    for (const auto operand : expr.operands)
+        collectPipeConditionObservations(operand, snapshot, observed_uses, true);
+}
+
 static PipeUseRange pipeCurrentUses(frontend::ExprId id,
                                     const frontend::FrontendSnapshot &snapshot,
                                     const std::vector<uint32_t> &borrowed_uses) {
@@ -566,7 +619,10 @@ static PipeUseRange pipeCurrentUses(frontend::ExprId id,
         return {};
 
     if (expr.kind == frontend::ExprKind::If && expr.operands.size() >= 2U) {
-        PipeUseRange condition = pipeCurrentUses(expr.operands[0], snapshot, borrowed_uses);
+        std::vector<uint32_t> observed_uses = borrowed_uses;
+        collectPipeConditionObservations(expr.operands[0], snapshot, observed_uses, true);
+        PipeUseRange condition =
+            pipeCurrentUses(expr.operands[0], snapshot, observed_uses);
         const PipeUseRange then_branch =
             pipeCurrentUses(expr.operands[1], snapshot, borrowed_uses);
         PipeUseRange else_branch{};
@@ -574,8 +630,9 @@ static PipeUseRange pipeCurrentUses(frontend::ExprId id,
             else_branch = pipeCurrentUses(expr.operands[2], snapshot, borrowed_uses);
         } else if (expr.operands.size() >= 4U) {
             else_branch =
-                sequencePipeUses(pipeCurrentUses(expr.operands[2], snapshot, borrowed_uses),
-                                 pipeCurrentUses(expr.operands[3], snapshot, borrowed_uses));
+                sequencePipeUses(
+                    pipeCurrentUses(expr.operands[2], snapshot, borrowed_uses),
+                    pipeCurrentUses(expr.operands[3], snapshot, borrowed_uses));
         }
         return sequencePipeUses(condition, branchPipeUses(then_branch, else_branch));
     }
@@ -598,8 +655,10 @@ static PipeUseRange pipeCurrentUses(frontend::ExprId id,
                 condition_index < expr.conditions.size() ? expr.conditions[condition_index]
                                                          : frontend::ExprId{};
             if (condition) {
+                std::vector<uint32_t> observed_uses = borrowed_uses;
+                collectPipeConditionObservations(condition, snapshot, observed_uses, true);
                 tested_conditions = sequencePipeUses(
-                    tested_conditions, pipeCurrentUses(condition, snapshot, borrowed_uses));
+                    tested_conditions, pipeCurrentUses(condition, snapshot, observed_uses));
             } else {
                 has_default = true;
             }
@@ -616,12 +675,26 @@ static PipeUseRange pipeCurrentUses(frontend::ExprId id,
                                 branches);
     }
 
-    if (expr.kind == frontend::ExprKind::While || expr.kind == frontend::ExprKind::For ||
-        expr.kind == frontend::ExprKind::ForIn) {
+    if (expr.kind == frontend::ExprKind::ForIn && expr.operands.size() >= 2U) {
+        const PipeUseRange iterable_uses =
+            pipeCurrentUses(expr.operands[0], snapshot, borrowed_uses);
+        const PipeUseRange body_uses =
+            pipeCurrentUses(expr.operands[1], snapshot, borrowed_uses);
+        const PipeUseRange repeated_body =
+            body_uses.maximum == 0U
+                ? PipeUseRange{}
+                : PipeUseRange{0U, std::numeric_limits<size_t>::max()};
+        return sequencePipeUses(iterable_uses, repeated_body);
+    }
+
+    if (expr.kind == frontend::ExprKind::While || expr.kind == frontend::ExprKind::For) {
+        std::vector<uint32_t> observed_uses = borrowed_uses;
+        if (!expr.operands.empty())
+            collectPipeConditionObservations(expr.operands[0], snapshot, observed_uses, true);
         PipeUseRange loop_uses{};
         for (const auto operand : expr.operands)
-            loop_uses =
-                sequencePipeUses(loop_uses, pipeCurrentUses(operand, snapshot, borrowed_uses));
+            loop_uses = sequencePipeUses(
+                loop_uses, pipeCurrentUses(operand, snapshot, observed_uses));
         if (loop_uses.maximum != 0U)
             return {0U, std::numeric_limits<size_t>::max()};
         return loop_uses;
@@ -721,6 +794,12 @@ TypeId PerModuleSema::inferPipe(frontend::ExprId id) {
                diagnostics::err::UnsupportedSyntax);
         return error_type;
     }
+    const auto &stage = snapshot.expressions()[expr.operands[1].value - 1U];
+    if (stage.kind == frontend::ExprKind::While && !stage.isForSpelling) {
+        report(stage.span, "'while' is not supported as a pipeline stage",
+               diagnostics::err::UnsupportedSyntax);
+        return error_type;
+    }
     const auto current  = pipeCurrentType_;
     const bool was_observing = pipeObserving_;
     std::vector<uint32_t> borrowed_uses;
@@ -730,11 +809,8 @@ TypeId PerModuleSema::inferPipe(frontend::ExprId id) {
     // Validate a named stage (`left |> step: { ... }`, optionally marked) before
     // inferring it, so an invalid marker argument records its scaffolding for
     // skipping instead of producing cascading errors from the enter/leave calls.
-    if (expr.operands[1] && expr.operands[1].value <= snapshot.expressions().size()) {
-        const auto &stage = snapshot.expressions()[expr.operands[1].value - 1U];
-        if (stage.kind == frontend::ExprKind::Block && !stage.block_name.empty())
-            validateNamedBlock(stage, true);
-    }
+    if (stage.kind == frontend::ExprKind::Block && !stage.block_name.empty())
+        validateNamedBlock(stage, true);
 
     pipeCurrentType_         = source;
     pipeObserving_           = expr.kind == frontend::ExprKind::PipeDo;
@@ -800,17 +876,16 @@ TypeId PerModuleSema::inferContains(frontend::ExprId binary_id, frontend::ExprId
         if (rhs_node.kind == frontend::ExprKind::Range) {
             if (rhs_node.operands.size() != 2U)
                 return error_type;
-            const TypeId lo = inferExpr(rhs_node.operands[0]);
-            const TypeId hi = inferExpr(rhs_node.operands[1]);
-            if (lo == error_type || hi == error_type)
+            const TypeId bounds_type = inferRangeBounds(rhs_node.operands[0], rhs_node.operands[1]);
+            if (bounds_type == error_type)
                 return error_type;
-            if (!sameType(lo, hi) && !adaptNumericLiteral(rhs_node.operands[1], lo)) {
+            if (!bounds_type) {
                 report(span, "range bounds must have the same type",
                        diagnostics::err::TypeMismatch);
                 return error_type;
             }
             const TypeId value_type = inferExpr(value);
-            const TypeId bound      = resolve(type_table.stripQualifiers(lo));
+            const TypeId bound      = resolve(type_table.stripQualifiers(bounds_type));
             if (!sameType(value_type, bound) && !adaptNumericLiteral(value, bound)) {
                 report(span, "'in' value type does not match the range bound type",
                        diagnostics::err::TypeMismatch);

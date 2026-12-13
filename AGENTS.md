@@ -328,7 +328,15 @@ period) in `docs/writing-style.md` when writing or reviewing any of them.
 
 ### Sequenta
 
-Before starting any work that is a linear sequence of agent task steps, ask the user whether to use Sequenta. If the user approves, read `/home/diogo/.byteask/skills/sequentia/SKILL.md` and use `/home/diogo/.byteask/skills/sequentia/scripts/sequenta` for state transitions and verification. Do not create Sequenta module files or `.sequenta` state without user approval.
+Use Sequenta by default for bounded implementation work with ordered,
+dependent steps. Read `/home/diogo/.byteask/skills/sequentia/SKILL.md`, create
+the module cards beside the relevant plan, and use
+`/home/diogo/.byteask/skills/sequentia/scripts/sequenta` for orientation,
+checkpoints, and verification. Skip Sequenta for a single atomic edit or a
+question that does not request implementation. Follow
+`docs/agents/implementation-protocol.md` for the complete implementation
+sequence, including confirmed test seams, vertical TDD, verification, and
+review.
 
 ## Memory & Knowledge Management (memsearch)
 
