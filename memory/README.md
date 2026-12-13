@@ -75,6 +75,9 @@ contracts, decisions, and gotchas that are not discoverable from the source alon
 - [hir-lowering-call-targets.md](hir-lowering-call-targets.md): distinguish a
   resolved call target from receiver-call syntax when lowering explicit `self`
   parameters.
+- [pipeline-control-flow-stages.md](pipeline-control-flow-stages.md): pointer to
+  the control-stage contract, the `inferPipe` shadowing warning, and the
+  checkout's missing-stdlib limitation in `test-codegen`.
 - [release-install-layout.md](release-install-layout.md): stdlib discovery
   contract and installer fixes. Release audit snapshots live in
   `docs/plans/archive/release-*.old.md`.

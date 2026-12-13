@@ -1,6 +1,6 @@
 # Zith-- Control-Flow Pipeline Stages
 
-Status: accepted; implementation pending.
+Status: implemented.
 
 This spec defines how `if`, `when`/`match`, and `for` expressions behave as
 stages in `|>` and `also`. It records the contract accepted by
@@ -8,12 +8,12 @@ stages in `|>` and `also`. It records the contract accepted by
 
 ## Problem Statement
 
-Pipeline stages currently express transformations and effects through
-ordinary expressions. A branch or loop cannot directly select or compute the
-next chain value, so even local control flow may require an otherwise
-unnecessary helper function. Extending the stage position must preserve
-pipeline ownership, result typing, and the restriction against control flow
-escaping a stage.
+Before this extension, pipeline stages expressed transformations and effects
+through ordinary expressions only. A branch or loop could not directly select
+or compute the next chain value, so local control flow could require an
+otherwise unnecessary helper function. Extending the stage position had to
+preserve pipeline ownership, result typing, and the restriction against
+control flow escaping a stage.
 
 ## Solution
 
@@ -150,6 +150,27 @@ of how many times its body executes.
 
 ## Further Notes
 
-The accepted language decision is recorded in ADR-0070. This spec does not
-claim compiler support. Check `docs/impl-status.md` before relying on the
-syntax.
+The accepted language decision is recorded in ADR-0070. Current compiler
+support is recorded in `docs/impl-status.md`.
+
+## Implementation Protocol
+
+Keep this feature's decision record local in this spec and
+[ADR-0070](../adr/0070-control-flow-expressions-as-pipeline-stages.md). An
+external issue is not a prerequisite.
+
+For future changes to this contract:
+
+1. Record the accepted behavior here and in ADR-0070 before changing compiler
+   behavior. Keep open questions separate from requirements.
+2. Add sema/HIR tests for each accepted and rejected path, including ownership,
+   result typing, and stage-boundary transfers.
+3. Add runtime coverage when the change affects observable control flow or
+   source-value preservation.
+4. Implement against those tests and run the focused targets through the
+   existing CMake build and CTest registration.
+5. Update `docs/impl-status.md`, `docs/09-control-flow.md`, and
+   `docs/Zith--.md` only after the focused tests pass. Update
+   `docs/Zith---implementation.md` when implementation mechanics change.
+6. Review the full diff and `git diff --check`. Report unavailable
+   dependencies and unrun tests without changing unrelated fixtures.

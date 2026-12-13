@@ -3500,13 +3500,15 @@ void test_pipe_accepts_mutually_exclusive_consumption() {
 void test_pipe_if_condition_observes_before_branch_consumption() {
     Workspace workspace;
     workspace.writeFile("main.zithm", "fn consume(value: i32): i32 { value }\n"
-                                     "fn main(): i32 {\n"
-                                     "    10 |> if (it > 5 and it < 20) {\n"
-                                     "        consume(it)\n"
-                                     "    } else {\n"
-                                     "        consume(it)\n"
-                                     "    }\n"
-                                     "}\n");
+                                      "fn main(): i32 {\n"
+                                      "    10 |> if (it > 5 and it < 20) {\n"
+                                      "        let result = consume(it);\n"
+                                      "        result\n"
+                                      "    } else {\n"
+                                      "        let result = consume(it);\n"
+                                      "        result\n"
+                                      "    }\n"
+                                      "}\n");
 
     memory::Arena arena;
     Options options(arena);
@@ -3533,6 +3535,39 @@ void test_pipe_for_in_transfers_iterable_once() {
     CHECK(!session.hasErrors(), "for-in consumption is independent of body iteration count");
 }
 
+void test_pipe_three_clause_for_stages() {
+    Workspace workspace;
+    workspace.writeFile("main.zithm",
+                        "fn consume(value: i32): void {}\n"
+                        "fn observe(value: view i32): void {}\n"
+                        "fn identity(value: i32): i32 { value }\n"
+                        "fn main(): i32 {\n"
+                        "    10 |> for (consume(it), false, 0) {}\n"
+                        "    let result = 10 also for (observe(view it), false, 0) {}\n"
+                        "        also for (false) {}\n"
+                        "        also for { break; }\n"
+                        "        |> identity(it);\n"
+                        "    return result;\n"
+                        "}\n");
+
+    memory::Arena arena;
+    Options options(arena);
+    auto session = makeSession(workspace, arena, options, "main.zithm");
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "three-clause for stages lower in consuming and observing pipelines");
+    CHECK(!session.hasErrors(),
+          "three-clause for transfers once in |> and preserves it through also");
+}
+
+void test_pipe_three_clause_for_body_does_not_guarantee_consumption() {
+    checkPipeDiagnostic("fn consume(value: i32): void {}\n"
+                        "fn main(): i32 {\n"
+                        "    10 |> for (0, false, 0) { consume(it); }\n"
+                        "    0\n"
+                        "}\n",
+                        "pipeline stage must consume 'it' exactly once on every execution path");
+}
+
 void test_pipe_when_uses_current_as_subject() {
     Workspace workspace;
     workspace.writeFile("main.zithm", "fn main(): i32 {\n"
@@ -3549,7 +3584,132 @@ void test_pipe_when_uses_current_as_subject() {
 
 void test_pipe_rejects_while_control_stage() {
     checkPipeDiagnostic("fn main(): i32 { 10 also while (false) {} 0 }\n",
-                        "while is not supported as a pipeline stage");
+                        "'while' is not supported as a pipeline stage");
+}
+
+void test_pipe_if_requires_consumption_on_missing_else_path() {
+    checkPipeDiagnostic("fn consume(value: i32): i32 { value }\n"
+                        "fn main(): i32 {\n"
+                        "    10 |> if (true) {\n"
+                        "        let result = consume(it);\n"
+                        "        result\n"
+                        "    }\n"
+                        "}\n",
+                        "pipeline stage must consume 'it' exactly once on every execution path");
+}
+
+void test_pipe_loop_body_consumption_is_not_guaranteed() {
+    checkPipeDiagnostic("fn consume(value: i32): i32 { value }\n"
+                        "fn main(): i32 {\n"
+                        "    10 |> for (value in 0..2) {\n"
+                        "        let result = consume(it);\n"
+                        "        result\n"
+                        "    }\n"
+                        "    0\n"
+                        "}\n",
+                        "pipeline stage must consume 'it' exactly once on every execution path");
+}
+
+void test_pipe_for_void_result_is_not_preserved() {
+    Workspace workspace;
+    workspace.writeFile("main.zithm", "fn accept(value: i32): i32 { value }\n"
+                                      "fn main(): i32 {\n"
+                                      "    let values: [1]i32 = [1];\n"
+                                      "    values |> for (value in move it) {} |> accept(it)\n"
+                                      "}\n");
+
+    memory::Arena arena;
+    Options options(arena);
+    auto session = makeSession(workspace, arena, options, "main.zithm");
+    CHECK(!session.runTo(session::Stage::HirLowered),
+          "a void for-stage result is not implicitly replaced with the source value");
+    CHECK(session.hasErrors(), "a following stage is type-checked against void");
+    bool has_type_error = false;
+    for (const auto &diagnostic : session.diags().all()) {
+        if (diagnostic.message.find("argument") != std::string::npos ||
+            diagnostic.message.find("type") != std::string::npos) {
+            has_type_error = true;
+            break;
+        }
+    }
+    CHECK(has_type_error, "the following stage reports an ordinary type error");
+}
+
+void test_pipe_also_allows_loop_local_control_transfers() {
+    Workspace workspace;
+    workspace.writeFile("main.zithm", "fn main(): i32 {\n"
+                                      "    10 also for (value in 0..3) {\n"
+                                      "        if (value == 0) { continue; }\n"
+                                      "        break;\n"
+                                      "    }\n"
+                                      "    0\n"
+                                      "}\n");
+
+    memory::Arena arena;
+    Options options(arena);
+    auto session = makeSession(workspace, arena, options, "main.zithm");
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "break and continue may target loops declared inside an also stage");
+    CHECK(!session.hasErrors(), "stage-local loop control reports no diagnostics");
+}
+
+void test_pipe_rejects_loop_control_escaping_stage() {
+    checkPipeDiagnostic("fn main(): i32 {\n"
+                        "    for (true) {\n"
+                        "        10 also { break; }\n"
+                        "    }\n"
+                        "    0\n"
+                        "}\n",
+                        "'break' must target a loop declared inside the pipeline stage");
+}
+
+void test_pipe_rejects_continue_escaping_stage() {
+    checkPipeDiagnostic("fn main(): i32 {\n"
+                        "    for (true) {\n"
+                        "        10 also { continue; }\n"
+                        "    }\n"
+                        "    0\n"
+                        "}\n",
+                        "'continue' must target a loop declared inside the pipeline stage");
+}
+
+void test_pipe_rejects_return_escaping_stage() {
+    checkPipeDiagnostic("fn main(): i32 {\n"
+                        "    10 also { return 0; }\n"
+                        "    1\n"
+                        "}\n",
+                        "'return' cannot leave a pipeline stage");
+}
+
+void test_pipe_rejects_jump_escaping_stage() {
+    checkPipeDiagnostic("state Start(): i32 {\n"
+                        "    10 also { jump Done(); }\n"
+                        "    return 0;\n"
+                        "}\n"
+                        "state Done(): i32 { return 1; }\n"
+                        "fn main(): i32 { return dock Start(); }\n",
+                        "'jump' cannot leave a pipeline stage");
+}
+
+void test_pipe_inside_anonymous_function_is_independent() {
+    Workspace workspace;
+    workspace.writeFile("main.zithm",
+                        "fn main(): i32 {\n"
+                        "    10 also {\n"
+                        "        let add_one = fn (value: i32): i32 {\n"
+                        "            value |> if (it > 0) { it + 1 } else { it - 1 }\n"
+                        "        };\n"
+                        "        let result = add_one(2);\n"
+                        "    }\n"
+                        "    0\n"
+                        "}\n");
+
+    memory::Arena arena;
+    Options options(arena);
+    auto session = makeSession(workspace, arena, options, "main.zithm");
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "a control-flow pipeline inside an anonymous function is independent");
+    CHECK(!session.hasErrors(), "the anonymous function uses its own pipeline current value");
 }
 
 void test_pipe_rejects_short_circuit_consumption() {
@@ -3628,10 +3788,9 @@ void test_pipe_variadic_slice_current_lowers() {
 }
 
 void test_pipe_block_rejects_control_flow() {
-    checkPipeDiagnostic(
-        "fn addOne(x: i32): i32 { x + 1 }\n"
-        "fn main(): i32 { 10 also { return addOne(it); } }\n",
-        "'also { ... }' cannot transfer control out of the observing stage");
+    checkPipeDiagnostic("fn addOne(x: i32): i32 { x + 1 }\n"
+                        "fn main(): i32 { 10 also { return addOne(it); } }\n",
+                        "'return' cannot leave a pipeline stage");
 }
 
 void test_imported_bare_opaque_cross_module() {
@@ -3772,8 +3931,19 @@ static void test_hir_lower_modern() {
     test_pipe_accepts_mutually_exclusive_consumption();
     test_pipe_if_condition_observes_before_branch_consumption();
     test_pipe_for_in_transfers_iterable_once();
+    test_pipe_three_clause_for_stages();
+    test_pipe_three_clause_for_body_does_not_guarantee_consumption();
     test_pipe_when_uses_current_as_subject();
     test_pipe_rejects_while_control_stage();
+    test_pipe_if_requires_consumption_on_missing_else_path();
+    test_pipe_loop_body_consumption_is_not_guaranteed();
+    test_pipe_for_void_result_is_not_preserved();
+    test_pipe_also_allows_loop_local_control_transfers();
+    test_pipe_rejects_loop_control_escaping_stage();
+    test_pipe_rejects_continue_escaping_stage();
+    test_pipe_rejects_return_escaping_stage();
+    test_pipe_rejects_jump_escaping_stage();
+    test_pipe_inside_anonymous_function_is_independent();
     test_pipe_rejects_short_circuit_consumption();
     test_pipe_rejects_placeholder_outside_stage();
     test_pipe_also_requires_view_parameters();

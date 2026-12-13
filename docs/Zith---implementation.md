@@ -715,33 +715,36 @@ contexto `PipeCurrent` e rejeita `it` fora desse contexto. `|>` exige que `it`
 seja consumido exatamente uma vez em cada caminho. `also` aceita zero ou mais
 observações, mas cada argumento derivado de `it` tem de corresponder a um
 parâmetro read-only `view`; o empréstimo não pode escapar do stage. Ambos
-rejeitam pipelines aninhados no stage. Um bloco `also { ... }` não produz um
-valor. A regra aceite distingue saídas não locais (`return`, `jump`, e
-`break`/`continue` que saiam do stage), sempre rejeitadas, de
-`break`/`continue` dirigidos a loops declarados dentro do stage, que são
-permitidos. A implementação atual rejeita qualquer `return`/`break`/`continue`/
-`jump` num bloco `also` via `deferBodyHasControlFlow`; distinguir os
-`break`/`continue` locais ainda não está implementado.
+rejeitam pipelines aninhados no stage. Os estágios de controlo suportados são
+`if`, `when`/`match` e todas as formas existentes de `for`; `while` não é
+aceite como estágio. O contador de usos percorre os ramos alcançáveis de
+`if`/`when`, não conta observações condicionais como consumo e conta a
+transferência do iterável de `for-in` uma única vez. O resultado do estágio
+`|>` é o resultado normal da expressão de controlo, inclusive `void`.
+
+A validação de fronteira rejeita `return`, `jump` e `break`/`continue` que
+escapem do estágio. Para reconhecer transferências locais, acompanha os loops
+e labels declarados dentro do estágio. Funções anónimas interrompem essa
+análise e mantêm o contexto de pipeline independente. Um bloco `also` não
+produz valor e o resultado de um estágio de controlo `also` é descartado.
 O lowering `HirLowerModern::lowerPipe` materializa a source num slot, baixa o
 stage com `HirPipeCurrent` para esse slot e emite `HirPipe`. Um bloco `also`
-usa um cleanup stage sintetizado quando não produz valor, para que o efeito e
-a ordem continuem visíveis no HIR e no codegen; o codegen executa o stage e
-depois lê o slot para preservar o valor da chain.
+ou estágio de controlo sem expressão HIR de resultado usa um cleanup stage
+sintetizado, para que o efeito e a ordem continuem visíveis no HIR e no
+codegen; em `also`, o codegen executa o stage e depois lê o slot para preservar
+o valor da chain.
 
-O contador de usos trata sequências, ramos de `if`/`when`, curto-circuito
-booleano e loops. Funções anónimas isolam o contexto do pipeline exterior e
-podem conter um pipeline próprio. Como funções anónimas não capturam, não há
-regra especial para `it` em closures: o `it` de um pipeline interior nunca se
+O contador de usos também trata sequências, curto-circuito booleano e loops.
+Como funções anónimas não capturam, o `it` de um pipeline interior nunca se
 refere ao valor de um pipeline exterior.
 
-O design aceite em [ADR-0070](adr/0070-control-flow-expressions-as-pipeline-stages.md)
-estende a posição de stage a `if`, `when`/`match` e todas as formas de `for`,
-em `|>` e `also`. A inferência tem de preservar o resultado normal de cada
-expressão: `void` não mantém implicitamente o valor da chain. O consumo de
-`it` continua por caminho; leituras em condições compostas não contam como
-consumo, e um `for-in` consumidor transfere o iterable uma vez antes das
-iterações. A extensão mantém a rejeição de pipelines aninhados. O sema e o
-lowering ainda não aceitam este design de forma completa.
+O ADR-0070 regista a extensão implementada da posição de stage para `if`,
+`when`/`match` e todas as formas de `for`, em `|>` e `also`. O sema preserva o
+resultado normal de cada expressão, verifica consumo por caminho e separa
+observações nas condições da transferência do valor. O teste runtime focado
+em `tests/test-codegen.cpp` cobre os resultados de ramo, `when`, `for` e a
+preservação da source por `also`. `docs/impl-status.md` é a referência para o
+estado verificado.
 
 ## Expansão de Packs em Chamadas
 

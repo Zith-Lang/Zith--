@@ -147,11 +147,17 @@ An `also` block discards its final value: the chain keeps the source value.
 rejected; `break`/`continue` aimed at loops declared inside the stage are
 allowed.
 
-> **Accepted design, not implemented:** [ADR-0070](adr/0070-control-flow-expressions-as-pipeline-stages.md)
-> allows `if`, `when`/`match`, and all `for` forms as stages in both operators.
-> It preserves per-path consumption for `|>`, the source value for `also`, and
-> the ban on nested pipelines. Check [impl-status.md](impl-status.md) before
-> relying on this syntax.
+`if`, `when`/`match`, and every existing `for` form can also be pipeline
+stages. A consuming `|>` stage must consume `it` exactly once on every path.
+Conditions may observe it before the selected branch consumes it. A `for-in`
+stage consumes `it` when it transfers the iterable, independent of how often
+the body runs. The stage result follows the ordinary control-expression rules,
+so an effect-only `for` produces `void` rather than preserving the source.
+`also` discards that result and keeps the source value. `while` is not
+supported as a pipeline stage. Stages cannot contain nested pipelines, though
+an independent pipeline inside a non-capturing anonymous function is allowed.
+See [ADR-0070](adr/0070-control-flow-expressions-as-pipeline-stages.md) and
+[impl-status.md](impl-status.md).
 
 ### 9.4 `state` Functions & State Machines
 

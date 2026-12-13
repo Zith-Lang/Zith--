@@ -3361,6 +3361,42 @@ static void test_pipe_variadic_slice_runtime() {
     CHECK_EQ(r.exitCode, 60, "pipeline current is auto-collected into the variadic slice");
 }
 
+static void test_pipe_control_flow_stages_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm",
+            "fn consume(value: i32): void {}\n"
+            "fn observe(value: view i32): void {}\n"
+            "fn identity(value: i32): i32 { value }\n"
+            "fn main(): i32 {\n"
+            "    let branch = 5 |> if (it > 3) { it + 2 } else { it - 2 };\n"
+            "    let matched = branch |> match (it) { (7) 12, (_) 0 };\n"
+            "    var observed: i32 = 0;\n"
+            "    let original = 4 also if (it > 0) { observed = observed + 1; };\n"
+            "    let after_match = original also match (it) {\n"
+            "        (4) { observed = observed + 2; },\n"
+            "        (_) {}\n"
+            "    };\n"
+            "    let values: [3]i32 = [1, 2, 3];\n"
+            "    values also for (value in view it) { observed = observed + value; }\n"
+            "        also for (value in view it) { observed = observed + value; }\n"
+            "    let moved: [2]i32 = [5, 6];\n"
+            "    moved |> for (value in move it) { observed = observed + value; }\n"
+            "    10 |> for (consume(it), false, 0) {}\n"
+            "    let loop_source = 10 also for (observe(view it), false, 0) {}\n"
+            "        also for (false) {}\n"
+            "        also for { break; }\n"
+            "        |> identity(it);\n"
+            "    if (observed != 26) { return 1; }\n"
+            "    if (after_match != 4) { return 2; }\n"
+            "    if (loop_source != 10) { return 3; }\n"
+            "    return matched;\n"
+            "}\n");
+
+    const auto r = t.run();
+    CHECK(r.ok, "if, when, and for control stages compile, link, and execute");
+    CHECK_EQ(r.exitCode, 12, "branch result and also source preservation are observed");
+}
+
 static void test_variadic_slice_explicit_vs_auto_runtime() {
     ModernFileCodegenTest t;
     t.write("main.zithm", "extern fn make_values(): []i32\n"
@@ -5593,6 +5629,8 @@ static void test_codegen() {
     test_generic_method_pack_spread_runtime();
     printf("Running test_pipe_variadic_slice_runtime\n");
     test_pipe_variadic_slice_runtime();
+    printf("Running test_pipe_control_flow_stages_runtime\n");
+    test_pipe_control_flow_stages_runtime();
     printf("Running test_variadic_slice_explicit_vs_auto_runtime\n");
     test_variadic_slice_explicit_vs_auto_runtime();
     printf("Running test_variadic_slice_method_runtime\n");

@@ -1,14 +1,14 @@
 # Control-Flow Expressions as Pipeline Stages
 
-Status: accepted design, implementation pending.
+Status: accepted and implemented.
 
 ## Context
 
-Pipeline stages currently express transformations and effects through ordinary
-expressions. Control-flow constructs such as `if`, `when`, and `for` can produce
-useful values or effects, but the compiler does not yet define them as pipeline
-stages. Requiring an extra function solely to host a branch or loop makes
-one-line and local pipeline code unnecessarily indirect.
+Before this extension, pipeline stages expressed transformations and effects
+through ordinary expressions. Control-flow constructs such as `if`, `when`,
+and `for` could produce useful values or effects, but were not valid as
+pipeline stages. Requiring an extra function solely to host a branch or loop
+made one-line and local pipeline code unnecessarily indirect.
 
 The existing ownership contract still applies: `|>` transfers `it` exactly
 once on every execution path, while `also` observes it without changing the
@@ -79,6 +79,8 @@ observing loop leaves the chain value available to later stages.
   including short-circuit conditions and loop bodies.
 - `for-in` consumption is determined by transfer of the iterable, not by the
   number of loop iterations.
-- This decision does not claim compiler support. `docs/impl-status.md` tracks
-  the implementation gap, and the operational language contract changes only
-  after implementation and verification.
+- The compiler implements the stage rules in sema and HIR lowering, with
+  runtime coverage in `tests/test-codegen.cpp`. `docs/impl-status.md` records
+  the current verified support.
+- The spec and ADR are the local decision record. Creating an external issue is
+  not required to preserve or implement this design.

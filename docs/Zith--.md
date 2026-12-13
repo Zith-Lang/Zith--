@@ -422,6 +422,23 @@ packs. O desenho `Ts...` e `...Ts` pertence à linguagem Zith e é uma funcional
 separada. A expansão de valores está definida em
 [ADR-0061](adr/0061-zith-minusminus-pack-spread.md).
 
+### Estágios de Controlo em Pipelines
+
+`if`, `when`/`match` e todas as formas existentes de `for` podem ser usadas
+como estágio de `|>` ou `also`. `while` não pode ser usado como estágio.
+Em `|>`, cada caminho consome `it` exatamente uma vez e o resultado normal da
+expressão de controlo passa a ser o valor da cadeia. Um resultado `void`
+continua `void`. Condições podem observar `it` antes de o ramo selecionado o
+consumir. Num `for-in`, a transferência de `it` como iterável conta uma vez,
+independentemente das iterações do corpo.
+
+`also` mantém o valor de origem e descarta o resultado da expressão de
+controlo. `return`, `jump` e `break`/`continue` que saiam do estágio são
+rejeitados. `break`/`continue` dirigidos a loops declarados dentro do estágio
+são permitidos. Os estágios não podem conter pipelines aninhados, mas uma
+função anónima não capturante pode declarar um pipeline independente.
+Ver [ADR-0070](adr/0070-control-flow-expressions-as-pipeline-stages.md).
+
 ## Inferência genérica com `?T`
 
 Um parâmetro que declara um optional com um tipo genérico participa nas coerções opcionais
@@ -1381,6 +1398,8 @@ a fazer parte do contrato de Zith-- depois de implementada e verificada no pipel
 - `when`/`match`, `for`, `state`/`dock`/`jump`, pipelines `|>`/`also` com `it`
   explícito, slices, arrays, opcionais, pointers e o protocolo de iterador
   canonico `next(self): ?T` (`??T` para elementos opcionais).
+- `if`, `when`/`match` e `for` como estágios de pipeline, com consumo de `it`
+  verificado por caminho e resultado normal da expressão de controlo.
 - Funções não-void não podem cair sem valor. Um corpo só termina implicitamente quando um valor
   final tem o tipo certo ou todos os caminhos terminam (`return`, `jump`, `if`/`else` completo,
   `when` com default ou loop infinito sem `break` directo).
@@ -1447,7 +1466,8 @@ no ADR-0061. Ainda não definem uma ordem de implementação nem alteram o contr
 descrito neste documento. A limpeza automática por `drop` foi rejeitada para
 Zith--. A limpeza continua explícita. O ADR-0070 regista a decisão aceite de
 permitir `if`, `when`/`match` e `for` como estágios de pipeline. Essa extensão
-ainda não faz parte do contrato operacional até ser implementada e verificada.
+foi implementada e verificada, e faz parte do contrato operacional descrito
+neste documento e em [impl-status.md](impl-status.md).
 
 ### Fora do núcleo até prova em contrário
 

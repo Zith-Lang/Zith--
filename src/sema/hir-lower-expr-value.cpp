@@ -469,14 +469,21 @@ hir::HirExprId HirLowerModern::lowerPipe(const frontend::Expression &expr,
     const auto stage     = lowerExpr(expr.operands[1]);
     pipe_current_slot_   = saved_slot;
     auto effective_stage = stage;
-    if (effective_stage == hir::kInvalidHirExpr && expr.kind == frontend::ExprKind::PipeDo &&
+    if (effective_stage == hir::kInvalidHirExpr &&
         expr.operands[1].value <= current_module_->frontend->expressions().size()) {
         const auto &stage_expr =
             current_module_->frontend->expressions()[expr.operands[1].value - 1U];
-        if (stage_expr.kind == frontend::ExprKind::Block) {
-            // A `do { ... }` effect stage has no value; keep an empty cleanup
-            // node so ordering stays visible in HIR and codegen still reloads
-            // the pipeline slot.
+        const bool is_control_stage =
+            stage_expr.kind == frontend::ExprKind::Block ||
+            stage_expr.kind == frontend::ExprKind::If ||
+            stage_expr.kind == frontend::ExprKind::When ||
+            stage_expr.kind == frontend::ExprKind::While ||
+            stage_expr.kind == frontend::ExprKind::For ||
+            stage_expr.kind == frontend::ExprKind::ForIn;
+        if (is_control_stage && typeOfExpr(expr.operands[1]) == types::kVoidType) {
+            // Control-flow lowering emits its CFG directly and may have no
+            // value expression. Keep a marker so the pipe still has a stage
+            // node and `also` can reload the source value afterward.
             hir::HirCleanup cleanup(arena_);
             effective_stage = addExpr(std::move(cleanup));
         }

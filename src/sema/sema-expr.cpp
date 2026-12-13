@@ -743,6 +743,98 @@ static bool containsNestedPipe(frontend::ExprId id,
     return false;
 }
 
+enum class PipeControlTransfer : uint8_t { None, Return, Jump, Break, Continue };
+
+struct PipeControlViolation {
+    PipeControlTransfer transfer = PipeControlTransfer::None;
+    frontend::TextSpan span;
+};
+
+static bool findEscapingPipeControl(frontend::ExprId id,
+                                    const frontend::FrontendSnapshot &snapshot,
+                                    std::vector<std::string_view> &local_loop_labels,
+                                    PipeControlViolation &violation) {
+    if (!id || id.value > snapshot.expressions().size())
+        return false;
+    const auto &expr = snapshot.expressions()[id.value - 1U];
+    if (expr.kind == frontend::ExprKind::FunctionLiteral)
+        return false;
+    if (expr.kind == frontend::ExprKind::Return) {
+        violation = {PipeControlTransfer::Return, expr.span};
+        return true;
+    }
+
+    const bool is_loop = expr.kind == frontend::ExprKind::While ||
+                         expr.kind == frontend::ExprKind::For ||
+                         expr.kind == frontend::ExprKind::ForIn;
+    if (is_loop)
+        local_loop_labels.push_back(expr.label);
+
+    for (const auto operand : expr.operands) {
+        if (findEscapingPipeControl(operand, snapshot, local_loop_labels, violation)) {
+            if (is_loop)
+                local_loop_labels.pop_back();
+            return true;
+        }
+    }
+    for (const auto stmt_id : expr.statements) {
+        if (!stmt_id || stmt_id.value > snapshot.statements().size())
+            continue;
+        const auto &stmt = snapshot.statements()[stmt_id.value - 1U];
+        switch (stmt.kind) {
+        case frontend::StmtKind::Return:
+            violation = {PipeControlTransfer::Return, stmt.span};
+            break;
+        case frontend::StmtKind::Jump:
+            violation = {PipeControlTransfer::Jump, stmt.span};
+            break;
+        case frontend::StmtKind::Break:
+        case frontend::StmtKind::Continue: {
+            const bool targets_local_loop =
+                stmt.label.empty()
+                    ? !local_loop_labels.empty()
+                    : std::find(local_loop_labels.begin(), local_loop_labels.end(), stmt.label) !=
+                          local_loop_labels.end();
+            if (!targets_local_loop) {
+                violation = {stmt.kind == frontend::StmtKind::Break
+                                 ? PipeControlTransfer::Break
+                                 : PipeControlTransfer::Continue,
+                             stmt.span};
+                break;
+            }
+            continue;
+        }
+        default:
+            break;
+        }
+        if (violation.transfer != PipeControlTransfer::None) {
+            if (is_loop)
+                local_loop_labels.pop_back();
+            return true;
+        }
+
+        if (findEscapingPipeControl(stmt.expression, snapshot, local_loop_labels, violation) ||
+            (stmt.kind == frontend::StmtKind::Binding &&
+             findEscapingPipeControl(stmt.binding.initializer, snapshot, local_loop_labels,
+                                     violation))) {
+            if (is_loop)
+                local_loop_labels.pop_back();
+            return true;
+        }
+        for (const auto argument : stmt.arguments) {
+            if (findEscapingPipeControl(argument, snapshot, local_loop_labels, violation)) {
+                if (is_loop)
+                    local_loop_labels.pop_back();
+                return true;
+            }
+        }
+    }
+
+    if (is_loop)
+        local_loop_labels.pop_back();
+    return false;
+}
+
 bool PerModuleSema::containsPipeCurrent(frontend::ExprId id) const noexcept {
     if (!id || id.value > snapshot.expressions().size())
         return false;
@@ -800,6 +892,30 @@ TypeId PerModuleSema::inferPipe(frontend::ExprId id) {
                diagnostics::err::UnsupportedSyntax);
         return error_type;
     }
+    PipeControlViolation control_violation;
+    std::vector<std::string_view> local_loop_labels;
+    if (findEscapingPipeControl(expr.operands[1], snapshot, local_loop_labels,
+                                control_violation)) {
+        const char *message = nullptr;
+        switch (control_violation.transfer) {
+        case PipeControlTransfer::Return:
+            message = "'return' cannot leave a pipeline stage";
+            break;
+        case PipeControlTransfer::Jump:
+            message = "'jump' cannot leave a pipeline stage";
+            break;
+        case PipeControlTransfer::Break:
+            message = "'break' must target a loop declared inside the pipeline stage";
+            break;
+        case PipeControlTransfer::Continue:
+            message = "'continue' must target a loop declared inside the pipeline stage";
+            break;
+        case PipeControlTransfer::None:
+            break;
+        }
+        if (message != nullptr)
+            report(control_violation.span, message, diagnostics::err::UnsupportedSyntax);
+    }
     const auto current  = pipeCurrentType_;
     const bool was_observing = pipeObserving_;
     std::vector<uint32_t> borrowed_uses;
@@ -844,12 +960,6 @@ TypeId PerModuleSema::inferPipe(frontend::ExprId id) {
         return error_type;
     }
     if (expr.kind == frontend::ExprKind::PipeDo) {
-        const auto &stage = snapshot.expressions()[expr.operands[1].value - 1U];
-        if (stage.kind == frontend::ExprKind::Block && deferBodyHasControlFlow(expr.operands[1])) {
-            report(stage.span,
-                   "'also { ... }' cannot transfer control out of the observing stage",
-                   diagnostics::err::UnsupportedSyntax);
-        }
         return source;
     }
     return stage_type;
