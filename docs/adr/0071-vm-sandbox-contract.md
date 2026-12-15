@@ -1,6 +1,8 @@
 # VM sandbox contract
 
-Status: proposed, pending owner approval.
+Status: accepted.
+
+Accepted by the owner on 2026-12-15.
 
 ## Context
 
