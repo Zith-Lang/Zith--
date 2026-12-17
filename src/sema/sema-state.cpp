@@ -47,11 +47,12 @@ void PerModuleSema::inferDockCall(frontend::ExprId id) {
         const auto *resolved                = findResolvedExpr(expr.operands[0]);
         const frontend::Declaration *target = nullptr;
         TypeId target_type                  = kInvalidTypeId;
-        if (resolved != nullptr) {
-            target = findDeclarationForResolved(*this, *resolved);
-        }
         if (resolved != nullptr)
-            target_type = typeOfResolvedName(expr.operands[0]);
+            target = findDeclarationForResolved(*this, *resolved);
+        // DockCall inference runs before ordinary expression traversal reaches
+        // its operands, so explicitly infer computed targets such as indexing.
+        target_type = resolved != nullptr ? typeOfResolvedName(expr.operands[0])
+                                          : inferExpr(expr.operands[0]);
         // `dock S(args)` may target either a direct `state` declaration or a
         // value whose type is `state(params): ret`.
         const bool direct_state = target != nullptr &&
@@ -173,24 +174,36 @@ void PerModuleSema::inferJump(const frontend::Statement &stmt) {
     const frontend::Declaration *target = nullptr;
     if (resolved != nullptr)
         target = findDeclarationForResolved(*this, *resolved);
-    if (target == nullptr) {
+    const bool indirect = stmt.label.empty();
+    if (indirect) {
+        const TypeId indirect_type = inferExpr(stmt.expression);
+        if (type_table.kindOf(resolve(type_table.stripQualifiers(indirect_type))) !=
+            TypeKind::State) {
+            report(stmt.span, "jump target expression must have a state function type",
+                   diagnostics::err::UnsupportedSyntax);
+            return;
+        }
+    } else if (target == nullptr) {
         report(stmt.span, "jump target must be a state function: '" + stmt.label + "'",
                diagnostics::err::UndefinedIdent);
         return;
     }
-    if (target->functionKind != frontend::FunctionKind::State) {
+    if (target != nullptr && target->functionKind != frontend::FunctionKind::State) {
         report(stmt.span, "jump target must be a state function",
                diagnostics::err::UnsupportedSyntax);
         return;
     }
-    const uint32_t target_machine = stateMachineIdFor(*target);
-    if (target_machine != currentStateMachineId_) {
-        report(stmt.span, "jump target must be in the same state machine",
-               diagnostics::err::UnsupportedSyntax);
-        return;
+    if (target != nullptr) {
+        const uint32_t target_machine = stateMachineIdFor(*target);
+        if (target_machine != currentStateMachineId_) {
+            report(stmt.span, "jump target must be in the same state machine",
+                   diagnostics::err::UnsupportedSyntax);
+            return;
+        }
     }
-    const TypeId target_type = typeOfResolvedBinding(*resolved);
-    const auto *fn           = type_table.function(target_type);
+    const TypeId target_type =
+        resolved != nullptr ? typeOfResolvedBinding(*resolved) : typeOfExpr(stmt.expression);
+    const auto *fn = type_table.function(target_type);
     if (fn == nullptr)
         return;
     const bool target_is_slice =
@@ -211,19 +224,18 @@ void PerModuleSema::inferJump(const frontend::Statement &stmt) {
                diagnostics::err::NoMatchingFn);
         return;
     }
-    const size_t provided_args = expanded.values.size();
-    const bool explicit_slice = slice_info.count != 0U;
+    const size_t provided_args  = expanded.values.size();
+    const bool explicit_slice   = slice_info.count != 0U;
     const size_t fixed_provided = explicit_slice ? provided_args - 1U : provided_args;
     const bool defaults_cover =
-        fixed_provided < (target_is_slice ? slice_index : fn->params.size()) &&
+        target != nullptr && fixed_provided < (target_is_slice ? slice_index : fn->params.size()) &&
         missingArgsHaveDefaults(*target, fixed_provided, 0U, slice_index);
     if (!target_is_slice && provided_args != fn->params.size() && !defaults_cover) {
         report(stmt.span, "state transition arity mismatch", diagnostics::err::NoMatchingFn);
         return;
     }
-    const VariadicCallPlan plan =
-        makeVariadicCallPlan(stmt.span, stmt.arguments, fn, target_is_slice, slice_index,
-                             slice_info.marks, false);
+    const VariadicCallPlan plan = makeVariadicCallPlan(
+        stmt.span, stmt.arguments, fn, target_is_slice, slice_index, slice_info.marks, false);
     const bool auto_collected = plan.autoCollectTail;
     typed_map.variadicStmtPlans.insert(stmt.id.value, plan);
     typed_map.expandedStmtArguments.insert(stmt.id.value, expanded.values);
@@ -239,9 +251,9 @@ void PerModuleSema::inferJump(const frontend::Statement &stmt) {
         report(stmt.span, "state transition arity mismatch", diagnostics::err::NoMatchingFn);
         return;
     }
-    const size_t checked_params =
-        target_is_slice ? (plan.explicitSliceArg ? slice_index + 1U : slice_index)
-                        : fn->params.size();
+    const size_t checked_params = target_is_slice
+                                      ? (plan.explicitSliceArg ? slice_index + 1U : slice_index)
+                                      : fn->params.size();
     std::vector<std::pair<frontend::ExprId, types::OwnershipKind>> seen_roots;
     for (size_t index = 0; index < checked_params; ++index) {
         if (index < expanded.values.size()) {

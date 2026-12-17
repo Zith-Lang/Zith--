@@ -128,25 +128,37 @@ ExprId AstLowerer::parsePrimary() {
     if (punctuation(index_, '{'))
         return parseBlock();
 
-    // `dock State(args)` is a primary call expression whose result is the
-    // state machine's eventual return value.
+    // `dock target(args)` evaluates a state target expression, including a
+    // state value loaded from an array/table by index.
     if (isKeywordToken("dock")) {
         const uint32_t dock_start = index_++;
         Expression dock;
         dock.kind  = ExprKind::DockCall;
         dock.scope = current_scope_;
-        if (index_ < token_count_ && (snapshot_.tokens_[index_].kind == TokenKind::Identifier ||
-                                      snapshot_.tokens_[index_].kind == TokenKind::Keyword)) {
-            Expression callee;
-            callee.kind  = ExprKind::Name;
-            callee.scope = current_scope_;
-            callee.text  = std::string(text(index_));
-            callee.span  = tokenSpan(index_);
-            dock.operands.push_back(addExpression(std::move(callee)));
+        if (punctuation(index_, '(')) {
             ++index_;
+            const ExprId target_id = parseExpression();
+            if (punctuation(index_, ')'))
+                ++index_;
+            else
+                snapshot_.diagnostics_.push_back(
+                    {range(dock_start, index_), "expected ')' after dock target"});
+            dock.operands.push_back(target_id);
+        } else if (index_ < token_count_ &&
+                   (snapshot_.tokens_[index_].kind == TokenKind::Identifier ||
+                    snapshot_.tokens_[index_].kind == TokenKind::Keyword)) {
+            const uint32_t target_start = index_;
+            Expression target;
+            target.kind  = ExprKind::Name;
+            target.scope = current_scope_;
+            target.text  = std::string(text(index_));
+            target.span  = tokenSpan(index_++);
+            const ExprId target_id =
+                parsePostfix(addExpression(std::move(target)), target_start, true);
+            dock.operands.push_back(target_id);
         } else {
             snapshot_.diagnostics_.push_back({range(dock_start, index_),
-                                              "dock syntax is 'dock State(args)'", false,
+                                              "dock syntax is 'dock target(args)'", false,
                                               diagnostics::err::UnsupportedSyntax});
         }
         if (punctuation(index_, '(')) {
@@ -155,7 +167,7 @@ ExprId AstLowerer::parsePrimary() {
                               diagnostics::err::ExpectedExpr, dock_start, true);
         } else if (!punctuation(index_, ';') && !punctuation(index_, '}')) {
             snapshot_.diagnostics_.push_back({range(dock_start, index_),
-                                              "dock syntax is 'dock State(args)'", false,
+                                              "dock syntax is 'dock target(args)'", false,
                                               diagnostics::err::UnsupportedSyntax});
             while (index_ < token_count_ && !punctuation(index_, ';') && !punctuation(index_, '}'))
                 ++index_;
@@ -482,13 +494,13 @@ ExprId AstLowerer::parseAttributeValue() {
     return parsePostfix(primary, start);
 }
 
-ExprId AstLowerer::parsePostfix(ExprId result, uint32_t start) {
-    while (punctuation(index_, '(') || punctuation(index_, '[') || punctuation(index_, '.') ||
-           isOperatorToken("->") || isKeywordToken("as") || isGenericApplication()) {
+ExprId AstLowerer::parsePostfix(ExprId result, uint32_t start, bool stop_before_call) {
+    while ((!stop_before_call && punctuation(index_, '(')) || punctuation(index_, '[') ||
+           punctuation(index_, '.') || isOperatorToken("->") || isKeywordToken("as") ||
+           isGenericApplication()) {
         // Dot field access: expr.field
         if (punctuation(index_, '.')) {
-            if (snapshot_.tokens_[index_ + 1U].kind == TokenKind::Dots &&
-                text(index_ + 1U) == "..")
+            if (snapshot_.tokens_[index_ + 1U].kind == TokenKind::Dots && text(index_ + 1U) == "..")
                 break; // leave `lo..hi` for the when-case range pattern
             ++index_;
             if (index_ < token_count_ && (snapshot_.tokens_[index_].kind == TokenKind::Identifier ||

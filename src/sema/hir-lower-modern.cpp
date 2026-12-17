@@ -80,7 +80,7 @@ bool HirLowerModern::run() {
     // so every concrete callee a generic body needs already exists.
     if (auto *instantiations = sema_.instantiations(); instantiations != nullptr)
         instantiations->concretizeNestedInstances();
-    if (!predeclareGlobalConsts() || !predeclareFunctions() || !lowerFunctionBodies() ||
+    if (!predeclareFunctions() || !predeclareGlobalConsts() || !lowerFunctionBodies() ||
         !buildTestDriver() || diags_.hasErrors())
         return false;
     // Assign the project-local opaque tags in one canonical-order batch now that

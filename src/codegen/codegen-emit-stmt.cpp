@@ -35,6 +35,39 @@ llvm::Value *CodeGenEmit::emitBody(const hir::HirFunction &fn, const hir::HirMod
 
 llvm::Value *CodeGenEmit::emitStateTailCall(const hir::HirStateTailCall &tail,
                                             const hir::HirModule &mod) {
+    if (tail.call.resolved_fn == hir::kInvalidHirFunction &&
+        tail.call.callee != hir::kInvalidHirExpr) {
+        const auto *lowered = std::get_if<types::TypeFn>(&types_.lookup(tail.call.fn_type));
+        if (lowered == nullptr)
+            return nullptr;
+        llvm::SmallVector<llvm::Type *, 8> param_types;
+        for (size_t index = 0; index < lowered->param_count; ++index)
+            param_types.push_back(typeGen_.lower(lowered->params[index]));
+        auto *fn_type = llvm::FunctionType::get(typeGen_.lower(lowered->ret), param_types, false);
+        llvm::SmallVector<llvm::Value *, 8> args;
+        for (const auto arg_id : tail.call.args) {
+            auto *value = emitExpr(arg_id, mod);
+            if (value == nullptr)
+                return nullptr;
+            args.push_back(value);
+        }
+        auto *callee     = emitExpr(tail.call.callee, mod);
+        auto *block      = builder_.GetInsertBlock();
+        auto *current_fn = block != nullptr ? block->getParent() : nullptr;
+        if (callee == nullptr || current_fn == nullptr || args.size() != param_types.size() ||
+            fn_type->getReturnType() != current_fn->getReturnType())
+            return nullptr;
+        auto *pointer_type = llvm::PointerType::get(builder_.getContext(),
+                                                    callee->getType()->getPointerAddressSpace());
+        if (callee->getType() != pointer_type)
+            callee = builder_.CreateBitCast(callee, pointer_type);
+        auto *call = builder_.CreateCall(fn_type, callee, args);
+        call->setCallingConv(llvm::CallingConv::Tail);
+        call->setTailCallKind(llvm::CallInst::TCK_MustTail);
+        if (fn_type->getReturnType()->isVoidTy())
+            return builder_.CreateRetVoid();
+        return builder_.CreateRet(call);
+    }
     if (tail.call.resolved_fn == hir::kInvalidHirFunction ||
         tail.call.callee != hir::kInvalidHirExpr)
         return nullptr;

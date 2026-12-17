@@ -116,7 +116,7 @@ private:
     [[nodiscard]] bool isRangeDotAt(uint32_t offset) const noexcept;
     [[nodiscard]] bool isRangeOpenAt(uint32_t offset) const noexcept;
     [[nodiscard]] ExprId parseAttributeValue();
-    [[nodiscard]] ExprId parsePostfix(ExprId result, uint32_t start);
+    [[nodiscard]] ExprId parsePostfix(ExprId result, uint32_t start, bool stop_before_call = false);
 
     static constexpr const char *kIntrinsicNames[] = {
         "offsetOf",  "alignOf",  "sizeOf",        "fields",      "hasTrait",    "struct",

@@ -1278,13 +1278,21 @@ std::vector<StmtId> AstLowerer::parseStatements() {
     } else if (word == "jump") {
         statement.kind = StmtKind::Jump;
         ++index_;
-        if (index_ < token_count_ && snapshot_.tokens_[index_].kind == TokenKind::Identifier) {
-            statement.label = std::string(text(index_));
-            ++index_;
-        } else {
-            snapshot_.diagnostics_.push_back({range(start, index_), "expected a jump target name"});
+        const ExprId call_id = parseExpression();
+        if (call_id && call_id.value <= snapshot_.expressions_.size()) {
+            const auto &call = snapshot_.expressions_[call_id.value - 1U];
+            if (call.kind == ExprKind::Call && !call.operands.empty()) {
+                statement.expression = call.operands.front();
+                statement.arguments.assign(call.operands.begin() + 1, call.operands.end());
+                statement.argumentIsSpread = call.argIsSpread;
+                const auto &target = snapshot_.expressions_[statement.expression.value - 1U];
+                if (target.kind == ExprKind::Name)
+                    statement.label = target.text;
+            } else {
+                snapshot_.diagnostics_.push_back(
+                    {range(start, index_), "expected a jump target followed by arguments"});
+            }
         }
-        parseArgumentList(statement.arguments, statement.argumentIsSpread);
     } else if (word == "use") {
         // `use` statements select from a context; not implemented yet.
         snapshot_.diagnostics_.push_back({range(start, index_),

@@ -2938,6 +2938,19 @@ static void test_const_global_array_of_string_pointers() {
     CHECK_EQ(r.exitCode, 0, "Unused const string-pointer array does not affect execution");
 }
 
+static void test_const_global_array_of_states() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "state Add(value: i32): i32 { return value + 1; }\n"
+                         "state Sub(value: i32): i32 { return value - 1; }\n"
+                         "const handles = [Add, Sub];\n"
+                         "fn main(): i32 { return dock (raw handles[1])(42); }\n");
+
+    const auto r = t.run();
+    CHECK(r.usedModern, "Const state table uses the modern frontend pipeline");
+    CHECK(r.ok, "Const global array of states compiles and executes");
+    CHECK_EQ(r.exitCode, 41, "Indexed state value from const global dispatches correctly");
+}
+
 static void test_modern_file_import_codegen_executes() {
     ModernFileCodegenTest t;
     t.write("math.zithm", "pub fn add(a: i32, b: i32): i32 { a + b }\n");
@@ -3260,6 +3273,40 @@ static void test_state_value_dock_runtime() {
     auto r = t.run();
     CHECK(r.ok, "a state value compiles, links and docks with tailcc");
     CHECK_EQ(r.exitCode, 42, "dock through a state value returns the machine result");
+}
+
+static void test_dock_indexed_state_value_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "state Add(v: i32): i32 { return v + 1; }\n"
+                          "state Sub(v: i32): i32 { return v - 1; }\n"
+                          "fn main(): i32 {\n"
+                          "    let handlers: [2]state(i32): i32 = [Add, Sub];\n"
+                          "    return dock (raw handlers[1])(42);\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(r.ok, "dock accepts a state value loaded from an indexed table");
+    CHECK_EQ(r.exitCode, 41, "the index-selected state is called");
+}
+
+static void test_jump_indexed_state_value_does_not_grow_stack() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "state First(n: i32): i32 {\n"
+                          "    let handlers: [2]state(i32): i32 = [First, Second];\n"
+                          "    if (n == 0) { return 42; }\n"
+                          "    jump (raw handlers[n % 2])(n - 1);\n"
+                          "}\n"
+                          "state Second(n: i32): i32 {\n"
+                          "    let handlers: [2]state(i32): i32 = [First, Second];\n"
+                          "    if (n == 0) { return 42; }\n"
+                          "    jump (raw handlers[n % 2])(n - 1);\n"
+                          "}\n"
+                          "fn main(): i32 { return dock First(200000); }\n");
+
+    const auto r = t.run();
+    CHECK(r.ok, "indexed indirect jump compiles and completes a long state chain");
+    CHECK_EQ(r.exitCode, 42,
+             "indexed indirect jump reaches the terminal state without stack growth");
 }
 
 /// A C runtime mutates a `{ ptr, len }` slice through the same aggregate ABI
@@ -5496,6 +5543,8 @@ static void test_codegen() {
     printf("Running test_const_global_runtime\n");
     test_const_global_runtime();
     test_const_global_array_of_string_pointers();
+    printf("Running test_const_global_array_of_states\n");
+    test_const_global_array_of_states();
     printf("Running test_modern_file_import_codegen_executes\n");
     test_modern_file_import_codegen_executes();
     printf("Running test_modern_file_type_alias_codegen_executes\n");
@@ -5643,6 +5692,10 @@ static void test_codegen() {
     test_anonymous_function_capture_is_rejected();
     printf("Running test_state_value_dock_runtime\n");
     test_state_value_dock_runtime();
+    printf("Running test_dock_indexed_state_value_runtime\n");
+    test_dock_indexed_state_value_runtime();
+    printf("Running test_jump_indexed_state_value_does_not_grow_stack\n");
+    test_jump_indexed_state_value_does_not_grow_stack();
     printf("Running test_mutable_slice_from_c\n");
     test_mutable_slice_from_c();
     printf("Running test_variadic_slice_runtime\n");

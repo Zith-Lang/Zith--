@@ -262,13 +262,13 @@ void CodeGen::emit(hir::HirModule &hirModule, std::string_view moduleName) {
         }
     }
 
-    // Const globals must exist before function bodies reference them. Predeclare
-    // first so forward references between globals resolve, then fill initializers.
-    emitConstGlobals(hirModule);
-
     // First pass: declare all functions (so forward references resolve)
     for (size_t i = 0; i < hirModule.getFnCount(); i++)
         declareFn(hirModule.getFn(i));
+
+    // Const globals need to exist before function bodies reference them, and
+    // their initializers may contain references to these declared functions.
+    emitConstGlobals(hirModule);
 
     emitForeignAdapterThunks(hirModule);
 

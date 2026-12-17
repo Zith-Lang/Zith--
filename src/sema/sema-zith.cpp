@@ -291,6 +291,12 @@ bool PerModuleSema::isConstantExpression(frontend::ExprId id) const {
             return resolved->bindingKind == frontend::BindingKind::Const;
         if (resolved->local)
             return resolved->bindingKind == frontend::BindingKind::Const;
+        if (resolved->kind == session::ResolutionKind::Declaration && resolved->declaration &&
+            resolved->declaration.value <= snapshot.declarations().size()) {
+            const auto &decl = snapshot.declarations()[resolved->declaration.value - 1U];
+            if (decl.kind == frontend::DeclKind::Function)
+                return decl.functionKind == frontend::FunctionKind::State;
+        }
         // An imported name carries its source binding metadata in the
         // resolution; the provider's symbol id is not an index into this
         // module's declaration snapshot.

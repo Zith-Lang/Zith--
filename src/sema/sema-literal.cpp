@@ -444,12 +444,35 @@ TypeId PerModuleSema::inferArrayLiteral(frontend::ExprId id) {
     if (expr.operands.empty())
         return type_table.internArray(i32_type, 0);
 
+    const auto stateValueType = [&](const frontend::ExprId value, const TypeId source) {
+        const auto *resolved = findResolvedExpr(value);
+        const auto *decl = resolved != nullptr ? declarationForResolved(*resolved) : nullptr;
+        const auto *function = type_table.function(source);
+        if (decl == nullptr || decl->kind != frontend::DeclKind::Function ||
+            decl->functionKind != frontend::FunctionKind::State || function == nullptr)
+            return source;
+        auto &params = type_table.makeTypeStorage();
+        for (const TypeId param : function->params)
+            params.push(param);
+        return type_table.internStateFunction(params, function->result);
+    };
+
     TypeId elem = error_type;
     for (const auto operand : expr.operands) {
         TypeId t = inferExpr(operand);
         if (elem == error_type) {
-            elem = t;
+            elem = stateValueType(operand, t);
+            if (elem != t && !coerceValue(operand, elem, t))
+                return error_type;
             continue;
+        }
+        if (elem != t && sameType(elem, t) &&
+            type_table.kindOf(resolve(elem)) == TypeKind::State &&
+            type_table.kindOf(resolve(t)) == TypeKind::Function &&
+            !coerceValue(operand, elem, t)) {
+            report(expr.span, "array literal element types do not match",
+                   diagnostics::err::TypeMismatch);
+            return error_type;
         }
         if (!sameType(elem, t)) {
             if (adaptNumericLiteral(operand, elem))

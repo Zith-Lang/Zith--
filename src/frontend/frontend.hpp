@@ -159,8 +159,8 @@ enum class ExprKind : uint8_t {
     /// `@name(args)` call to a user-defined macro; expansion is in `Expression::expansion`.
     MacroCall,
     Binary,
-    /// `dock State(args)` starts a state machine and evaluates to its eventual
-    /// `return` value.
+    /// `dock target(args)` starts a state machine and evaluates to its eventual
+    /// `return` value. The target may be a computed state value.
     DockCall,
     Call,
     Block,
