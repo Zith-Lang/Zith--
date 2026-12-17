@@ -409,3 +409,359 @@ void checkNativeSandboxMemoryParity(Factory factory, vm::RunStatus expectedStatu
         CHECK_EQ(native.exitCode, expectedCode, "native memory opcode returns expected value");
 }
 
+void test_native_scalar_trap_parity() {
+    memory::Arena nativeArena;
+    const auto nativeModule = makeScalarModule(nativeArena, true);
+    vm::Vm nativeVm;
+    const auto native = nativeVm.runMain(nativeModule);
+
+    memory::Arena sandboxArena;
+    const auto sandboxModule = makeScalarModule(sandboxArena, true);
+    vm::Vm sandboxVm;
+    const vm::SandboxOptions sandboxOptions{};
+    const auto sandbox = sandboxVm.runMain(sandboxModule, {}, &sandboxOptions);
+
+    CHECK(native.status == sandbox.status, "native scalar trap status matches Sandbox");
+    CHECK_EQ(native.message, sandbox.message, "native scalar trap diagnostic matches Sandbox");
+    CHECK(native.status == vm::RunStatus::Trap, "division by zero traps after the state slice");
+}
+
+void test_native_call_extern_io_parity() {
+    {
+        memory::Arena nativeArena;
+        const auto nativeModule = makeNestedCallModule(nativeArena);
+        vm::Vm nativeVm;
+        const auto native = nativeVm.runMain(nativeModule);
+        memory::Arena sandboxArena;
+        const auto sandboxModule = makeNestedCallModule(sandboxArena);
+        vm::Vm sandboxVm;
+        const vm::SandboxOptions options{};
+        const auto sandbox = sandboxVm.runMain(sandboxModule, {}, &options);
+        CHECK(native.status == sandbox.status, "nested CallFn status matches Sandbox");
+        CHECK_EQ(native.exitCode, sandbox.exitCode, "nested CallFn result matches Sandbox");
+        CHECK_EQ(native.exitCode, 42, "nested CallFn returns leaf result");
+    }
+    {
+        memory::Arena nativeArena;
+        const auto nativeModule = makeSliceCallModule(nativeArena);
+        vm::Vm nativeVm;
+        const auto native = nativeVm.runMain(nativeModule);
+        memory::Arena sandboxArena;
+        const auto sandboxModule = makeSliceCallModule(sandboxArena);
+        vm::Vm sandboxVm;
+        const vm::SandboxOptions options{};
+        const auto sandbox = sandboxVm.runMain(sandboxModule, {}, &options);
+        CHECK(native.status == sandbox.status, "slice-returning CallFn status matches Sandbox");
+        CHECK_EQ(native.exitCode, sandbox.exitCode, "CallFn auxiliary return matches Sandbox");
+        CHECK_EQ(native.exitCode, 7, "CallFn preserves returned slice length");
+    }
+    {
+        constexpr uint16_t depth = 30;
+        memory::Arena nativeArena;
+        const auto nativeModule = makeRecursiveCallModule(nativeArena, depth);
+        vm::Vm nativeVm;
+        const auto native = nativeVm.runMain(nativeModule);
+        memory::Arena sandboxArena;
+        const auto sandboxModule = makeRecursiveCallModule(sandboxArena, depth);
+        vm::Vm sandboxVm;
+        const vm::SandboxOptions options{};
+        const auto sandbox = sandboxVm.runMain(sandboxModule, {}, &options);
+        CHECK(native.status == sandbox.status, "recursive CallFn status matches Sandbox");
+        CHECK_EQ(native.exitCode, sandbox.exitCode, "recursive CallFn result matches Sandbox");
+        CHECK_EQ(native.exitCode, depth, "recursive CallFn returns the countdown value");
+    }
+    for (const auto op : {vm::Op::CallExtern, vm::Op::CallExternRef}) {
+        memory::Arena nativeArena;
+        const auto nativeModule = makeScalarExternModule(nativeArena, op, "puts");
+        vm::Vm nativeVm;
+        std::string nativeCallbackOutput;
+        const vm::IoCallbacks nativeIo{&nativeCallbackOutput, nullptr, captureStdout};
+        const auto native = nativeVm.runMain(nativeModule, nativeIo);
+
+        memory::Arena sandboxArena;
+        const auto sandboxModule = makeScalarExternModule(sandboxArena, op, "puts");
+        vm::Vm sandboxVm;
+        std::string sandboxCallbackOutput;
+        const vm::IoCallbacks sandboxIo{&sandboxCallbackOutput, nullptr, captureStdout};
+        vm::SandboxOptions options{};
+        options.adapters   = vm::builtinSandboxAdapters();
+        const auto sandbox = sandboxVm.runMain(sandboxModule, sandboxIo, &options);
+
+        CHECK(native.status == sandbox.status, "scalar extern call status matches Sandbox");
+        CHECK_EQ(native.exitCode, sandbox.exitCode, "scalar extern return matches Sandbox");
+        CHECK_EQ(native.output, sandbox.output, "scalar extern output matches Sandbox");
+        CHECK_EQ(nativeCallbackOutput, sandboxCallbackOutput,
+                 "scalar extern I/O callback output matches Sandbox");
+        CHECK_EQ(native.output, "native-call\n", "puts writes its string and newline");
+    }
+    {
+        memory::Arena nativeArena;
+        const auto nativeModule = makeGetcharModule(nativeArena);
+        vm::Vm nativeVm;
+        InputCapture nativeInput{"Q"};
+        const vm::IoCallbacks nativeIo{&nativeInput, readInputByte, nullptr};
+        const auto native = nativeVm.runMain(nativeModule, nativeIo);
+
+        memory::Arena sandboxArena;
+        const auto sandboxModule = makeGetcharModule(sandboxArena);
+        vm::Vm sandboxVm;
+        InputCapture sandboxInput{"Q"};
+        const vm::IoCallbacks sandboxIo{&sandboxInput, readInputByte, nullptr};
+        vm::SandboxOptions options{};
+        options.adapters   = vm::builtinSandboxAdapters();
+        const auto sandbox = sandboxVm.runMain(sandboxModule, sandboxIo, &options);
+
+        CHECK(native.status == sandbox.status, "CallExtern getchar status matches Sandbox");
+        CHECK_EQ(native.exitCode, sandbox.exitCode, "CallExtern getchar input matches Sandbox");
+        CHECK_EQ(native.exitCode, 'Q', "CallExtern getchar reads the provided byte");
+    }
+    {
+        memory::Arena nativeArena;
+        const auto nativeModule = makePrintfModule(nativeArena);
+        vm::Vm nativeVm;
+        std::string nativeCallbackOutput;
+        const vm::IoCallbacks nativeIo{&nativeCallbackOutput, nullptr, captureStdout};
+        const auto native = nativeVm.runMain(nativeModule, nativeIo);
+
+        memory::Arena sandboxArena;
+        const auto sandboxModule = makePrintfModule(sandboxArena);
+        vm::Vm sandboxVm;
+        std::string sandboxCallbackOutput;
+        const vm::IoCallbacks sandboxIo{&sandboxCallbackOutput, nullptr, captureStdout};
+        vm::SandboxOptions options{};
+        options.adapters   = vm::builtinSandboxAdapters();
+        const auto sandbox = sandboxVm.runMain(sandboxModule, sandboxIo, &options);
+
+        CHECK(native.status == sandbox.status, "CallExternRange printf status matches Sandbox");
+        CHECK_EQ(native.exitCode, sandbox.exitCode,
+                 "CallExternRange printf length matches Sandbox");
+        CHECK_EQ(native.output, sandbox.output, "CallExternRange printf output matches Sandbox");
+        CHECK_EQ(nativeCallbackOutput, sandboxCallbackOutput,
+                 "CallExternRange I/O callback output matches Sandbox");
+        CHECK_EQ(native.output, "v=42", "CallExternRange formats and writes output");
+    }
+    {
+        memory::Arena arena;
+        const auto module = makeScalarExternModule(arena, vm::Op::CallExtern, "missing_native");
+        vm::Vm nativeVm;
+        const auto native = nativeVm.runMain(module);
+        CHECK(native.status == vm::RunStatus::Trap, "unsupported native extern traps");
+        CHECK(native.message.find("unsupported extern") != std::string::npos,
+              "unsupported native extern reports its name");
+        vm::SandboxOptions options{};
+        vm::Vm sandboxVm;
+        const auto sandbox = sandboxVm.runMain(module, {}, &options);
+        CHECK(sandbox.status == vm::RunStatus::SandboxViolation,
+              "Sandbox still rejects externs without an adapter");
+    }
+}
+
+void test_native_memory_opcode_parity() {
+    checkNativeSandboxMemoryParity(
+        [](memory::Arena &arena) {
+            return makeMemoryRoundTripModule(arena, vm::Op::AllocBytes, false);
+        },
+        vm::RunStatus::Ok, 0x1234, "native AllocBytes and I64 store/load succeed");
+    checkNativeSandboxMemoryParity(
+        [](memory::Arena &arena) {
+            return makeMemoryRoundTripModule(arena, vm::Op::MallocBytes, true);
+        },
+        vm::RunStatus::Ok, 0x34, "native MallocBytes and I8/FieldPtr succeed");
+    checkNativeSandboxMemoryParity(
+        [](memory::Arena &arena) { return makeStringMemoryModule(arena); }, vm::RunStatus::Ok,
+        0x414243, "native StoreBytes and LoadBytes preserve contents");
+    checkNativeSandboxMemoryParity([](memory::Arena &arena) { return makeMemCopyModule(arena); },
+                                   vm::RunStatus::Ok, 0x4567,
+                                   "native MemCopy copies allocated bytes");
+    checkNativeSandboxMemoryParity(
+        [](memory::Arena &arena) { return makeIndexSliceModule(arena, false, false); },
+        vm::RunStatus::Ok, 99, "native IndexLoad reads an in-bounds element");
+    checkNativeSandboxMemoryParity(
+        [](memory::Arena &arena) { return makeIndexSliceModule(arena, false, true); },
+        vm::RunStatus::Ok, 1, "native MakeSlice/SlicePtr/SliceLen preserve slice fields");
+    checkNativeSandboxMemoryParity(
+        [](memory::Arena &arena) { return makeInvalidAddressModule(arena); }, vm::RunStatus::Trap,
+        0, "native out-of-range memory access traps");
+    checkNativeSandboxMemoryParity(
+        [](memory::Arena &arena) { return makeIndexSliceModule(arena, true, false); },
+        vm::RunStatus::Trap, 0, "native IndexLoad bounds violation traps");
+}
+
+void test_native_control_flow_parity() {
+    const struct {
+        vm::Op op;
+        bool condition;
+        int expected;
+    } cases[] = {
+        {vm::Op::Branch, false, 11}, {vm::Op::Branch, true, 77}, {vm::Op::Branch2, false, 11},
+        {vm::Op::Branch2, true, 77}, {vm::Op::Jump, false, 77},
+    };
+    for (const auto &[op, condition, expected] : cases) {
+        memory::Arena nativeArena;
+        const auto nativeModule = makeFlowModule(nativeArena, op, condition);
+        vm::Vm nativeVm;
+        const auto native = nativeVm.runMain(nativeModule);
+
+        memory::Arena sandboxArena;
+        const auto sandboxModule = makeFlowModule(sandboxArena, op, condition);
+        vm::Vm sandboxVm;
+        const vm::SandboxOptions options{};
+        const auto sandbox = sandboxVm.runMain(sandboxModule, {}, &options);
+
+        CHECK(native.status == sandbox.status, "native branch status matches Sandbox");
+        CHECK_EQ(native.exitCode, sandbox.exitCode, "native branch result matches Sandbox");
+        CHECK_EQ(native.exitCode, expected, "native branch selects the expected target");
+    }
+
+    for (const auto op : {vm::Op::Branch, vm::Op::Branch2, vm::Op::Jump}) {
+        memory::Arena nativeArena;
+        const auto nativeModule = makeFlowModule(nativeArena, op, true, true);
+        vm::Vm nativeVm;
+        const auto native = nativeVm.runMain(nativeModule);
+
+        memory::Arena sandboxArena;
+        const auto sandboxModule = makeFlowModule(sandboxArena, op, true, true);
+        vm::Vm sandboxVm;
+        const vm::SandboxOptions options{};
+        const auto sandbox = sandboxVm.runMain(sandboxModule, {}, &options);
+
+        CHECK(native.status == vm::RunStatus::Trap, "native invalid branch target traps");
+        CHECK(native.status == sandbox.status, "native invalid branch target matches Sandbox");
+        CHECK_EQ(native.message, sandbox.message, "invalid branch diagnostics match Sandbox");
+    }
+}
+
+void test_native_arithmetic_opcode_parity() {
+    struct Case {
+        vm::Op op;
+        int expected;
+    };
+    const Case cases[] = {
+        {vm::Op::Mul, 36},   {vm::Op::Div, 4},     {vm::Op::Rem, 0},      {vm::Op::BitAnd, 0},
+        {vm::Op::BitOr, 15}, {vm::Op::BitXor, 15}, {vm::Op::Shl, 96},     {vm::Op::Shr, 1},
+        {vm::Op::Neg, -12},  {vm::Op::Not, 0},     {vm::Op::BitNot, -13}, {vm::Op::Eq, 0},
+        {vm::Op::Ne, 1},     {vm::Op::Lt, 0},      {vm::Op::Le, 0},       {vm::Op::Gt, 1},
+        {vm::Op::Ge, 1},
+    };
+    for (const auto &[op, expected] : cases) {
+        memory::Arena nativeArena;
+        const auto nativeModule = makeArithmeticModule(nativeArena, op, 12, 3);
+        vm::Vm nativeVm;
+        const auto native = nativeVm.runMain(nativeModule);
+
+        memory::Arena sandboxArena;
+        const auto sandboxModule = makeArithmeticModule(sandboxArena, op, 12, 3);
+        vm::Vm sandboxVm;
+        const vm::SandboxOptions options{};
+        const auto sandbox = sandboxVm.runMain(sandboxModule, {}, &options);
+
+        CHECK(native.status == sandbox.status, "native arithmetic status matches Sandbox");
+        CHECK_EQ(native.exitCode, sandbox.exitCode, "native arithmetic result matches Sandbox");
+        CHECK_EQ(native.exitCode, expected, "native arithmetic opcode returns expected result");
+    }
+
+    memory::Arena nativeArena;
+    const auto nativeModule = makeArithmeticModule(nativeArena, vm::Op::Div, 12, 0);
+    vm::Vm nativeVm;
+    const auto native = nativeVm.runMain(nativeModule);
+    memory::Arena sandboxArena;
+    const auto sandboxModule = makeArithmeticModule(sandboxArena, vm::Op::Div, 12, 0);
+    vm::Vm sandboxVm;
+    const vm::SandboxOptions options{};
+    const auto sandbox = sandboxVm.runMain(sandboxModule, {}, &options);
+    CHECK(native.status == vm::RunStatus::Trap, "native integer division by zero traps");
+    CHECK(native.status == sandbox.status, "native division-by-zero trap matches Sandbox");
+    CHECK_EQ(native.message, sandbox.message, "native division-by-zero diagnostic matches Sandbox");
+}
+
+void test_native_vm_dispatch_guard_slot_and_return() {
+    memory::Arena arena;
+    vm::Module module(arena);
+    auto &main      = module.functions.emplace(arena);
+    main.name       = "main";
+    main.returnType = vm::ValueType::I32;
+    main.regCount   = 1;
+    main.regTypes.push(vm::ValueType::I32);
+    main.body.push(vm::Instr::withImm(vm::Op::LoadConstI32, 0, 42));
+    main.body.push(vm::Instr{vm::Op::Ret, 0});
+
+    CHECK_EQ(main.body.size(), 2U, "the guard slot is not part of the executable body");
+    CHECK(main.body.hasValidTrailingSlot(), "each function body reserves a valid guard slot");
+    CHECK(main.body[main.body.size()].op == vm::Op::Trap,
+          "the guard slot contains a non-executable trap opcode");
+
+    vm::Vm machine;
+    const auto result = machine.runMain(module);
+    CHECK(result.status == vm::RunStatus::Ok, "Ret reads past the final instruction safely");
+    CHECK_EQ(result.exitCode, 42, "the guard slot is not executed after Ret");
+
+    main.body[main.body.size()].op = vm::Op::Add;
+    CHECK(!main.body.hasValidTrailingSlot(), "a corrupted trailing slot fails validation");
+    vm::Vm invalidMachine;
+    const auto invalid = invalidMachine.runMain(module);
+    CHECK(invalid.status == vm::RunStatus::Trap,
+          "load validation rejects a function with a corrupted trailing slot");
+}
+
+void test_native_vm_dispatch_guard_slot_after_final_instruction() {
+    memory::Arena arena;
+    vm::Module module(arena);
+    auto &main      = module.functions.emplace(arena);
+    main.name       = "main";
+    main.returnType = vm::ValueType::I32;
+    main.regCount   = 1;
+    main.regTypes.push(vm::ValueType::I32);
+    main.body.push(vm::Instr::withImm(vm::Op::LoadConstI32, 0, 42));
+
+    vm::Vm machine;
+    const auto result = machine.runMain(module);
+    CHECK(result.status == vm::RunStatus::Trap,
+          "falling off the executable body keeps its existing trap behavior");
+    CHECK(result.message.find("at instruction 0") != std::string::npos,
+          "the trailing guard opcode is readable but is not executed");
+}
+
+void test_native_vm_dispatch_error_reads_final_slot() {
+    memory::Arena arena;
+    vm::Module module(arena);
+    auto &main      = module.functions.emplace(arena);
+    main.name       = "main";
+    main.returnType = vm::ValueType::I32;
+    main.regCount   = 3;
+    for (uint16_t i = 0; i < main.regCount; ++i)
+        main.regTypes.push(vm::ValueType::I32);
+    main.body.push(vm::Instr::withImm(vm::Op::LoadConstI32, 0, 1));
+    main.body.push(vm::Instr::withImm(vm::Op::LoadConstI32, 1, 0));
+    main.body.push(vm::Instr::simple(vm::Op::Div, 2, 0, 1));
+
+    vm::Vm machine;
+    const auto result = machine.runMain(module);
+    CHECK(result.status == vm::RunStatus::Trap, "a final failing state preserves trap behavior");
+    CHECK(result.message.find("at instruction 2") != std::string::npos,
+          "a final error reads the trailing slot without executing it");
+}
+
+void test_native_vm_dispatch_error_stops_before_next_instruction() {
+    memory::Arena arena;
+    vm::Module module(arena);
+    module.strings.push("must-not-print");
+    module.externs.push("puts");
+    auto &main      = module.functions.emplace(arena);
+    main.name       = "main";
+    main.returnType = vm::ValueType::I32;
+    main.regCount   = 5;
+    for (uint16_t i = 0; i < main.regCount; ++i)
+        main.regTypes.push(vm::ValueType::I64);
+    main.body.push(vm::Instr::withImm(vm::Op::LoadString, 0, 0));
+    main.body.push(vm::Instr::withImm(vm::Op::LoadConstI32, 1, 1));
+    main.body.push(vm::Instr::withImm(vm::Op::LoadConstI32, 2, 0));
+    main.body.push(vm::Instr::simple(vm::Op::Div, 3, 1, 2));
+    main.body.push(vm::Instr::callExtern(vm::Op::CallExtern, 4, 0, 0, 0));
+    main.body.push(vm::Instr{vm::Op::Ret, 4});
+
+    vm::Vm machine;
+    const auto result = machine.runMain(module);
+    CHECK(result.status == vm::RunStatus::Trap, "division by zero retains its trap status");
+    CHECK_EQ(result.output, std::string(), "an error transition does not execute the next opcode");
+}
+
