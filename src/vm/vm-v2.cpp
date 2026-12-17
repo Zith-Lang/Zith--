@@ -1921,13 +1921,12 @@ auto Vm::runMain(const Module &module, IoCallbacks io, const SandboxOptions *san
     const auto outcome = runFunction(state, *main, regs);
     result.output      = state.output.take();
     if (!outcome.ok) {
-        result.status = state.status == RunStatus::Ok ? RunStatus::Trap : state.status;
-        result.message =
-            state.message.empty()
-                ? std::string(statusText(result.status)) + " in " +
-                      std::string(state.lastFunction) + " at instruction " +
-                      std::to_string(state.lastInstruction)
-                : state.message;
+        result.status  = state.status == RunStatus::Ok ? RunStatus::Trap : state.status;
+        result.message = state.message.empty()
+                             ? std::string(statusText(result.status)) + " in " +
+                                   std::string(state.lastFunction) + " at instruction " +
+                                   std::to_string(state.lastInstruction)
+                             : state.message;
         return result;
     }
 

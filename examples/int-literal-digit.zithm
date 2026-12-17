@@ -1,0 +1,21 @@
+// Small Zith-- rewrite of the compiler's radix digitValue helper.
+// Returns -1 when the character is not a digit in the requested base.
+fn digitValue(c: char, base: i32): i32 {
+    var value = -1;
+    if (c >= '0' and c <= '9') {
+        value = (c as i32) - ('0' as i32);
+    } else (c >= 'a' and c <= 'f') {
+        value = (c as i32) - ('a' as i32) + 10;
+    } else (c >= 'A' and c <= 'F') {
+        value = (c as i32) - ('A' as i32) + 10;
+    }
+
+    if (value >= 0 and value < base) {
+        return value;
+    }
+    return -1;
+}
+
+fn main(): i32 {
+    return digitValue('F', 16) - 15;
+}
