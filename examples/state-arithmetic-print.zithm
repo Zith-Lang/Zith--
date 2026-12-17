@@ -1,0 +1,20 @@
+// Minimal direct-state probe: add 19 + 23, print '*' (ASCII 42), return 42.
+#[discardable] extern fn putchar(c: i32): i32
+
+state Start(): i32 {
+    jump Add(19, 23);
+}
+
+state Add(left: i32, right: i32): i32 {
+    jump Print(left + right);
+}
+
+state Print(value: i32): i32 {
+    _ = putchar(value);
+    _ = putchar(10);
+    return value;
+}
+
+fn main(): i32 {
+    return dock Start();
+}

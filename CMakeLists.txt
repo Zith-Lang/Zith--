@@ -270,6 +270,8 @@ add_subdirectory(src/memory)
 
 file(GLOB_RECURSE ZITH_LIB_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 list(REMOVE_ITEM ZITH_LIB_SOURCES "${CMAKE_SOURCE_DIR}/src/cli/zithc-main.cpp")
+list(REMOVE_ITEM ZITH_LIB_SOURCES
+    "${CMAKE_SOURCE_DIR}/src/vm/native-vm-dispatch-trampoline.cpp")
 list(REMOVE_ITEM ZITH_LIB_SOURCES "${CMAKE_SOURCE_DIR}/src/wasm/playground.cpp")
 list(APPEND ZITH_LIB_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/wasm/abi-hir.cpp")
 
@@ -490,9 +492,78 @@ if(ZITH_LLD_AVAILABLE)
     message(STATUS "Embedded LLD link API detected")
 endif()
 
+if(ZITH_HAS_LLVM AND NOT ZITH_IS_WASM)
+    # The bootstrap compiler links only zithcLib. The final CLI can then depend
+    # on a .zithm object emitted by the bootstrap without a target cycle.
+    add_executable(zithc-bootstrap src/cli/zithc-main.cpp)
+    target_link_libraries(zithc-bootstrap PRIVATE zithcLib)
+
+    find_program(ZITH_OBJCOPY NAMES llvm-objcopy objcopy HINTS ${LLVM_TOOLS_BINARY_DIR})
+    if(NOT ZITH_OBJCOPY)
+        message(FATAL_ERROR "LLVM native state dispatch requires llvm-objcopy or objcopy")
+    endif()
+
+    set(ZITH_NATIVE_DISPATCH_DIR "${CMAKE_CURRENT_BINARY_DIR}/native-vm-dispatch")
+    set(ZITH_NATIVE_DISPATCH_SOURCE "${ZITH_NATIVE_DISPATCH_DIR}/native-vm-dispatch.zithm")
+    set(ZITH_NATIVE_DISPATCH_RAW_OBJECT
+        "${ZITH_NATIVE_DISPATCH_DIR}/cache/native-vm-dispatch.zithm.o")
+    set(ZITH_NATIVE_DISPATCH_OBJECT "${ZITH_NATIVE_DISPATCH_DIR}/native-vm-dispatch.o")
+    file(MAKE_DIRECTORY "${ZITH_NATIVE_DISPATCH_DIR}")
+    configure_file(src/vm/native-vm-dispatch.zithm "${ZITH_NATIVE_DISPATCH_SOURCE}" COPYONLY)
+    # Match the generated state object's optimizer mode to the C++ build:
+    # Debug -> debug; Release -> release; all other configurations (including
+    # empty single-config, RelWithDebInfo, MinSizeRel, and custom names) -> dev.
+    # Keep Fast/LTO opt-in until the generated object's compatibility is proven.
+    add_custom_command(
+        OUTPUT "${ZITH_NATIVE_DISPATCH_OBJECT}"
+        COMMAND $<TARGET_FILE:zithc-bootstrap> --no-cache
+                --mode $<IF:$<CONFIG:Debug>,debug,$<IF:$<CONFIG:Release>,release,dev>>
+                --emit obj build "${ZITH_NATIVE_DISPATCH_SOURCE}"
+        COMMAND "${ZITH_OBJCOPY}" --redefine-sym
+                "native-vm-dispatch.Trampoline(*u8,i32)=zith_native_vm_dispatch_entry"
+                "${ZITH_NATIVE_DISPATCH_RAW_OBJECT}" "${ZITH_NATIVE_DISPATCH_OBJECT}"
+        DEPENDS zithc-bootstrap "${ZITH_NATIVE_DISPATCH_SOURCE}"
+        WORKING_DIRECTORY "${ZITH_NATIVE_DISPATCH_DIR}"
+        COMMENT "Compiling native .zithm state dispatch"
+        VERBATIM)
+    set_source_files_properties("${ZITH_NATIVE_DISPATCH_OBJECT}"
+        PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+    add_custom_target(zith-native-vm-dispatch DEPENDS "${ZITH_NATIVE_DISPATCH_OBJECT}")
+
+    # Isolated direct-state opcode-stream prototype for the comparative test.
+    set(ZITH_DIRECT_STATE_DIR "${CMAKE_CURRENT_BINARY_DIR}/direct-state-opcode-stream")
+    set(ZITH_DIRECT_STATE_SOURCE "${ZITH_DIRECT_STATE_DIR}/state-opcode-stream.zithm")
+    set(ZITH_DIRECT_STATE_RAW_OBJECT
+        "${ZITH_DIRECT_STATE_DIR}/cache/state-opcode-stream.zithm.o")
+    set(ZITH_DIRECT_STATE_OBJECT "${ZITH_DIRECT_STATE_DIR}/state-opcode-stream.o")
+    file(MAKE_DIRECTORY "${ZITH_DIRECT_STATE_DIR}")
+    configure_file(examples/state-opcode-stream.zithm "${ZITH_DIRECT_STATE_SOURCE}" COPYONLY)
+    add_custom_command(
+        OUTPUT "${ZITH_DIRECT_STATE_OBJECT}"
+        COMMAND $<TARGET_FILE:zithc-bootstrap> --no-cache
+                --mode $<IF:$<CONFIG:Debug>,debug,$<IF:$<CONFIG:Release>,release,dev>>
+                --emit obj build "${ZITH_DIRECT_STATE_SOURCE}"
+        COMMAND "${ZITH_OBJCOPY}" --redefine-sym
+                "state-opcode-stream.zith_direct_state_run(*u8)=zith_direct_state_run"
+                "${ZITH_DIRECT_STATE_RAW_OBJECT}" "${ZITH_DIRECT_STATE_OBJECT}"
+        DEPENDS zithc-bootstrap "${ZITH_DIRECT_STATE_SOURCE}"
+        WORKING_DIRECTORY "${ZITH_DIRECT_STATE_DIR}"
+        COMMENT "Compiling isolated direct-state opcode stream prototype"
+        VERBATIM)
+    set_source_files_properties("${ZITH_DIRECT_STATE_OBJECT}"
+        PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+    add_custom_target(zith-direct-state-opcode-stream DEPENDS "${ZITH_DIRECT_STATE_OBJECT}")
+endif()
+
 if(ZITH_BUILD_CLI AND NOT ZITH_IS_WASM)
     add_executable(zithc src/cli/zithc-main.cpp)
     target_link_libraries(zithc PRIVATE zithcLib)
+    if(TARGET zith-native-vm-dispatch)
+        target_sources(zithc PRIVATE
+            src/vm/native-vm-dispatch-trampoline.cpp "${ZITH_NATIVE_DISPATCH_OBJECT}")
+        target_compile_definitions(zithc PRIVATE ZITH_NATIVE_VM_DISPATCH=1)
+        add_dependencies(zithc zith-native-vm-dispatch)
+    endif()
 endif()
 
 if(ZITH_BUILD_BENCHMARKS AND NOT ZITH_IS_WASM)
@@ -509,6 +580,20 @@ if(BUILD_TESTING AND NOT ZITH_IS_WASM)
         target_link_libraries(${NAME} PRIVATE zithcLib)
         add_test(NAME ${NAME} COMMAND ${NAME})
     endfunction()
+
+    if(TARGET zith-native-vm-dispatch)
+        add_executable(test-native-vm-dispatch
+            tests/test-native-vm-dispatch.cpp
+            src/vm/native-vm-dispatch-trampoline.cpp
+            "${ZITH_NATIVE_DISPATCH_OBJECT}"
+            "${ZITH_DIRECT_STATE_OBJECT}")
+        target_include_directories(test-native-vm-dispatch PRIVATE src)
+        target_link_libraries(test-native-vm-dispatch PRIVATE zithcLib)
+        add_dependencies(test-native-vm-dispatch
+            zith-native-vm-dispatch
+            zith-direct-state-opcode-stream)
+        add_test(NAME test-native-vm-dispatch COMMAND test-native-vm-dispatch)
+    endif()
 
     # Offline documentation invariant check (#65): chapter docs must not repeat
     # feature-status labels, and the README pipeline/CLI tables must match

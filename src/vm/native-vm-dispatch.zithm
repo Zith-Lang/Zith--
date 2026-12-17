@@ -1,0 +1,131 @@
+// Native hot-loop slice for common scalar instructions. Every instruction
+// handler returns the next opcode ID, which Dispatch routes to another state.
+extern fn zith_vm_execute_simple(ctx: *u8, expected: i32): i32
+
+state Dispatch(ctx: *u8, opcode: i32): i32 {
+    if (opcode == 0) { jump LoadConstI32(ctx) }
+    if (opcode == 1) { jump LoadConstI64(ctx) }
+    if (opcode == 2) { jump LoadConstI64FromPool(ctx) }
+    if (opcode == 3) { jump LoadConstF32(ctx) }
+    if (opcode == 4) { jump LoadConstF64(ctx) }
+    if (opcode == 8) { jump Move(ctx) }
+    if (opcode == 9) { jump AllocBytes(ctx) }
+    if (opcode == 10) { jump MallocBytes(ctx) }
+    if (opcode == 11) { jump StoreBytes(ctx) }
+    if (opcode == 12) { jump StoreI8(ctx) }
+    if (opcode == 13) { jump StoreI64(ctx) }
+    if (opcode == 14) { jump LoadBytes(ctx) }
+    if (opcode == 15) { jump LoadI8(ctx) }
+    if (opcode == 16) { jump LoadI64(ctx) }
+    if (opcode == 17) { jump IndexLoad(ctx) }
+    if (opcode == 18) { jump FieldPtr(ctx) }
+    if (opcode == 19) { jump MakeSlice(ctx) }
+    if (opcode == 20) { jump SlicePtr(ctx) }
+    if (opcode == 21) { jump SliceLen(ctx) }
+    if (opcode == 22) { jump MemCopy(ctx) }
+    if (opcode == 23) { jump Add(ctx) }
+    if (opcode == 24) { jump Sub(ctx) }
+    if (opcode == 25) { jump Mul(ctx) }
+    if (opcode == 26) { jump Div(ctx) }
+    if (opcode == 27) { jump Rem(ctx) }
+    if (opcode == 28) { jump BitAnd(ctx) }
+    if (opcode == 29) { jump BitOr(ctx) }
+    if (opcode == 30) { jump BitXor(ctx) }
+    if (opcode == 31) { jump Shl(ctx) }
+    if (opcode == 32) { jump Shr(ctx) }
+    if (opcode == 33) { jump Neg(ctx) }
+    if (opcode == 34) { jump Not(ctx) }
+    if (opcode == 35) { jump BitNot(ctx) }
+    if (opcode == 36) { jump Eq(ctx) }
+    if (opcode == 37) { jump Ne(ctx) }
+    if (opcode == 38) { jump Lt(ctx) }
+    if (opcode == 39) { jump Le(ctx) }
+    if (opcode == 40) { jump Gt(ctx) }
+    if (opcode == 41) { jump Ge(ctx) }
+    if (opcode == 42) { jump CallFn(ctx) }
+    if (opcode == 47) { jump CallExtern(ctx) }
+    if (opcode == 48) { jump CallExternRange(ctx) }
+    if (opcode == 49) { jump CallExternRef(ctx) }
+    if (opcode == 50) { jump Ret(ctx) }
+    if (opcode == 51) { jump Branch(ctx) }
+    if (opcode == 52) { jump Branch2(ctx) }
+    if (opcode == 53) { jump Jump(ctx) }
+    0
+}
+
+state LoadConstI32(ctx: *u8): i32 {
+    jump Dispatch(ctx, zith_vm_execute_simple(ctx, 0))
+}
+
+state LoadConstI64(ctx: *u8): i32 {
+    jump Dispatch(ctx, zith_vm_execute_simple(ctx, 1))
+}
+
+state LoadConstI64FromPool(ctx: *u8): i32 {
+    jump Dispatch(ctx, zith_vm_execute_simple(ctx, 2))
+}
+
+state LoadConstF32(ctx: *u8): i32 {
+    jump Dispatch(ctx, zith_vm_execute_simple(ctx, 3))
+}
+
+state LoadConstF64(ctx: *u8): i32 {
+    jump Dispatch(ctx, zith_vm_execute_simple(ctx, 4))
+}
+
+state Move(ctx: *u8): i32 {
+    jump Dispatch(ctx, zith_vm_execute_simple(ctx, 8))
+}
+
+state AllocBytes(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 9)) }
+state MallocBytes(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 10)) }
+state StoreBytes(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 11)) }
+state StoreI8(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 12)) }
+state StoreI64(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 13)) }
+state LoadBytes(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 14)) }
+state LoadI8(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 15)) }
+state LoadI64(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 16)) }
+state IndexLoad(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 17)) }
+state FieldPtr(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 18)) }
+state MakeSlice(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 19)) }
+state SlicePtr(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 20)) }
+state SliceLen(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 21)) }
+state MemCopy(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 22)) }
+
+state Add(ctx: *u8): i32 {
+    jump Dispatch(ctx, zith_vm_execute_simple(ctx, 23))
+}
+
+state Sub(ctx: *u8): i32 {
+    jump Dispatch(ctx, zith_vm_execute_simple(ctx, 24))
+}
+
+state Mul(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 25)) }
+state Div(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 26)) }
+state Rem(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 27)) }
+state BitAnd(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 28)) }
+state BitOr(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 29)) }
+state BitXor(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 30)) }
+state Shl(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 31)) }
+state Shr(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 32)) }
+state Neg(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 33)) }
+state Not(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 34)) }
+state BitNot(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 35)) }
+state Eq(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 36)) }
+state Ne(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 37)) }
+state Lt(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 38)) }
+state Le(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 39)) }
+state Gt(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 40)) }
+state Ge(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 41)) }
+state CallFn(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 42)) }
+state CallExtern(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 47)) }
+state CallExternRange(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 48)) }
+state CallExternRef(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 49)) }
+state Ret(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 50)) }
+state Branch(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 51)) }
+state Branch2(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 52)) }
+state Jump(ctx: *u8): i32 { jump Dispatch(ctx, zith_vm_execute_simple(ctx, 53)) }
+
+fn Trampoline(ctx: *u8, opcode: i32): i32 {
+    dock Dispatch(ctx, opcode)
+}

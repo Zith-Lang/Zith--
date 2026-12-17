@@ -3,6 +3,7 @@
 #include "memory/arena.hpp"
 #include "memory/dyn-array.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -187,6 +188,69 @@ struct Instr {
     }
 };
 
+/// Executable instructions followed by a reserved, non-executable trap slot.
+class InstructionBody {
+    memory::DynArray<Instr> storage_;
+    std::size_t size_ = 0;
+
+public:
+    explicit InstructionBody(memory::Arena &arena) : storage_(arena) {
+        storage_.push(Instr::trap());
+    }
+
+    void push(const Instr &instruction) {
+        storage_[size_] = instruction;
+        ++size_;
+        storage_.push(Instr::trap());
+    }
+
+    void push(Instr &&instruction) {
+        push(static_cast<const Instr &>(instruction));
+    }
+
+    [[nodiscard]] auto size() const noexcept -> std::size_t {
+        return size_;
+    }
+
+    [[nodiscard]] auto empty() const noexcept -> bool {
+        return size_ == 0;
+    }
+
+    void clear() {
+        storage_.clear();
+        size_ = 0;
+        storage_.push(Instr::trap());
+    }
+
+    [[nodiscard]] auto hasValidTrailingSlot() const noexcept -> bool {
+        return storage_.size() == size_ + 1U && storage_[size_].op == Op::Trap;
+    }
+
+    auto operator[](std::size_t index) noexcept -> Instr & {
+        return storage_[index];
+    }
+
+    auto operator[](std::size_t index) const noexcept -> const Instr & {
+        return storage_[index];
+    }
+
+    auto begin() noexcept -> Instr * {
+        return storage_.begin();
+    }
+
+    auto end() noexcept -> Instr * {
+        return storage_.begin() + size_;
+    }
+
+    auto begin() const noexcept -> const Instr * {
+        return storage_.begin();
+    }
+
+    auto end() const noexcept -> const Instr * {
+        return storage_.begin() + size_;
+    }
+};
+
 struct Function {
     std::string_view name;
     ValueType returnType = ValueType::Void;
@@ -202,7 +266,7 @@ struct Function {
     /// from the register immediately after the return register.
     bool returnsSlice = false;
     memory::DynArray<ValueType> regTypes;
-    memory::DynArray<Instr> body;
+    InstructionBody body;
 
     explicit Function(memory::Arena &arena) : regTypes(arena), body(arena) {}
 };

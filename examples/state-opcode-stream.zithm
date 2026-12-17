@@ -1,0 +1,33 @@
+// Byte stream: opcode u8 followed by a little-endian u16 operand.
+// Opcode IDs: 0 = HALT, 1 = ADD operand, 2 = SUB operand.
+// Each arithmetic state selects the next state directly from the opcode table.
+// The table has no central per-instruction dispatcher.
+state Halt(stream: *u8, pc: i32, value: i32): i32 {
+    return value;
+}
+
+state AddI32(stream: *u8, pc: i32, value: i32): i32 {
+    let handlers: [3]state(*u8, i32, i32): i32 = [Halt, AddI32, SubI32];
+    let low = stream[pc] as i32;
+    let high = stream[pc + 1] as i32;
+    let operand = low |. (high << 8);
+    let nextPc = pc + 2;
+    let nextOpcode = stream[nextPc] as i32;
+    jump (raw handlers[nextOpcode])(stream, nextPc + 1, value + operand);
+}
+
+state SubI32(stream: *u8, pc: i32, value: i32): i32 {
+    let handlers: [3]state(*u8, i32, i32): i32 = [Halt, AddI32, SubI32];
+    let low = stream[pc] as i32;
+    let high = stream[pc + 1] as i32;
+    let operand = low |. (high << 8);
+    let nextPc = pc + 2;
+    let nextOpcode = stream[nextPc] as i32;
+    jump (raw handlers[nextOpcode])(stream, nextPc + 1, value - operand);
+}
+
+pub fn zith_direct_state_run(stream: *u8): i32 {
+    let handlers: [3]state(*u8, i32, i32): i32 = [Halt, AddI32, SubI32];
+    let opcode = stream[0] as i32;
+    return dock (raw handlers[opcode])(stream, 1, 0);
+}

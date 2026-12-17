@@ -765,3 +765,152 @@ void test_native_vm_dispatch_error_stops_before_next_instruction() {
     CHECK_EQ(result.output, std::string(), "an error transition does not execute the next opcode");
 }
 
+void test_native_vm_long_transition_chain() {
+    constexpr std::size_t transitions = 100'000;
+    memory::Arena arena;
+    const auto module = makeTransitionModule(arena, transitions);
+    vm::Vm machine;
+    const auto result = machine.runMain(module);
+    CHECK(result.status == vm::RunStatus::Ok,
+          "100k VM state transitions complete without stack growth failure");
+    CHECK_EQ(result.exitCode, static_cast<int>(transitions),
+             "100k VM state transitions preserve arithmetic result");
+}
+
+auto runOpcodeSwitch(const std::vector<uint8_t> &stream) -> int32_t {
+    std::size_t pc = 0;
+    int32_t value  = 0;
+    for (;;) {
+        const uint8_t opcode = stream[pc];
+        if (opcode == 0)
+            return value;
+        const int32_t operand =
+            static_cast<int32_t>(stream[pc + 1U]) | (static_cast<int32_t>(stream[pc + 2U]) << 8);
+        switch (opcode) {
+        case 1:
+            value += operand;
+            break;
+        case 2:
+            value -= operand;
+            break;
+        default:
+            return -1;
+        }
+        pc += 3U;
+    }
+}
+
+auto makeDirectOpcodeStream(std::size_t transitions) -> std::vector<uint8_t> {
+    std::vector<uint8_t> stream;
+    stream.reserve(transitions * 3U + 1U);
+    for (std::size_t index = 0; index < transitions; ++index) {
+        stream.push_back(index % 2U == 0U ? 1U : 2U);
+        stream.push_back(0x34);
+        stream.push_back(0x12);
+    }
+    stream.push_back(0);
+    return stream;
+}
+
+void test_indexed_direct_state_opcode_stream() {
+    constexpr std::size_t transitions = 100'000;
+    auto stream = makeDirectOpcodeStream(transitions);
+    const auto switchResult = runOpcodeSwitch(stream);
+    const auto stateResult  = zith_direct_state_run(stream.data());
+    CHECK_EQ(stateResult, switchResult,
+             "indexed Zith state table and switch execute the same long byte opcode stream");
+    CHECK_EQ(stateResult, 0,
+             "indexed jump states decode operands and complete without stack growth");
+}
+
+void benchmark_indexed_direct_state_opcode_stream() {
+    constexpr std::size_t transitions = 100'000;
+    constexpr int warmups             = 2;
+    constexpr int repetitions          = 9;
+    auto stream = makeDirectOpcodeStream(transitions);
+    for (int i = 0; i < warmups; ++i) {
+        (void)runOpcodeSwitch(stream);
+        (void)zith_direct_state_run(stream.data());
+    }
+
+    auto measure = [&](auto runner) {
+        std::array<long long, repetitions> samples{};
+        int checksum = 0;
+        for (int i = 0; i < repetitions; ++i) {
+            const auto start = std::chrono::steady_clock::now();
+            checksum += runner();
+            samples[static_cast<std::size_t>(i)] =
+                std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now() - start)
+                    .count();
+        }
+        CHECK_EQ(checksum, 0, "direct opcode benchmark runners return matching result");
+        std::sort(samples.begin(), samples.end());
+        return samples[samples.size() / 2];
+    };
+
+    const auto switchNanos = measure([&] { return runOpcodeSwitch(stream); });
+    const auto stateNanos  = measure([&] { return zith_direct_state_run(stream.data()); });
+    std::printf(
+        "indexed-opcode benchmark 9-run median (%zu instructions): switch=%lld ns, Zith-jump=%lld ns\n",
+        transitions, switchNanos, stateNanos);
+}
+
+void benchmark_native_dispatch() {
+    constexpr std::size_t transitions = 100'000;
+    constexpr int repetitions         = 5;
+    memory::Arena arena;
+    const auto module = makeTransitionModule(arena, transitions);
+    auto measure      = [&](bool useStateDispatch) {
+        if (useStateDispatch)
+            registerNativeVmDispatch();
+        else
+            vm::installNativeDispatchRunner(nullptr);
+        std::array<long long, repetitions> samples{};
+        int result = 0;
+        for (int i = 0; i < repetitions; ++i) {
+            vm::Vm machine;
+            const auto start = std::chrono::steady_clock::now();
+            const auto run   = machine.runMain(module);
+            samples[static_cast<std::size_t>(i)] =
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - start)
+                    .count();
+            result += run.exitCode;
+        }
+        std::sort(samples.begin(), samples.end());
+        CHECK_EQ(result, static_cast<int>(transitions) * repetitions,
+                 "benchmark paths execute identical VM corpus");
+        return samples[samples.size() / 2];
+    };
+
+    const auto switchMicros      = measure(false);
+    const auto actualStateMicros = measure(true);
+    std::printf(
+        "native-vm benchmark 5-run median (%zu transitions): switch=%lld us, Zith-state=%lld us\n",
+        transitions, static_cast<long long>(switchMicros),
+        static_cast<long long>(actualStateMicros));
+    registerNativeVmDispatch();
+}
+
+} // namespace
+
+void test_native_vm_dispatch() {
+    registerNativeVmDispatch();
+    test_native_scalar_parity();
+    test_native_scalar_trap_parity();
+    test_native_call_extern_io_parity();
+    test_native_memory_opcode_parity();
+    test_native_control_flow_parity();
+    test_native_arithmetic_opcode_parity();
+    test_native_vm_dispatch_guard_slot_and_return();
+    test_native_vm_dispatch_guard_slot_after_final_instruction();
+    test_native_vm_dispatch_error_reads_final_slot();
+    test_native_vm_dispatch_error_stops_before_next_instruction();
+    test_native_vm_long_transition_chain();
+    test_indexed_direct_state_opcode_stream();
+    benchmark_indexed_direct_state_opcode_stream();
+    benchmark_native_dispatch();
+}
+
+TEST_MAIN(native_vm_dispatch)
