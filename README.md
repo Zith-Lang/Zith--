@@ -66,6 +66,7 @@ Lexer -> Parser -> Formatter -> Import resolution -> Name resolution -> Type che
 |---|---|---|
 | `zithc build` | **Working** | Compiles a project or source file |
 | `zithc run` | **Working** | Compiles and runs a program |
+| VM v2 sandbox | **Working** | Restricted VM execution with configurable limits; used by the browser playground by default, but does not isolate the compiler process |
 | `zithc check` | **Working** | Type-checks without emitting |
 | `zithc fmt` | **Working** | Formats source code |
 | `zithc create <name>` | **Working** | Creates a project |

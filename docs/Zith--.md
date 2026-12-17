@@ -30,6 +30,27 @@ por um núcleo verificável:
 
 As restrições devem ser aplicadas pela própria toolchain, não apenas documentadas.
 
+## Execução sandbox da VM v2
+
+`zithc run --sandbox` executa o programa na VM v2 em modo restrito, mesmo quando existe
+execução nativa disponível. Não faz fallback silencioso para execução nativa. Este modo limita
+o trabalho da VM e a saída capturada; **não isola o processo do compilador nem restringe código
+executado fora da VM**. O playground do browser usa este modo por defeito. Ver
+[ADR-0071](adr/0071-vm-sandbox-contract.md).
+
+Os limites podem ser ajustados com opções de inteiros positivos:
+
+| Opção | Predefinição | Limite |
+|---|---:|---|
+| `--sandbox-max-instructions <n>` | `1000000` | Instruções executadas pela VM, partilhadas entre chamadas de funções |
+| `--sandbox-max-output <bytes>` | `65536` | Bytes de saída capturada |
+| `--sandbox-timeout-ms <n>` | `2000` | Tempo de execução em milissegundos |
+
+Qualquer uma das opções de limite ativa também o modo sandbox. A VM só pode chamar externs
+através dos adaptadores fornecidos pelo runner para essa execução. O nome do símbolo, por si só,
+não permite chamar a implementação nativa; um extern sem adaptador é recusado. Exceder um limite
+ou pedir um extern sem adaptador produz uma violação sandbox (`R10005`), não um trap normal.
+
 ## Bindings
 
 A palavra-chave de um binding é preservada pelo frontend e tem estas semânticas:
@@ -66,7 +87,7 @@ tipo pack mantém a extração posicional, incluindo para um alias transparente
 local e não genérico. O valor escalar é avaliado uma vez e partilhado pelos
 bindings gerados.
 
-Expressões constantes para `const` são literais numéricos, `bool`, `char` e `null`, agregados desses literais, struct literals com campos `const`, e referências a `const` já declarados. Chamadas de função não contam como expressões constantes.
+Expressões constantes para `const` incluem literais numéricos, `bool`, `char` e `null`, agregados desses literais, struct literals com campos `const`, referências a `const` já declarados e referências a declarações `state`. Uma lista de states com assinaturas compatíveis infere um array de valores `state` e pode inicializar um `const` global. Chamadas de função não contam como expressões constantes.
 
 `let x; x = e;` continua aceite uma vez para inferir o tipo do binding; atribuições seguintes são rejeitadas. `let x: T; x = e;` também aceite a primeira escrita para inicializar o valor, sem alterar o tipo anotado.
 

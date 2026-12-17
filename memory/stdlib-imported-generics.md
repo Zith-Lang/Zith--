@@ -29,6 +29,12 @@ fn main(): i32 { var b: lb.Box<u64> {}; return 0; }
 - Nested generic calls inside a generic body are concretized transitively, so
   `init<i64,i64>` calls `reserve<i64,i64>` rather than the abstract
   `reserve<T,T>`.
+- For free generic calls with an explicit receiver parameter, a concrete
+  receiver can bind the generic arguments before weak literals are considered.
+  String literals are weak inference sources because their initial `[]char`
+  type may be coerced to a receiver-selected `*char`; ordinary call-site
+  coercion still validates the argument. `test-generic-hashmap.cpp` covers
+  inferred `put`, `contains`, and `get` calls on `HashMap<*char, i64>`.
 
 ## Fixes that landed
 

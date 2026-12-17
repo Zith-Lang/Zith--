@@ -26,4 +26,4 @@ table defines it), or `adr` (only an ADR decides it).
 | Append method | `@appendMethod` | docs/11-comptime.md#114-type-manipulation | - | - | prose |
 | Source location | `@file`, `@line`, `@fnName` | docs/Zith-spec.md#a2-compiler-intrinsics | - | - | appendix |
 | Rich location | `@location` | docs/Zith-spec.md#a2-compiler-intrinsics | - | - | appendix |
-| Failable validity test | `@ok` | docs/08-error-handling.md#81-failable-types | docs/adr/0030-failable-invalid-state-model.md | - | prose |
+| Fallible validity test | `@ok` | docs/08-error-handling.md#81-fallible-types | docs/adr/0030-failable-invalid-state-model.md | - | prose |

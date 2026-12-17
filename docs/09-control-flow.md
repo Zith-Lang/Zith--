@@ -171,13 +171,19 @@ between different signatures still compile to direct, stackless calls.
 - **`state`**: `state Name(params): ReturnType { ... }`. Each state is a normal function body
   and may use module/global state and ordinary locals.
 - **`dock`**: `dock Start(args)` is an expression. It calls a state and returns the value
-  produced by `return` in the final state.
+  produced by `return` in the final state. A computed target can be parenthesized, for example
+  `dock (raw handlers[opcode])(operand)`. Checked array and slice indexing returns an optional,
+  so use an explicit presence check before docking; `raw` indexing is unchecked and is only
+  appropriate when the index is known to be in bounds.
 - **`state(params): ReturnType` value**: a real state declaration can be stored in a value
   with the matching `state(params): ReturnType` signature, and `dock` accepts that value with
-  the same argument and return-type checks as a direct state call.
+  the same argument and return-type checks as a direct state call. State values may be kept in
+  an array and selected by index.
 - **`jump`**: `jump Next(args);` is terminating and only valid inside a state. It may target a
-  state with a different parameter list from the same machine, and it lowers to `musttail tailcc`
-  followed by `ret`.
+  named state with a different parameter list from the same machine, and it lowers to
+  `musttail tailcc` followed by `ret`. A computed state value is also accepted, for example
+  `jump (raw handlers[opcode])(operand);`; its function signature must satisfy LLVM's
+  `musttail` compatibility rules. This makes indexed state-table dispatch stackless too.
 - **`return`**: `return value;` inside a state completes the machine and supplies the result
   to the originating `dock` call.
 

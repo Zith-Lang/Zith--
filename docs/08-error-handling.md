@@ -2,7 +2,7 @@
 
 > **Status:** see [impl-status.md](impl-status.md) for the current status of error handling.
 > Zith-- supports legacy `?T` optionals and `?` propagation, which is not the full-Zith
-> failable-state design described below.
+> full-Zith model of `Fallible` types described below.
 
 
 Error handling in Zith uses compiler-managed valid and invalid states with return-based control
@@ -10,24 +10,24 @@ flow. A function declares its successful return type, and the compiler infers wh
 states can occur. Absence and error remain distinct: `Nil` is the universal absence state and is
 invalid, while types implement the marker capability `Error` to classify their values as errors.
 
-### 8.1 Failable Types
+### 8.1 Fallible Types
 
-`Failable` is a capability for types with valid and invalid states. Its contract provides
+`Fallible` is a capability trait for types with valid and invalid states. Its contract provides
 `check(): bool` to report whether the value is valid, `valid()` to represent its valid state,
 and `invalid()` to represent its invalid state. Users do not call these contract members
 directly. The compiler invokes them when evaluating `try`.
 
-A type that implements `Failable` may also implement `Invalid` to provide methods for its
+A type that implements `Fallible` may also implement `Invalid` to provide methods for its
 invalid state. Flow analysis makes those methods available only after proving the value
 invalid.
 
-Use `is @ok` to test a `Failable` value. The true branch narrows the value to its valid state;
+Use `is @ok` to test a `Fallible` value. The true branch narrows the value to its valid state;
 the `else` branch proves that it is invalid, including `Nil`, values whose types implement
 `Error`, and type-defined invalid states.
 
 The compiler always provides `Nil` as the universal absence state. `Nil` is invalid, but it is
 not an error. An invalid value is an error when its type implements `Error`. `Optional` and
-`Result` may exist in the standard library as ordinary types that implement `Failable`, while an
+`Result` may exist in the standard library as ordinary types that implement `Fallible`, while an
 error value such as `Err` implements `Error`. The declaration syntax for a marker-only
 implementation remains open.
 
@@ -128,7 +128,7 @@ if (outcome is @ok) {
 An invalid result is not automatically propagated out of the enclosing function.
 
 `or` evaluates its fallback only when the preceding result is invalid. It handles any invalid
-state, including `Nil`, errors, and invalid states from user-defined `Failable` types. If the
+state, including `Nil`, errors, and invalid states from user-defined `Fallible` types. If the
 left side is valid, its valid value is the result and the fallback is not evaluated. If every
 alternative is invalid, the expression retains the last alternative's invalid state as its
 local result. The current invalid state is not passed to the fallback.
@@ -136,28 +136,29 @@ local result. The current invalid state is not passed to the fallback.
 Postfix `!` propagates the invalid state of an operation to the enclosing function. It does
 not convert `Nil` into an error or discard the original invalid value.
 
-### 8.4 `with` / `catch`
+### 8.4 `with` / provisional `invalid` handler
 
 `with` evaluates its initialization expressions in order. If one produces an invalid value,
-evaluation stops, the body is skipped, and the attached `catch` receives that original invalid
-value. `catch` handles any invalid state, including `Nil` and states from user-defined
-`Failable` types. It does not require the value's type to implement `Error`.
+evaluation stops, the body is skipped, and the attached initialization handler receives that
+original invalid value. It handles any invalid state, including `Nil` and states from user-defined
+`Fallible` types; it does not require the value's type to implement `Error`.
 
-The attached `catch` handles initialization only. It does not handle invalid states produced by
-operations in the `with` body. Use `fail` in the body to capture error values there. The block
-shape below illustrates the current proposal; exact handler grammar remains under discussion.
+`invalid` is a provisional name for this initialization handler, not a settled keyword. Whether
+this facility remains core syntax or is exposed through the standard library, its final handler
+name, and its exact grammar remain open. The initialization handler does not handle invalid
+states produced by operations in the `with` body; `catch` handles eligible errors there.
 
 ```zith
 with [connection: connectDb(), user: getUser(connection)] {
     process(user);
-} catch (invalid) {
-    // invalid is the original value produced during initialization
+} invalid (cause) {
+    // cause is the original invalid value produced during initialization
 }
 ```
 
-### 8.5 `fail` Blocks
+### 8.5 `catch` Blocks
 
-A `fail` block listens for invalid outcomes in its lexical scope after the block is declared.
+A `catch` block listens for invalid outcomes in its lexical scope after the block is declared.
 It captures an invalid value only when that value's type implements the marker capability
 `Error`. It does not capture `Nil` or other invalid values whose types do not implement `Error`.
 The block receives the original value with its original type, not a generic `Error` value or a
@@ -165,7 +166,7 @@ formatted diagnostic.
 
 ```zith
 {
-    fail (err) {
+    catch (err) {
         if (err is NotFound) {
             resume defaultConfig;
         }
@@ -176,9 +177,10 @@ formatted diagnostic.
 
 `resume x;` replaces the failed operation's result with `x` and continues after that operation.
 The replacement must match the operation's successful result type. If the error is not
-resumed, it continues propagating. `fail` is distinct from both `or` and `catch`: `or` handles
-any invalid state without passing it to the fallback, `catch` receives any invalid value from
-`with` initialization, and `fail` receives only invalid values whose types implement `Error`.
+resumed, it continues propagating. `catch` is distinct from `or` and the provisional
+initialization handler: `or` handles any invalid state without passing it to the fallback, the
+initialization handler receives any invalid value from `with` initialization, and `catch` receives
+only invalid values whose types implement `Error`.
 
 ### 8.6 `throw`
 

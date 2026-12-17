@@ -96,9 +96,7 @@ Neither VM silently changes into the other at runtime.
 - These limits reduce unbounded VM work, output, and host capability exposure.
   They do not isolate the compiler process or constrain code outside the VM.
 
-## Approval needed
+## Approval record
 
-Please confirm or revise the adapter model and proposed defaults before
-implementation: 1,000,000 VM instructions, 64 KiB captured output, a two-second
-timeout, browser-provided adapters in the playground, runner-provided adapters
-in the native CLI, and no restrictions on the separate native VM.
+The owner accepted this contract on 2026-12-15, including the adapter model and
+initial defaults. The CLI may override the three resource limits per run.
