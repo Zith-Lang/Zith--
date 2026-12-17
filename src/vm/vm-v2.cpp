@@ -206,6 +206,455 @@ auto externAlignedAlloc(RunState &state, const ExternCall &args, std::int64_t &r
                                                   static_cast<std::size_t>(alignment));
     if (offset == allocationFailure)
         return true;
+auto isNativeSimpleOpcode(Op op) -> bool {
+    switch (op) {
+    case Op::LoadConstI32:
+    case Op::LoadConstI64:
+    case Op::LoadConstI64FromPool:
+    case Op::LoadConstF32:
+    case Op::LoadConstF64:
+    case Op::Move:
+    case Op::AllocBytes:
+    case Op::MallocBytes:
+    case Op::StoreBytes:
+    case Op::StoreI8:
+    case Op::StoreI64:
+    case Op::LoadBytes:
+    case Op::LoadI8:
+    case Op::LoadI64:
+    case Op::IndexLoad:
+    case Op::FieldPtr:
+    case Op::MakeSlice:
+    case Op::SlicePtr:
+    case Op::SliceLen:
+    case Op::MemCopy:
+    case Op::Add:
+    case Op::Sub:
+    case Op::Mul:
+    case Op::Div:
+    case Op::Rem:
+    case Op::BitAnd:
+    case Op::BitOr:
+    case Op::BitXor:
+    case Op::Shl:
+    case Op::Shr:
+    case Op::Neg:
+    case Op::Not:
+    case Op::BitNot:
+    case Op::Eq:
+    case Op::Ne:
+    case Op::Lt:
+    case Op::Le:
+    case Op::Gt:
+    case Op::Ge:
+    case Op::CallFn:
+    case Op::CallExtern:
+    case Op::CallExternRange:
+    case Op::CallExternRef:
+    case Op::Ret:
+    case Op::Branch:
+    case Op::Branch2:
+    case Op::Jump:
+        return true;
+    default:
+        return false;
+    }
+}
+
+auto executeNativeSimple(NativeSimpleContext &context, int32_t expectedOpcode) -> int32_t {
+    static_assert(static_cast<int32_t>(Op::LoadConstI32) == 0);
+    static_assert(static_cast<int32_t>(Op::LoadConstI64) == 1);
+    static_assert(static_cast<int32_t>(Op::LoadConstI64FromPool) == 2);
+    static_assert(static_cast<int32_t>(Op::LoadConstF32) == 3);
+    static_assert(static_cast<int32_t>(Op::LoadConstF64) == 4);
+    static_assert(static_cast<int32_t>(Op::Move) == 8);
+    static_assert(static_cast<int32_t>(Op::AllocBytes) == 9);
+    static_assert(static_cast<int32_t>(Op::MallocBytes) == 10);
+    static_assert(static_cast<int32_t>(Op::MemCopy) == 22);
+    static_assert(static_cast<int32_t>(Op::Add) == 23);
+    static_assert(static_cast<int32_t>(Op::Sub) == 24);
+    static_assert(static_cast<int32_t>(Op::Mul) == 25);
+    static_assert(static_cast<int32_t>(Op::Ge) == 41);
+    static_assert(static_cast<int32_t>(Op::CallFn) == 42);
+    static_assert(static_cast<int32_t>(Op::CallExtern) == 47);
+    static_assert(static_cast<int32_t>(Op::CallExternRange) == 48);
+    static_assert(static_cast<int32_t>(Op::CallExternRef) == 49);
+    static_assert(static_cast<int32_t>(Op::Ret) == 50);
+    static_assert(static_cast<int32_t>(Op::Branch) == 51);
+    static_assert(static_cast<int32_t>(Op::Branch2) == 52);
+    static_assert(static_cast<int32_t>(Op::Jump) == 53);
+
+    auto &state              = *context.state;
+    const auto &fn           = *context.function;
+    auto &regs               = *context.regs;
+    const std::size_t pc     = *context.pc;
+    const Instr &instr       = fn.body[pc];
+    const Op op              = static_cast<Op>(expectedOpcode);
+    const int32_t nextOpcode = static_cast<int32_t>(fn.body[pc + 1U].op);
+
+    state.lastFunction    = fn.name;
+    state.lastInstruction = pc;
+    if (op == Op::Ret) {
+        context.returned    = true;
+        context.returnValue = getReg(regs, instr.a);
+        context.hasAux      = fn.returnsSlice;
+        context.aux = fn.returnsSlice ? getReg(regs, static_cast<uint16_t>(instr.a + 1)) : 0;
+        return stopAfterReadingNextOpcode(nextOpcode);
+    }
+    if (op == Op::Branch || op == Op::Branch2 || op == Op::Jump) {
+        if (op == Op::Jump)
+            *context.pc = instr.imm;
+        else if (op == Op::Branch)
+            *context.pc = getReg(regs, instr.b) != 0 ? instr.imm : pc + 1;
+        else
+            *context.pc = getReg(regs, instr.b) != 0 ? instr.imm : instr.d;
+        return static_cast<int32_t>(fn.body[*context.pc].op);
+    }
+    const uint16_t dst = instr.a;
+    const uint16_t lhs = instr.b;
+    const uint16_t rhs = instr.c;
+    bool ok            = true;
+    switch (op) {
+    case Op::LoadConstI32:
+    case Op::LoadConstI64:
+        ok = setReg(regs, dst, instr.imm);
+        break;
+    case Op::LoadConstI64FromPool:
+        ok = instr.imm < state.module->i64Constants.size() &&
+             setReg(regs, dst, state.module->i64Constants[instr.imm]);
+        break;
+    case Op::LoadConstF32:
+    case Op::LoadConstF64: {
+        if (instr.imm >= state.module->f64Constants.size()) {
+            ok = false;
+            break;
+        }
+        int64_t bits = 0;
+        std::memcpy(&bits, &state.module->f64Constants[instr.imm], sizeof(bits));
+        ok = setReg(regs, dst, bits);
+        break;
+    }
+    case Op::Move:
+        ok = setReg(regs, dst, getReg(regs, lhs));
+        break;
+    case Op::AllocBytes:
+    case Op::MallocBytes: {
+        const std::size_t count  = static_cast<std::size_t>(getReg(regs, lhs));
+        const std::size_t align  = static_cast<std::size_t>(getReg(regs, rhs));
+        const std::size_t offset = op == Op::AllocBytes ? state.memory->allocBytes(count, align)
+                                                        : state.memory->mallocBytes(count, align);
+        ok = offset != allocationFailure && setReg(regs, dst, static_cast<int64_t>(offset));
+        break;
+    }
+    case Op::StoreBytes: {
+        if (instr.imm >= state.module->strings.size()) {
+            ok = false;
+            break;
+        }
+        const auto text = state.module->strings[instr.imm];
+        const std::vector<uint8_t> bytes(text.begin(), text.end());
+        const auto offset = static_cast<std::size_t>(getReg(regs, dst));
+        ok                = state.memory->write(offset, bytes);
+        break;
+    }
+    case Op::StoreI64: {
+        const auto offset = static_cast<std::size_t>(getReg(regs, dst));
+        const auto value  = static_cast<uint64_t>(getReg(regs, lhs));
+        std::array<uint8_t, sizeof(value)> bytes{};
+        for (std::size_t i = 0; i < bytes.size(); ++i)
+            bytes[i] = static_cast<uint8_t>(value >> (i * 8U));
+        ok = state.memory->write(offset, bytes);
+        break;
+    }
+    case Op::StoreI8: {
+        const auto offset = static_cast<std::size_t>(getReg(regs, dst));
+        const std::array<uint8_t, 1> bytes{static_cast<uint8_t>(getReg(regs, lhs))};
+        ok = state.memory->write(offset, bytes);
+        break;
+    }
+    case Op::LoadBytes: {
+        const auto offset = static_cast<std::size_t>(getReg(regs, lhs));
+        const auto count  = static_cast<std::size_t>(getReg(regs, rhs));
+        const auto bytes  = state.memory->read(offset, count);
+        if (bytes.size() != count) {
+            ok = false;
+            break;
+        }
+        int64_t value = 0;
+        for (std::size_t i = 0; i < count && i < sizeof(value); ++i)
+            value = (value << 8) | bytes[i];
+        ok = setReg(regs, dst, value);
+        break;
+    }
+    case Op::LoadI64: {
+        const auto offset = static_cast<std::size_t>(getReg(regs, lhs));
+        const auto bytes  = state.memory->read(offset, sizeof(uint64_t));
+        if (bytes.size() != sizeof(uint64_t)) {
+            ok = false;
+            break;
+        }
+        uint64_t value = 0;
+        for (std::size_t i = 0; i < bytes.size(); ++i)
+            value |= static_cast<uint64_t>(bytes[i]) << (i * 8U);
+        ok = setReg(regs, dst, static_cast<int64_t>(value));
+        break;
+    }
+    case Op::LoadI8: {
+        const auto offset = static_cast<std::size_t>(getReg(regs, lhs));
+        const auto bytes  = state.memory->read(offset, 1U);
+        ok                = bytes.size() == 1U && setReg(regs, dst, bytes[0]);
+        break;
+    }
+    case Op::IndexLoad: {
+        const auto index         = getReg(regs, rhs);
+        const bool raw           = (instr.e & 2U) != 0U;
+        const bool addressResult = (instr.e & 4U) != 0U;
+        if (index < 0) {
+            ok = false;
+            break;
+        }
+        if (!raw) {
+            const auto signedSize = (instr.e & 1U) != 0U ? getReg(regs, instr.d) : instr.d;
+            if (signedSize < 0 ||
+                static_cast<uint64_t>(index) >= static_cast<uint64_t>(signedSize)) {
+                ok = false;
+                break;
+            }
+        }
+        const auto base = getReg(regs, lhs);
+        if (base < 0) {
+            ok = false;
+            break;
+        }
+        const auto element       = static_cast<uint64_t>(instr.imm);
+        const auto unsignedIndex = static_cast<uint64_t>(index);
+        const auto baseOffset    = static_cast<uint64_t>(base);
+        if (unsignedIndex > std::numeric_limits<uint64_t>::max() / element) {
+            ok = false;
+            break;
+        }
+        const auto relative = unsignedIndex * element;
+        if (baseOffset > std::numeric_limits<uint64_t>::max() - relative) {
+            ok = false;
+            break;
+        }
+        const auto address = baseOffset + relative;
+        const auto offset  = static_cast<std::size_t>(address);
+        if (static_cast<uint64_t>(offset) != address) {
+            ok = false;
+            break;
+        }
+        if (addressResult) {
+            ok = setReg(regs, dst, static_cast<int64_t>(address));
+            break;
+        }
+        const auto bytes = state.memory->read(offset, sizeof(uint64_t));
+        if (bytes.size() != sizeof(uint64_t)) {
+            ok = false;
+            break;
+        }
+        uint64_t value = 0;
+        for (std::size_t i = 0; i < bytes.size(); ++i)
+            value |= static_cast<uint64_t>(bytes[i]) << (i * 8U);
+        ok = setReg(regs, dst, static_cast<int64_t>(value));
+        break;
+    }
+    case Op::FieldPtr: {
+        const std::size_t base = static_cast<std::size_t>(getReg(regs, lhs));
+        ok                     = setReg(regs, dst, static_cast<int64_t>(base + instr.imm));
+        break;
+    }
+    case Op::MakeSlice:
+        ok = setReg(regs, dst, getReg(regs, lhs)) &&
+             setReg(regs, static_cast<uint16_t>(dst + 1), getReg(regs, rhs));
+        break;
+    case Op::SlicePtr:
+        ok = lhs + 1 < regs.size() && setReg(regs, dst, regs[lhs]);
+        break;
+    case Op::SliceLen:
+        ok = lhs + 1 < regs.size() && setReg(regs, dst, regs[lhs + 1]);
+        break;
+    case Op::MemCopy: {
+        const auto dstOffset = static_cast<std::size_t>(getReg(regs, dst));
+        const auto srcOffset = static_cast<std::size_t>(getReg(regs, lhs));
+        const auto count     = static_cast<std::size_t>(getReg(regs, rhs));
+        ok                   = state.memory->copy(dstOffset, srcOffset, count);
+        break;
+    }
+    case Op::Add:
+    case Op::Sub:
+    case Op::Mul:
+    case Op::Div:
+    case Op::Rem:
+    case Op::BitAnd:
+    case Op::BitOr:
+    case Op::BitXor:
+    case Op::Shl:
+    case Op::Shr:
+        if (isF64Register(fn, lhs) &&
+            (op == Op::Add || op == Op::Sub || op == Op::Mul || op == Op::Div || op == Op::Rem)) {
+            const double left  = getF64Register(regs, lhs);
+            const double right = getF64Register(regs, rhs);
+            double result      = 0;
+            if (op == Op::Add)
+                result = left + right;
+            else if (op == Op::Sub)
+                result = left - right;
+            else if (op == Op::Mul)
+                result = left * right;
+            else if (op == Op::Div)
+                result = left / right;
+            else
+                result = std::fmod(left, right);
+            ok = setReg(regs, dst, f64RegisterBits(result));
+        } else {
+            const int64_t left  = getReg(regs, lhs);
+            const int64_t right = getReg(regs, rhs);
+            int64_t result      = 0;
+            if (op == Op::Div || op == Op::Rem) {
+                if (right == 0) {
+                    ok = false;
+                    break;
+                }
+                result = op == Op::Div ? left / right : left % right;
+            } else if (op == Op::Add) {
+                result = left + right;
+            } else if (op == Op::Sub) {
+                result = left - right;
+            } else if (op == Op::Mul) {
+                result = left * right;
+            } else if (op == Op::BitAnd) {
+                result = left & right;
+            } else if (op == Op::BitOr) {
+                result = left | right;
+            } else if (op == Op::BitXor) {
+                result = left ^ right;
+            } else if (op == Op::Shl) {
+                result = left << (right & 63);
+            } else {
+                result = left >> (right & 63);
+            }
+            ok = setReg(regs, dst, result);
+        }
+        break;
+    case Op::Neg:
+        ok = setReg(regs, dst,
+                    isF64Register(fn, lhs) ? f64RegisterBits(-getF64Register(regs, lhs))
+                                           : -getReg(regs, lhs));
+        break;
+    case Op::Not:
+        ok = setReg(regs, dst, getReg(regs, lhs) == 0 ? 1 : 0);
+        break;
+    case Op::BitNot:
+        ok = setReg(regs, dst, ~getReg(regs, lhs));
+        break;
+    case Op::Eq:
+    case Op::Ne:
+    case Op::Lt:
+    case Op::Le:
+    case Op::Gt:
+    case Op::Ge: {
+        bool result = false;
+        if (isF64Register(fn, lhs) && isF64Register(fn, rhs)) {
+            const double left  = getF64Register(regs, lhs);
+            const double right = getF64Register(regs, rhs);
+            switch (op) {
+            case Op::Eq:
+                result = left <= right && left >= right;
+                break;
+            case Op::Ne:
+                result = !(left <= right && left >= right);
+                break;
+            case Op::Lt:
+                result = left < right;
+                break;
+            case Op::Le:
+                result = left <= right;
+                break;
+            case Op::Gt:
+                result = left > right;
+                break;
+            case Op::Ge:
+                result = left >= right;
+                break;
+            default:
+                break;
+            }
+        } else {
+            const int64_t left  = getReg(regs, lhs);
+            const int64_t right = getReg(regs, rhs);
+            switch (op) {
+            case Op::Eq:
+                result = left == right;
+                break;
+            case Op::Ne:
+                result = left != right;
+                break;
+            case Op::Lt:
+                result = left < right;
+                break;
+            case Op::Le:
+                result = left <= right;
+                break;
+            case Op::Gt:
+                result = left > right;
+                break;
+            case Op::Ge:
+                result = left >= right;
+                break;
+            default:
+                break;
+            }
+        }
+        ok = setReg(regs, dst, result ? 1 : 0);
+        break;
+    }
+    case Op::CallFn: {
+        const auto *callee = &state.module->functions[instr.imm];
+        std::vector<int64_t> calleeRegs(callee->regCount, 0);
+        if (callee->paramCount > 0)
+            calleeRegs[0] = getReg(regs, lhs);
+        if (callee->paramCount > 1)
+            calleeRegs[1] = getReg(regs, rhs);
+        const auto result = runFunction(state, *callee, calleeRegs);
+        ok                = result.ok && setReg(regs, dst, result.value);
+        if (ok && result.hasAux)
+            ok = setReg(regs, static_cast<uint16_t>(dst + 1), result.aux);
+        break;
+    }
+    case Op::CallExtern: {
+        const auto name = state.module->externs[instr.imm];
+        const ExternCall args{getReg(regs, lhs), getReg(regs, rhs), getReg(regs, instr.d),
+                              getReg(regs, instr.e)};
+        int64_t result = 0;
+        ok = dispatchScalarExtern(state, name, args, result) && setReg(regs, dst, result);
+        break;
+    }
+    case Op::CallExternRef: {
+        const auto ref  = static_cast<std::size_t>(getReg(regs, lhs));
+        const auto name = state.module->externs[ref];
+        const ExternCall args{getReg(regs, rhs), getReg(regs, instr.imm), getReg(regs, instr.d),
+                              getReg(regs, instr.e)};
+        int64_t result = 0;
+        ok = dispatchScalarExtern(state, name, args, result) && setReg(regs, dst, result);
+        break;
+    }
+    case Op::CallExternRange:
+        ok = executeNativeExternRange(context, instr);
+        break;
+    default:
+        ok = false;
+        break;
+    }
+    if (!ok) {
+        context.ok = false;
+        return stopAfterReadingNextOpcode(nextOpcode);
+    }
+
+    *context.pc = pc + 1;
+    return nextOpcode;
+}
+
     if (!std::in_range<std::int64_t>(offset)) {
         (void)state.memory->freeBytes(offset);
         return true;
