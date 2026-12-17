@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -43,14 +45,115 @@ struct RunState {
     common::TestOutputBuffer output;
     std::string message;
     std::string_view lastFunction;
-    std::size_t lastInstruction = 0;
-    RunStatus status            = RunStatus::Ok;
+    std::size_t lastInstruction   = 0;
+    RunStatus status              = RunStatus::Ok;
+    const SandboxOptions *sandbox = nullptr;
+    std::uint64_t instructions    = 0;
+    std::size_t outputBytes       = 0;
+    std::chrono::steady_clock::time_point deadline{};
 };
 
+struct FunctionReturn {
+    bool ok       = false;
+    int64_t value = 0;
+    bool hasAux   = false;
+    int64_t aux   = 0;
+};
+
+struct ExternCall {
+    int64_t arg0 = 0;
+    int64_t arg1 = 0;
+    int64_t arg2 = 0;
+    int64_t arg3 = 0;
+};
+
+struct NativeSimpleContext {
+    RunState *state            = nullptr;
+    const Function *function   = nullptr;
+    std::vector<int64_t> *regs = nullptr;
+    std::size_t *pc            = nullptr;
+    bool ok                    = true;
+    bool returned              = false;
+    int64_t returnValue        = 0;
+    bool hasAux                = false;
+    int64_t aux                = 0;
+};
+
+auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs) -> FunctionReturn;
+auto dispatchScalarExtern(RunState &state, std::string_view name, const ExternCall &args,
+                          int64_t &result) -> bool;
+auto executeNativeExternRange(NativeSimpleContext &context, const Instr &instr) -> bool;
+
+std::atomic<NativeDispatchRunner> nativeDispatchRunner{nullptr};
+
+constexpr int32_t nativeDispatchStopBit = 0x100;
+
+auto stopAfterReadingNextOpcode(int32_t nextOpcode) -> int32_t {
+    // Native Dispatch has no state above the Op byte range, so this derived
+    // opcode ends the trampoline after the required unconditional read.
+    return nextOpcode | nativeDispatchStopBit;
+}
+
+auto hasSandboxAdapter(const RunState &state, std::string_view name) -> bool {
+    if (state.sandbox == nullptr)
+        return true;
+    for (const auto &adapter : state.sandbox->adapters)
+        if (adapter.name == name)
+            return true;
+    return false;
+}
+
+auto findSandboxAdapter(const RunState &state, std::string_view name) -> const ExternAdapter * {
+    if (state.sandbox == nullptr)
+        return nullptr;
+    for (const auto &adapter : state.sandbox->adapters)
+        if (adapter.name == name)
+            return &adapter;
+    return nullptr;
+}
+
 void appendOutput(RunState &state, std::string_view bytes) {
+    if (state.sandbox != nullptr &&
+        (bytes.size() > state.sandbox->maxOutputBytes ||
+         state.outputBytes > state.sandbox->maxOutputBytes - bytes.size())) {
+        state.status  = RunStatus::SandboxViolation;
+        state.message = "R10005: sandbox output limit exceeded";
+        return;
+    }
+    state.outputBytes += bytes.size();
     state.output.append(bytes);
     if (state.io.writeStdout != nullptr)
         state.io.writeStdout(state.io.context, bytes);
+}
+
+auto adapterReadGuest(void *context, std::size_t offset, std::span<std::uint8_t> output) -> bool {
+    auto &state      = *static_cast<RunState *>(context);
+    const auto bytes = state.memory->read(offset, output.size());
+    if (bytes.size() != output.size())
+        return false;
+    std::copy(bytes.begin(), bytes.end(), output.begin());
+    return true;
+}
+
+auto adapterWriteGuest(void *context, std::size_t offset, std::span<const std::uint8_t> bytes)
+    -> bool {
+    auto &state = *static_cast<RunState *>(context);
+    return state.memory->write(offset, bytes);
+}
+
+auto adapterWriteOutput(void *context, std::string_view bytes) -> bool {
+    auto &state = *static_cast<RunState *>(context);
+    appendOutput(state, bytes);
+    return state.status == RunStatus::Ok;
+}
+
+auto adapterReadInputByte(void *context) -> int {
+    auto &state = *static_cast<RunState *>(context);
+    return state.io.readByte == nullptr ? -1 : state.io.readByte(state.io.context);
+}
+
+auto makeAdapterAccess(RunState &state) -> SandboxAdapterAccess {
+    return {&state, adapterReadGuest, adapterWriteGuest, adapterWriteOutput, adapterReadInputByte};
 }
 
 auto statusText(RunStatus status) -> std::string_view {
@@ -67,6 +170,8 @@ auto statusText(RunStatus status) -> std::string_view {
         return "out of linear memory";
     case RunStatus::Cancelled:
         return "cancelled";
+    case RunStatus::SandboxViolation:
+        return "sandbox violation";
     }
     return "unknown status";
 }
@@ -101,111 +206,6 @@ auto setReg(std::vector<int64_t> &regs, uint16_t index, int64_t value) -> bool {
     return true;
 }
 
-auto findFunction(const Module &module, std::string_view name) -> const Function * {
-    for (const auto &fn : module.functions)
-        if (fn.name == name)
-            return &fn;
-    return nullptr;
-}
-
-auto missingRegister(const Function &fn, uint16_t index, bool pair) -> bool {
-    const uint32_t count = static_cast<uint32_t>(fn.regCount);
-    return index >= count || (pair && static_cast<uint32_t>(index) + 1 >= count);
-}
-
-auto invalidJumpTarget(const Function &fn, const Instr &instr) -> bool {
-    return instr.imm >= fn.body.size();
-}
-
-auto formatVariadic(std::string_view format, std::span<const int64_t> args,
-                    std::size_t firstArgument, std::string &output) -> bool {
-    std::size_t nextArgument = firstArgument;
-    for (std::size_t i = 0; i < format.size(); ++i) {
-        if (format[i] != '%') {
-            output.push_back(format[i]);
-            continue;
-        }
-        if (++i >= format.size())
-            return false;
-        if (format[i] == '%') {
-            output.push_back('%');
-            continue;
-        }
-        if (nextArgument >= args.size())
-            return false;
-        const auto value = args[nextArgument++];
-        if (format[i] == 'u') {
-            output += std::to_string(static_cast<std::uint64_t>(value));
-        } else if (format[i] == 'd') {
-            output += std::to_string(value);
-        } else if (format[i] == 'g') {
-            double floating = 0;
-            std::memcpy(&floating, &value, sizeof(floating));
-            output += std::to_string(floating);
-        } else {
-            return false;
-        }
-    }
-    return true;
-}
-
-struct ExternCall {
-    std::int64_t arg0 = 0;
-    std::int64_t arg1 = 0;
-    std::int64_t arg2 = 0;
-    std::int64_t arg3 = 0;
-};
-
-using ExternHandler = auto (*)(RunState &, const ExternCall &, std::int64_t &) -> bool;
-
-auto externPuts(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
-    (void)result;
-    const std::string_view text = state.memory->cstring(static_cast<std::size_t>(args.arg0));
-    if (text.empty())
-        return false;
-    appendOutput(state, text);
-    appendOutput(state, "\n");
-    return true;
-}
-
-auto externPutchar(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
-    (void)result;
-    const char value = static_cast<char>(args.arg0);
-    appendOutput(state, std::string_view(&value, 1U));
-    return true;
-}
-
-auto externWriteStdout(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
-    (void)result;
-    if (args.arg1 > 0) {
-        const std::string_view text = state.memory->stringView(static_cast<std::size_t>(args.arg0),
-                                                               static_cast<std::size_t>(args.arg1));
-        appendOutput(state, text);
-    }
-    return true;
-}
-
-auto externMalloc(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
-    result = static_cast<std::int64_t>(
-        state.memory->mallocBytes(static_cast<std::size_t>(args.arg0), 1));
-    return true;
-}
-
-auto externAlignedAlloc(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
-    result = 0;
-    if (args.arg0 <= 0 || args.arg1 <= 0)
-        return true;
-
-    const auto alignment = static_cast<std::uint64_t>(args.arg0);
-    const auto size      = static_cast<std::uint64_t>(args.arg1);
-    if (!std::in_range<std::size_t>(alignment) || !std::in_range<std::size_t>(size) ||
-        (alignment & (alignment - 1U)) != 0U || size % alignment != 0U)
-        return true;
-
-    const auto offset = state.memory->mallocBytes(static_cast<std::size_t>(size),
-                                                  static_cast<std::size_t>(alignment));
-    if (offset == allocationFailure)
-        return true;
 auto isNativeSimpleOpcode(Op op) -> bool {
     switch (op) {
     case Op::LoadConstI32:
@@ -655,6 +655,104 @@ auto executeNativeSimple(NativeSimpleContext &context, int32_t expectedOpcode) -
     return nextOpcode;
 }
 
+auto findFunction(const Module &module, std::string_view name) -> const Function * {
+    for (const auto &fn : module.functions)
+        if (fn.name == name)
+            return &fn;
+    return nullptr;
+}
+
+auto missingRegister(const Function &fn, uint16_t index, bool pair) -> bool {
+    const uint32_t count = static_cast<uint32_t>(fn.regCount);
+    return index >= count || (pair && static_cast<uint32_t>(index) + 1 >= count);
+}
+
+auto invalidJumpTarget(const Function &fn, const Instr &instr) -> bool {
+    return instr.imm >= fn.body.size();
+}
+
+auto formatVariadic(std::string_view format, std::span<const int64_t> args,
+                    std::size_t firstArgument, std::string &output) -> bool {
+    std::size_t nextArgument = firstArgument;
+    for (std::size_t i = 0; i < format.size(); ++i) {
+        if (format[i] != '%') {
+            output.push_back(format[i]);
+            continue;
+        }
+        if (++i >= format.size())
+            return false;
+        if (format[i] == '%') {
+            output.push_back('%');
+            continue;
+        }
+        if (nextArgument >= args.size())
+            return false;
+        const auto value = args[nextArgument++];
+        if (format[i] == 'u') {
+            output += std::to_string(static_cast<std::uint64_t>(value));
+        } else if (format[i] == 'd') {
+            output += std::to_string(value);
+        } else if (format[i] == 'g') {
+            double floating = 0;
+            std::memcpy(&floating, &value, sizeof(floating));
+            output += std::to_string(floating);
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+using ExternHandler = auto (*)(RunState &, const ExternCall &, std::int64_t &) -> bool;
+
+auto externPuts(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
+    (void)result;
+    const std::string_view text = state.memory->cstring(static_cast<std::size_t>(args.arg0));
+    if (text.empty())
+        return false;
+    appendOutput(state, text);
+    appendOutput(state, "\n");
+    return true;
+}
+
+auto externPutchar(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
+    (void)result;
+    const char value = static_cast<char>(args.arg0);
+    appendOutput(state, std::string_view(&value, 1U));
+    return true;
+}
+
+auto externWriteStdout(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
+    (void)result;
+    if (args.arg1 > 0) {
+        const std::string_view text = state.memory->stringView(static_cast<std::size_t>(args.arg0),
+                                                               static_cast<std::size_t>(args.arg1));
+        appendOutput(state, text);
+    }
+    return true;
+}
+
+auto externMalloc(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
+    result = static_cast<std::int64_t>(
+        state.memory->mallocBytes(static_cast<std::size_t>(args.arg0), 1));
+    return true;
+}
+
+auto externAlignedAlloc(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
+    result = 0;
+    if (args.arg0 <= 0 || args.arg1 <= 0)
+        return true;
+
+    const auto alignment = static_cast<std::uint64_t>(args.arg0);
+    const auto size      = static_cast<std::uint64_t>(args.arg1);
+    if (!std::in_range<std::size_t>(alignment) || !std::in_range<std::size_t>(size) ||
+        (alignment & (alignment - 1U)) != 0U || size % alignment != 0U)
+        return true;
+
+    const auto offset = state.memory->mallocBytes(static_cast<std::size_t>(size),
+                                                  static_cast<std::size_t>(alignment));
+    if (offset == allocationFailure)
+        return true;
     if (!std::in_range<std::int64_t>(offset)) {
         (void)state.memory->freeBytes(offset);
         return true;
@@ -824,12 +922,12 @@ auto externGetchar(RunState &state, const ExternCall &args, std::int64_t &result
     (void)args;
     result = state.io.readByte == nullptr ? -1 : state.io.readByte(state.io.context);
     if (result == -2) {
-        state.status = RunStatus::Cancelled;
+        state.status  = RunStatus::Cancelled;
         state.message = "execution cancelled while waiting for input";
         return false;
     }
     if (result < -1 || result > 255) {
-        state.status = RunStatus::Trap;
+        state.status  = RunStatus::Trap;
         state.message = "input callback returned a value outside the byte/EOF range";
         return false;
     }
@@ -866,6 +964,17 @@ constexpr std::array<ExternEntry, 17> kValidatedExterns{{
 
 auto dispatchScalarExtern(RunState &state, std::string_view name, const ExternCall &args,
                           std::int64_t &result) -> bool {
+    if (!hasSandboxAdapter(state, name)) {
+        state.status  = RunStatus::SandboxViolation;
+        state.message = "R10005: no sandbox adapter for extern '" + std::string(name) + "'";
+        return false;
+    }
+    if (const auto *adapter = findSandboxAdapter(state, name);
+        adapter != nullptr && adapter->invoke != nullptr) {
+        const std::array<std::int64_t, 4> values{args.arg0, args.arg1, args.arg2, args.arg3};
+        auto access = makeAdapterAccess(state);
+        return adapter->invoke(access, name, values, result);
+    }
     if (name == "zith_environment_runtime_supported") {
         result = 0;
         return true;
@@ -878,10 +987,58 @@ auto dispatchScalarExtern(RunState &state, std::string_view name, const ExternCa
     return false;
 }
 
-/// Return false when the module does not satisfy v2's invariant that every
-/// operand names a register/label that exists. This is a static shape check,
-/// so invalid guest IR reports Trap before any memory or I/O side effects.
+auto executeNativeExternRange(NativeSimpleContext &context, const Instr &instr) -> bool {
+    auto &state = *context.state;
+    auto &regs = *context.regs;
+    const auto base = static_cast<std::size_t>(instr.b);
+    const auto count = static_cast<std::size_t>(instr.c);
+    const auto name = state.module->externs[instr.imm];
+    if (!hasSandboxAdapter(state, name)) {
+        state.status = RunStatus::SandboxViolation;
+        state.message = "R10005: no sandbox adapter for extern '" + std::string(name) + "'";
+        return false;
+    }
+    const auto args = std::span<const int64_t>(regs.data() + base, count);
+    if (const auto *adapter = findSandboxAdapter(state, name);
+        adapter != nullptr && adapter->invoke != nullptr) {
+        int64_t value = 0;
+        auto access = makeAdapterAccess(state);
+        return adapter->invoke(access, name, args, value) && setReg(regs, instr.a, value);
+    }
+    if (name != "printf" && name != "snprintf") {
+        state.message = "unsupported extern '" + std::string(name) +
+                        "' in VM v2 variadic call";
+        return false;
+    }
+    if ((name == "printf" && count < 1) || (name == "snprintf" && count < 3))
+        return false;
+
+    std::string formatted;
+    if (name == "printf") {
+        const auto format = state.memory->cstring(static_cast<std::size_t>(args[0]));
+        if (!formatVariadic(format, args, 1, formatted))
+            return false;
+        appendOutput(state, formatted);
+    } else {
+        const auto buffer = args[0];
+        const auto capacity = args[1];
+        const auto format = state.memory->cstring(static_cast<std::size_t>(args[2]));
+        if (capacity <= 0 || !formatVariadic(format, args, 3, formatted))
+            return false;
+        if (formatted.size() >= static_cast<std::size_t>(capacity))
+            formatted.resize(static_cast<std::size_t>(capacity) - 1U);
+        if (!state.memory->writeString(static_cast<std::size_t>(buffer), formatted))
+            return false;
+    }
+    return setReg(regs, instr.a, static_cast<int64_t>(formatted.size()));
+}
+
+/// Return false when the module does not satisfy v2's static shape invariants:
+/// operands name existing registers/labels and every body has a valid trailing
+/// opcode slot. Invalid guest IR traps before memory or I/O side effects.
 auto validateFunctionShape(const Function &fn) -> bool {
+    if (!fn.body.hasValidTrailingSlot())
+        return false;
     for (std::size_t pc = 0; pc < fn.body.size(); ++pc) {
         const auto &instr  = fn.body[pc];
         const uint16_t dst = instr.a;
@@ -1057,16 +1214,6 @@ auto validateFunctionShape(const Function &fn) -> bool {
     return true;
 }
 
-/// Result of running one function frame. `hasAux` is set when the callee
-/// returns a slice by value, in which case `aux` carries the length half that
-/// lives in the register immediately after the return register.
-struct FunctionReturn {
-    bool ok       = false;
-    int64_t value = 0;
-    bool hasAux   = false;
-    int64_t aux   = 0;
-};
-
 auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs)
     -> FunctionReturn {
     const Function *currentFunction = &fn;
@@ -1081,12 +1228,40 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
 
             std::size_t pc = 0;
             while (pc < currentFunction->body.size()) {
+                if (state.status != RunStatus::Ok)
+                    return {false, 0};
                 state.lastFunction    = currentFunction->name;
                 state.lastInstruction = pc;
                 const auto &instr     = currentFunction->body[pc];
-                const uint16_t dst    = instr.a;
-                const uint16_t lhs    = instr.b;
-                const uint16_t rhs    = instr.c;
+                if (state.sandbox != nullptr) {
+                    if (state.instructions >= state.sandbox->maxInstructions) {
+                        state.status  = RunStatus::SandboxViolation;
+                        state.message = "R10005: sandbox instruction limit exceeded";
+                        return {false, 0};
+                    }
+                    if (std::chrono::steady_clock::now() >= state.deadline) {
+                        state.status  = RunStatus::SandboxViolation;
+                        state.message = "R10005: sandbox wall-clock timeout exceeded";
+                        return {false, 0};
+                    }
+                    ++state.instructions;
+                }
+                const uint16_t dst = instr.a;
+                const uint16_t lhs = instr.b;
+                const uint16_t rhs = instr.c;
+
+                if (state.sandbox == nullptr && isNativeSimpleOpcode(instr.op)) {
+                    const auto runner = nativeDispatchRunner.load(std::memory_order_acquire);
+                    if (runner != nullptr) {
+                        NativeSimpleContext context{&state, currentFunction, &regs, &pc};
+                        (void)runner(&context, static_cast<int32_t>(instr.op));
+                        if (!context.ok)
+                            return {false, 0};
+                        if (context.returned)
+                            return {true, context.returnValue, context.hasAux, context.aux};
+                        continue;
+                    }
+                }
 
                 switch (instr.op) {
                 case Op::LoadConstI32:
@@ -1463,6 +1638,24 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
                     if (base > regs.size() || count > regs.size() - base)
                         return {false, 0};
                     const std::string_view name = state.module->externs[instr.imm];
+                    if (!hasSandboxAdapter(state, name)) {
+                        state.status = RunStatus::SandboxViolation;
+                        state.message =
+                            "R10005: no sandbox adapter for extern '" + std::string(name) + "'";
+                        return {false, 0};
+                    }
+                    if (const auto *adapter = findSandboxAdapter(state, name);
+                        adapter != nullptr && adapter->invoke != nullptr) {
+                        std::int64_t value = 0;
+                        auto access        = makeAdapterAccess(state);
+                        if (!adapter->invoke(
+                                access, name,
+                                std::span<const std::int64_t>(regs.data() + base, count), value) ||
+                            !setReg(regs, dst, value))
+                            return {false, 0};
+                        pc++;
+                        break;
+                    }
                     if (name != "printf" && name != "snprintf") {
                         state.message =
                             "unsupported extern '" + std::string(name) + "' in VM v2 variadic call";
@@ -1642,9 +1835,48 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
 
 } // namespace
 
+void installNativeDispatchRunner(NativeDispatchRunner runner) noexcept {
+    nativeDispatchRunner.store(runner, std::memory_order_release);
+}
+
+extern "C" int32_t zith_vm_execute_simple(void *context, int32_t expectedOpcode) {
+    if (context == nullptr)
+        return -1;
+    return executeNativeSimple(*static_cast<NativeSimpleContext *>(context), expectedOpcode);
+}
+
+auto builtinSandboxAdapters() noexcept -> std::span<const ExternAdapter> {
+    static constexpr std::array adapters{
+        ExternAdapter{"puts"},
+        ExternAdapter{"putchar"},
+        ExternAdapter{"write_stdout"},
+        ExternAdapter{"malloc"},
+        ExternAdapter{"aligned_alloc"},
+        ExternAdapter{"calloc"},
+        ExternAdapter{"free"},
+        ExternAdapter{"realloc"},
+        ExternAdapter{"snprintf"},
+        ExternAdapter{"strlen"},
+        ExternAdapter{"memcpy"},
+        ExternAdapter{"strncmp"},
+        ExternAdapter{"strcpy"},
+        ExternAdapter{"strcat"},
+        ExternAdapter{"strcmp"},
+        ExternAdapter{"memcmp"},
+        ExternAdapter{"getchar"},
+        ExternAdapter{"printf"},
+        ExternAdapter{"zith_environment_runtime_supported"},
+    };
+    return adapters;
+}
+
 Vm::Vm(std::size_t linearMemoryCapacity) : memory_(linearMemoryCapacity) {}
 
-auto Vm::runMain(const Module &module, IoCallbacks io) -> RunResult {
+auto Vm::runMain(const Module &module, IoCallbacks io, const SandboxOptions *sandbox) -> RunResult {
+    if (sandbox != nullptr && (sandbox->maxInstructions == 0 || sandbox->maxOutputBytes == 0 ||
+                               sandbox->timeout <= std::chrono::milliseconds::zero())) {
+        return {RunStatus::SandboxViolation, 0, "R10005: sandbox limits must be positive", {}};
+    }
     RunResult result;
     const auto *main = findFunction(module, "main");
     if (main == nullptr) {
@@ -1661,9 +1893,12 @@ auto Vm::runMain(const Module &module, IoCallbacks io) -> RunResult {
     }
 
     RunState state;
-    state.module = &module;
-    state.memory = &memory_;
-    state.io = io;
+    state.module  = &module;
+    state.memory  = &memory_;
+    state.io      = io;
+    state.sandbox = sandbox;
+    if (sandbox != nullptr)
+        state.deadline = std::chrono::steady_clock::now() + sandbox->timeout;
     state.stringAddresses.reserve(module.strings.size());
     for (std::size_t i = 0; i < module.strings.size(); ++i) {
         const std::string_view text = module.strings[i];
