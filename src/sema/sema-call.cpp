@@ -568,9 +568,9 @@ TypeId PerModuleSema::inferCall(frontend::ExprId id, TypeId expected_result) {
         argument_types.reserve(fn->params.size());
         std::vector<bool> weak_args;
         weak_args.reserve(fn->params.size());
-        // An unsuffixed numeric literal is a weak inference source: its default
-        // type (`i32`/`f64`) must not outvote a contextual expected type, since
-        // the call-site coercion would adapt the literal anyway. A suffixed
+        // Unsuffixed numeric and string literals are weak inference sources:
+        // their initial type must not outvote a concrete receiver or expected
+        // type when the call-site coercion can adapt the literal. A suffixed
         // literal or a named binding is a strong source and keeps priority.
         std::function<bool(frontend::ExprId)> weakLiteral = [&](frontend::ExprId arg_id) -> bool {
             if (!arg_id || arg_id.value > snapshot.expressions().size())
@@ -581,6 +581,8 @@ TypeId PerModuleSema::inferCall(frontend::ExprId id, TypeId expected_result) {
                 return weakLiteral(arg_expr.operands[0]);
             if (arg_expr.kind != frontend::ExprKind::Literal)
                 return false;
+            if (looksString(arg_expr.text))
+                return true;
             if (!looksInteger(arg_expr.text) && !looksFloat(arg_expr.text))
                 return false;
             return support::integerSuffix(arg_expr.text).empty();

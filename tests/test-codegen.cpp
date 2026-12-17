@@ -1910,6 +1910,30 @@ static void test_generic_bound_by_value_parameter_runs_without_borrow_attrs() {
           "no incompatible borrowed parameter attributes are emitted");
 }
 
+static void test_generic_trait_bound_pointer_field_dispatch_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "trait Hashable {\n"
+                         "    fn hash(self): i32\n"
+                         "}\n"
+                         "implement *char as Hashable {\n"
+                         "    fn hash(self): i32 { return 37; }\n"
+                         "}\n"
+                         "struct KeyHolder<T> { value: T }\n"
+                         "fn hash<T: Hashable>(holder: KeyHolder<T>): i32 {\n"
+                         "    return holder.value.hash();\n"
+                         "}\n"
+                         "fn main(): i32 {\n"
+                         "    let holder = KeyHolder<*char>{ value: \"x\" };\n"
+                         "    return hash<*char>(holder);\n"
+                         "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "generic trait method dispatch uses the modern codegen pipeline");
+    CHECK(r.ok, "pointer implementation called through a generic field compiles and links");
+    CHECK_EQ(r.exitCode, 37, "the concrete pointer implementation executes");
+    CHECK_EQ(r.errorCount, 0u, "generic pointer dispatch produces valid LLVM IR");
+}
+
 static void test_interface_method_bound_runtime() {
     ModernFileCodegenTest t;
     t.write("main.zithm", "interface Positioned {\n"
@@ -5399,6 +5423,8 @@ static void test_codegen() {
     test_struct_field_read_through_parameter();
     printf("Running test_generic_bound_by_value_parameter_runs_without_borrow_attrs\n");
     test_generic_bound_by_value_parameter_runs_without_borrow_attrs();
+    printf("Running test_generic_trait_bound_pointer_field_dispatch_runtime\n");
+    test_generic_trait_bound_pointer_field_dispatch_runtime();
     printf("Running test_interface_method_bound_runtime\n");
     test_interface_method_bound_runtime();
     printf("Running test_dyn_interface_method_dispatch_runtime\n");

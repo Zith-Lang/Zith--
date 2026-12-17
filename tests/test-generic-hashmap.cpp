@@ -257,6 +257,22 @@ void test_hashmap_stdlib_checks() {
     CHECK(t.run(input), "hash-map shaped stdlib surface type-checks");
 }
 
+void test_imported_hashmap_infers_pointer_key_from_receiver() {
+    SessionRunner t;
+    const bool ok = t.run("import soon/collections/hash-map as hm\n"
+                          "from soon/collections/hash-map{put, contains, get}\n"
+                          "fn main(): i32 {\n"
+                          "    var map = hm.HashMap<*char, i64>{};\n"
+                          "    _ = put(lend map, \"hello\", 100);\n"
+                          "    if contains(view map, \"hello\") {\n"
+                          "        let value = get(view map, \"hello\");\n"
+                          "    }\n"
+                          "    return 0;\n"
+                          "}\n",
+                          session::Stage::HirLowered);
+    CHECK(ok, "imported hash-map calls infer a pointer key from the concrete receiver");
+}
+
 void test_inplace_trait_passes_check() {
     SessionRunner t;
     const bool ok = t.run("from soon/memory\n"
@@ -288,6 +304,7 @@ void test_generic_hashmap() {
     test_generic_inferred_return_ignores_assignment_tail();
     test_explicit_generic_arguments_still_validate_runtime_arguments();
     test_hashmap_stdlib_checks();
+    test_imported_hashmap_infers_pointer_key_from_receiver();
     test_inplace_trait_passes_check();
 }
 

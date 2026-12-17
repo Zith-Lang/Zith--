@@ -61,6 +61,12 @@ implement char as Hashable {
     }
 }
 
+implement *char as Hashable {
+    fn hash(self): u64 {
+      self as u64
+    }
+}
+
 /// Allocates the backing array for `capacity` entries. Returns `null` on
 /// allocation failure and leaves the map untouched.
 pub fn reserve<K, V>(var self: lend HashMap<K, V>, capacity: u64): bool {

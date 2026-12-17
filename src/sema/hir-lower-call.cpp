@@ -134,10 +134,16 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
                 // instance substitutes to a concrete owner. A trait
                 // requirement on such a receiver must lower to the concrete
                 // `implement Owner as Trait` method for the instantiated `T`.
-                const sema::modern::TypeId base_sema   = semaTypeOfExpr(callee_expr.operands[0]);
-                const sema::modern::TypeKind base_kind = base_sema != sema::modern::kInvalidTypeId
-                                                             ? sema_.typeTable().kindOf(base_sema)
-                                                             : sema::modern::TypeKind::Invalid;
+                const sema::modern::TypeId base_sema =
+                    substituteCurrentInstance(semaTypeOfExpr(callee_expr.operands[0]));
+                const sema::modern::TypeId concrete_base =
+                    base_sema != sema::modern::kInvalidTypeId
+                        ? sema_.typeTable().stripQualifiers(base_sema)
+                        : sema::modern::kInvalidTypeId;
+                const sema::modern::TypeKind base_kind =
+                    concrete_base != sema::modern::kInvalidTypeId
+                        ? sema_.typeTable().kindOf(concrete_base)
+                        : sema::modern::TypeKind::Invalid;
                 if (base_kind == sema::modern::TypeKind::Struct ||
                     base_kind == sema::modern::TypeKind::Enum ||
                     base_kind == sema::modern::TypeKind::Union ||
@@ -145,9 +151,10 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
                     base_kind == sema::modern::TypeKind::Float ||
                     base_kind == sema::modern::TypeKind::Bool ||
                     base_kind == sema::modern::TypeKind::Char ||
-                    base_kind == sema::modern::TypeKind::String) {
+                    base_kind == sema::modern::TypeKind::String ||
+                    base_kind == sema::modern::TypeKind::Pointer) {
                     concrete_owner = std::string(baseTypeName(sema_.typeTable().typeToString(
-                        sema_.typeTable().stripQualifiers(base_sema))));
+                        concrete_base)));
                 }
             }
         }
