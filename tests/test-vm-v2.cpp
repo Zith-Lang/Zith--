@@ -12,6 +12,8 @@
 #include "wasm/abi-hir.hpp"
 #include "zirl/zirl-header.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -25,7 +27,7 @@ namespace {
 struct TestVmIo {
     std::string input;
     std::size_t inputOffset = 0;
-    bool cancel = false;
+    bool cancel             = false;
     std::string output;
     std::string events;
 };
@@ -44,6 +46,21 @@ void writeTestVmBytes(void *context, std::string_view bytes) {
     auto &io = *static_cast<TestVmIo *>(context);
     io.events.push_back('w');
     io.output.append(bytes);
+}
+
+auto testSandboxPutsAdapter(vm::SandboxAdapterAccess &access, std::string_view name,
+                            std::span<const std::int64_t> args, std::int64_t &result) -> bool {
+    if (name != "puts" || args.empty() || access.readGuest == nullptr ||
+        access.writeOutput == nullptr)
+        return false;
+    std::array<std::uint8_t, 32> bytes{};
+    if (!access.readGuest(access.context, static_cast<std::size_t>(args[0]), bytes))
+        return false;
+    const auto end = std::find(bytes.begin(), bytes.end(), std::uint8_t{0});
+    result         = 0;
+    return access.writeOutput(access.context,
+                              std::string_view(reinterpret_cast<const char *>(bytes.data()),
+                                               static_cast<std::size_t>(end - bytes.begin())));
 }
 
 auto makeModule(memory::Arena &arena) -> vm::Module {
@@ -88,6 +105,66 @@ void test_vm_v2_malloc_string() {
     CHECK(result.status == vm::RunStatus::Ok, "typed VM runs main");
     CHECK_EQ(result.exitCode, 12, "main returns the string length");
     CHECK_EQ(result.output, std::string("zith-vm-v2\n"), "extern puts writes the string");
+}
+
+void test_vm_v2_sandbox_budgets_and_adapter_allowlist() {
+    memory::Arena arena;
+    auto module = makeModule(arena);
+
+    vm::SandboxOptions missingAdapter{};
+    missingAdapter.adapters = {};
+    vm::Vm deniedVm;
+    const auto denied = deniedVm.runMain(module, {}, &missingAdapter);
+    CHECK(denied.status == vm::RunStatus::SandboxViolation,
+          "sandbox denies externs without a runner adapter");
+    CHECK(denied.message.find("R10005: no sandbox adapter for extern 'puts'") != std::string::npos,
+          "missing adapter reports stable sandbox diagnostic");
+
+    const std::array customAdapters{vm::ExternAdapter{"puts", testSandboxPutsAdapter}};
+    vm::SandboxOptions customAdapterOptions{};
+    customAdapterOptions.adapters = customAdapters;
+    vm::Vm customAdapterVm;
+    const auto customAdapterResult = customAdapterVm.runMain(module, {}, &customAdapterOptions);
+    CHECK(customAdapterResult.status == vm::RunStatus::Ok,
+          "runner-provided extern adapter can execute through the sandbox");
+    CHECK_EQ(customAdapterResult.output, std::string("zith-vm-v2"),
+             "adapter output uses the sandbox-bounded output interface");
+
+    vm::SandboxOptions instructionBudget{};
+    instructionBudget.adapters        = vm::builtinSandboxAdapters();
+    instructionBudget.maxInstructions = 1;
+    vm::Vm budgetVm;
+    const auto budget = budgetVm.runMain(module, {}, &instructionBudget);
+    CHECK(budget.status == vm::RunStatus::SandboxViolation,
+          "sandbox stops when the shared instruction budget is exhausted");
+    CHECK(budget.message.find("R10005: sandbox instruction limit exceeded") != std::string::npos,
+          "instruction exhaustion reports stable sandbox diagnostic");
+
+    vm::SandboxOptions outputBudget{};
+    outputBudget.adapters       = vm::builtinSandboxAdapters();
+    outputBudget.maxOutputBytes = 4;
+    vm::Vm outputVm;
+    const auto output = outputVm.runMain(module, {}, &outputBudget);
+    CHECK(output.status == vm::RunStatus::SandboxViolation,
+          "sandbox stops before exceeding the captured output budget");
+    CHECK(output.message.find("R10005: sandbox output limit exceeded") != std::string::npos,
+          "output exhaustion reports stable sandbox diagnostic");
+
+    memory::Arena loopArena;
+    vm::Module loopModule(loopArena);
+    auto &main    = loopModule.functions.emplace(loopArena);
+    main.name     = "main";
+    main.regCount = 1;
+    main.body.push(vm::Instr{vm::Op::Jump, 0, 0, 0, 0});
+    vm::SandboxOptions timeBudget{};
+    timeBudget.adapters = vm::builtinSandboxAdapters();
+    timeBudget.timeout  = std::chrono::milliseconds(1);
+    vm::Vm timeoutVm;
+    const auto timeout = timeoutVm.runMain(loopModule, {}, &timeBudget);
+    CHECK(timeout.status == vm::RunStatus::SandboxViolation,
+          "sandbox stops a loop after its wall-clock deadline");
+    CHECK(timeout.message.find("R10005: sandbox wall-clock timeout exceeded") != std::string::npos,
+          "timeout reports stable sandbox diagnostic");
 }
 
 void test_vm_v2_dump_is_deterministic() {
@@ -184,6 +261,8 @@ void test_vm_v2_cached_vir_compatibility() {
     const auto hit = vm::loadOrLowerCachedModule(&artifact, session.hirModule(), session.interner(),
                                                  session.types(), hitArena, hitModule);
     CHECK(hit.ok && hit.reused, "compatible cached VIR is reused");
+    CHECK(hitModule.functions[0].body.hasValidTrailingSlot(),
+          "loading cached VIR reserves a valid trailing opcode slot");
     vm::Vm hitVm;
     const auto hitResult = hitVm.runMain(hitModule);
     CHECK(hitResult.status == vm::RunStatus::Ok && hitResult.exitCode == 7,
@@ -1036,14 +1115,14 @@ void test_vm_v2_byte_io_callbacks() {
              "guest output reaches the host before the input callback is invoked");
 
     TestVmIo eof;
-    callbacks.context = &eof;
+    callbacks.context    = &eof;
     const auto eofResult = vm.runMain(module, callbacks);
     CHECK(eofResult.status == vm::RunStatus::Ok, "EOF is an ordinary input result");
     CHECK_EQ(eofResult.exitCode, -1, "input callback EOF remains distinct from cancellation");
 
     TestVmIo cancelled;
-    cancelled.cancel = true;
-    callbacks.context = &cancelled;
+    cancelled.cancel           = true;
+    callbacks.context          = &cancelled;
     const auto cancelledResult = vm.runMain(module, callbacks);
     CHECK(cancelledResult.status == vm::RunStatus::Cancelled,
           "input cancellation returns its dedicated run status");
@@ -2390,6 +2469,7 @@ void test_vm_v2_dynamic_array_index_traps() {
 
 void test_vm_v2() {
     test_vm_v2_malloc_string();
+    test_vm_v2_sandbox_budgets_and_adapter_allowlist();
     test_vm_v2_dump_is_deterministic();
     test_vm_v2_cached_vir_compatibility();
     test_vm_v2_linear_memory_trap();

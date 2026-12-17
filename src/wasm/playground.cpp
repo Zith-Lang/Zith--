@@ -1,6 +1,6 @@
-#include <cstring>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -54,7 +54,8 @@ constexpr const char *kWasmStdioHeader = R"(#[discardable] pub extern fn getchar
 #[discardable] pub extern fn strncmp(left: ?*char, right: ?*char, count: u64): i32
 )";
 
-constexpr const char *kWasmStdlibHeader = R"(#[discardable] pub extern fn malloc(size: u64): raw opaque
+constexpr const char *kWasmStdlibHeader =
+    R"(#[discardable] pub extern fn malloc(size: u64): raw opaque
 #[discardable] pub extern fn calloc(count: u64, size: u64): raw opaque
 #[discardable] pub extern fn realloc(ptr: raw opaque, size: u64): raw opaque
 #[discardable] pub extern fn free(ptr: raw opaque)
@@ -90,8 +91,7 @@ extern "C" __attribute__((export_name("zith_last_output_len"))) int zith_last_ou
     return static_cast<int>(last_output.size());
 }
 
-extern "C" __attribute__((export_name("zith_last_buffer_ptr"))) const char *
-zith_last_buffer_ptr() {
+extern "C" __attribute__((export_name("zith_last_buffer_ptr"))) const char *zith_last_buffer_ptr() {
     return last_blob.data();
 }
 
@@ -135,15 +135,16 @@ zith_compiler_version_len() {
 
 namespace {
 
-constexpr int kPlaygroundStatusOk            = 0;
-constexpr int kPlaygroundStatusCompileFailed = 1;
-constexpr int kPlaygroundStatusInvalidParam  = 2;
-constexpr int kPlaygroundStatusTrap          = 3;
-constexpr int kPlaygroundStatusOom           = 4;
-constexpr int kPlaygroundStatusUnsupported   = 5;
-constexpr int kPlaygroundStatusCancelled     = 6;
-constexpr std::string_view kStdlibPackMagic  = "ZSTDLIB2";
-constexpr uint32_t kStdlibPackAbi            = 3;
+constexpr int kPlaygroundStatusOk               = 0;
+constexpr int kPlaygroundStatusCompileFailed    = 1;
+constexpr int kPlaygroundStatusInvalidParam     = 2;
+constexpr int kPlaygroundStatusTrap             = 3;
+constexpr int kPlaygroundStatusOom              = 4;
+constexpr int kPlaygroundStatusUnsupported      = 5;
+constexpr int kPlaygroundStatusCancelled        = 6;
+constexpr int kPlaygroundStatusSandboxViolation = 7;
+constexpr std::string_view kStdlibPackMagic     = "ZSTDLIB2";
+constexpr uint32_t kStdlibPackAbi               = 3;
 
 constexpr bool isPlaygroundMode(int mode) {
     return mode == 0 || mode == 1;
@@ -264,8 +265,8 @@ void setErrorMessage(const std::string &message) {
 uint64_t hirCacheKey(const char *ptr, int len) {
     constexpr uint64_t kOffset = 1469598103934665603ULL;
     constexpr uint64_t kPrime  = 1099511628211ULL;
-    uint64_t hash = kOffset;
-    const auto mix = [&](uint8_t byte) {
+    uint64_t hash              = kOffset;
+    const auto mix             = [&](uint8_t byte) {
         hash ^= byte;
         hash *= kPrime;
     };
@@ -317,9 +318,8 @@ bool isSafeStdlibPath(std::string_view path) {
     size_t start = 0;
     while (start < path.size()) {
         const size_t end = path.find('/', start);
-        const auto component = path.substr(start, end == std::string_view::npos
-                                                   ? path.size() - start
-                                                   : end - start);
+        const auto component =
+            path.substr(start, end == std::string_view::npos ? path.size() - start : end - start);
         if (component.empty() || component == "." || component == "..")
             return false;
         start = end == std::string_view::npos ? path.size() : end + 1U;
@@ -333,15 +333,15 @@ bool registerStdlibPack(const char *ptr, int len) {
     if (!ptr || len < static_cast<int>(kStdlibPackMagic.size() + 8U))
         return false;
 
-    const auto *data = reinterpret_cast<const uint8_t *>(ptr);
+    const auto *data  = reinterpret_cast<const uint8_t *>(ptr);
     const size_t size = static_cast<size_t>(len);
     if (std::string_view(reinterpret_cast<const char *>(data), kStdlibPackMagic.size()) !=
         kStdlibPackMagic)
         return false;
 
-    size_t offset = kStdlibPackMagic.size();
-    bool ok = true;
-    const uint32_t abi = readU32(data, size, offset, ok);
+    size_t offset        = kStdlibPackMagic.size();
+    bool ok              = true;
+    const uint32_t abi   = readU32(data, size, offset, ok);
     const uint32_t count = readU32(data, size, offset, ok);
     if (!ok || abi != kStdlibPackAbi || count > 10000U)
         return false;
@@ -371,7 +371,7 @@ bool registerStdlibPack(const char *ptr, int len) {
     // canonical stdlib changes.
     constexpr uint64_t kOffset = 1469598103934665603ULL;
     constexpr uint64_t kPrime  = 1099511628211ULL;
-    uint64_t hash = kOffset;
+    uint64_t hash              = kOffset;
     for (size_t i = 0; i < size; ++i) {
         hash ^= data[i];
         hash *= kPrime;
@@ -405,6 +405,8 @@ int runStatusToPlaygroundStatus(zith::vm::RunStatus status) {
         return kPlaygroundStatusOom;
     case zith::vm::RunStatus::Cancelled:
         return kPlaygroundStatusCancelled;
+    case zith::vm::RunStatus::SandboxViolation:
+        return kPlaygroundStatusSandboxViolation;
     }
     return kPlaygroundStatusTrap;
 }
@@ -523,13 +525,12 @@ int emitHir(const char *ptr, int len) {
         last_error += render_str;
     }
 
-    auto *compilerContext = static_cast<zith::session::CompilationSession *>(
-        zithc_session_compiler_context(session));
+    auto *compilerContext =
+        static_cast<zith::session::CompilationSession *>(zithc_session_compiler_context(session));
     if (ok && last_error.empty()) {
         const auto encoded = zith::wasm::encodeHir(*compilerContext);
         if (!encoded.ok) {
-            setErrorMessage(encoded.message.empty() ? "flat HIR encoding failed"
-                                                    : encoded.message);
+            setErrorMessage(encoded.message.empty() ? "flat HIR encoding failed" : encoded.message);
         } else {
             last_blob.assign(encoded.blob.bytes.begin(), encoded.blob.bytes.end());
         }
@@ -583,9 +584,12 @@ int executeHirBlob(const char *ptr, int len, bool fromCache) {
     }
 
     zith::vm::Vm vm;
-    const auto result = vm.runMain(module, {nullptr, readHostInputByte, writeHostOutput});
-    last_exit_code    = result.exitCode;
-    last_output       = result.output;
+    zith::vm::SandboxOptions sandboxOptions{};
+    sandboxOptions.adapters = zith::vm::builtinSandboxAdapters();
+    const auto result =
+        vm.runMain(module, {nullptr, readHostInputByte, writeHostOutput}, &sandboxOptions);
+    last_exit_code = result.exitCode;
+    last_output    = result.output;
     if (result.status == zith::vm::RunStatus::Ok) {
         return kPlaygroundStatusOk;
     }
@@ -641,8 +645,8 @@ zith_execute_cached(const char *ptr, int len) {
         return kPlaygroundStatusInvalidParam;
     }
 
-    const uint64_t key         = hirCacheKey(ptr, len);
-    const std::string *cached  = lookupCachedHir(key);
+    const uint64_t key        = hirCacheKey(ptr, len);
+    const std::string *cached = lookupCachedHir(key);
     if (cached == nullptr) {
         ++hir_cache_misses;
         last_error.clear();
@@ -671,8 +675,7 @@ zith_restore_cached(const char *ptr, int len, const char *blob_ptr, int blob_len
         setErrorMessage("invalid cached HIR artifact");
         return kPlaygroundStatusInvalidParam;
     }
-    storeCachedHir(hirCacheKey(ptr, len),
-                   std::string(blob_ptr, static_cast<size_t>(blob_len)));
+    storeCachedHir(hirCacheKey(ptr, len), std::string(blob_ptr, static_cast<size_t>(blob_len)));
     return kPlaygroundStatusOk;
 }
 
@@ -680,8 +683,7 @@ extern "C" __attribute__((export_name("zith_hir_cache_hits"))) int64_t zith_hir_
     return hir_cache_hits;
 }
 
-extern "C" __attribute__((export_name("zith_hir_cache_misses"))) int64_t
-zith_hir_cache_misses() {
+extern "C" __attribute__((export_name("zith_hir_cache_misses"))) int64_t zith_hir_cache_misses() {
     return hir_cache_misses;
 }
 

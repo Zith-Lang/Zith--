@@ -31,11 +31,12 @@ namespace fs = std::filesystem;
 // The playground ABI statuses mirror `src/wasm/playground.cpp`. The harness
 // runs the VM directly, so it maps `vm::RunStatus` onto that scale to keep the
 // "status 5" language in the issue meaningful.
-constexpr int kStatusOk          = 0;
-constexpr int kStatusTrap        = 3;
-constexpr int kStatusOom         = 4;
-constexpr int kStatusUnsupported = 5;
-constexpr int kStatusCancelled = 6;
+constexpr int kStatusOk               = 0;
+constexpr int kStatusTrap             = 3;
+constexpr int kStatusOom              = 4;
+constexpr int kStatusUnsupported      = 5;
+constexpr int kStatusCancelled        = 6;
+constexpr int kStatusSandboxViolation = 7;
 
 struct ParityCase {
     const char *name;
@@ -431,6 +432,8 @@ int playgroundStatus(vm::RunStatus status) {
         return kStatusOom;
     case vm::RunStatus::Cancelled:
         return kStatusCancelled;
+    case vm::RunStatus::SandboxViolation:
+        return kStatusSandboxViolation;
     }
     return kStatusTrap;
 }

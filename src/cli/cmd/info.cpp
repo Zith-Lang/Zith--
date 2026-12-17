@@ -110,6 +110,10 @@ int help(FILE *dest) {
     p.flag("    --emit-all", "Emit tokens, CST, AST, HIR, VIR, IR, and assembly");
     p.flag("    --interpreted", "Execute through the HIR interpreter");
     p.flag("    --virtual-machine", "Execute through the portable VM v2 (no native codegen)");
+    p.flag("    --sandbox", "Run in the VM Sandbox with bounded instructions, output, and time");
+    p.flag("    --sandbox-max-instructions <n>", "Set the VM Sandbox instruction budget");
+    p.flag("    --sandbox-max-output <bytes>", "Set the VM Sandbox captured-output limit");
+    p.flag("    --sandbox-timeout-ms <n>", "Set the VM Sandbox wall-clock timeout");
     p.flag("    --opt-level <0-3>", "Optimization level");
     p.flag("    --debug-level <0-3>", "Debug info level");
     p.flag("-s, --strict", "Apply stricter rules");

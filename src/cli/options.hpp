@@ -60,6 +60,12 @@ struct Options {
     // include directories. Cleared by --no-system-includes.
     bool systemIncludes = true;
 
+    // Explicitly run through the bounded VM Sandbox.
+    bool sandbox                         = false;
+    std::uint64_t sandboxMaxInstructions = 1'000'000;
+    std::size_t sandboxMaxOutputBytes    = 64U * 1024U;
+    std::uint64_t sandboxTimeoutMs       = 2'000;
+
     // Disable the persistent `.zith-cache` artifact store for this invocation.
     // Frontend in-memory memoization still applies within the session.
     bool noCache = false;

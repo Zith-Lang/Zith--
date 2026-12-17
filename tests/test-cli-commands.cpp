@@ -240,6 +240,27 @@ static void test_virtual_machine_flag_parse_and_stage() {
     }
 
     {
+        char program[]          = "zithc";
+        char command[]          = "run";
+        char sandbox[]          = "--sandbox";
+        char instructions[]     = "--sandbox-max-instructions";
+        char instructionValue[] = "42";
+        char output[]           = "--sandbox-max-output";
+        char outputValue[]      = "128";
+        char timeout[]          = "--sandbox-timeout-ms";
+        char timeoutValue[]     = "25";
+        char *args[]            = {program, command,     sandbox, instructions, instructionValue,
+                                   output,  outputValue, timeout, timeoutValue};
+        Cli cli;
+        cli.parseArgs(9, args);
+        CHECK(cli.opts.sandbox, "--sandbox selects the restricted execution path");
+        CHECK(cli.opts.flags.virtualMachine(), "--sandbox forces the portable VM");
+        CHECK(cli.opts.sandboxMaxInstructions == 42, "sandbox instruction budget parses");
+        CHECK(cli.opts.sandboxMaxOutputBytes == 128, "sandbox output limit parses");
+        CHECK(cli.opts.sandboxTimeoutMs == 25, "sandbox timeout parses in milliseconds");
+    }
+
+    {
         // On a Run command the flag must stop the pipeline at HIR so the VM can
         // execute it, regardless of whether LLVM codegen is compiled in.
         memory::Arena arena;

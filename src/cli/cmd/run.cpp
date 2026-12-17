@@ -23,13 +23,13 @@ namespace {
 // build has no LLVM codegen to link against. Returns false (and reports on
 // stderr) when the program cannot be lowered or the VM traps.
 bool runThroughVirtualMachine(session::CompilationSession &session, term::UsagePrinter &err,
-                              int &exitCode) {
+                              int &exitCode, const Options &opts) {
 #ifdef ZITH_HAS_VM
     memory::Arena vmArena;
     vm::Module module(vmArena);
-    const auto cached = vm::loadOrLowerCachedModule(
-        session.persistentArtifact(), session.hirModule(), session.interner(), session.types(),
-        vmArena, module);
+    const auto cached =
+        vm::loadOrLowerCachedModule(session.persistentArtifact(), session.hirModule(),
+                                    session.interner(), session.types(), vmArena, module);
     if (!cached.ok) {
         err.red("[error]");
         std::fprintf(stderr, " %s\n",
@@ -44,11 +44,17 @@ bool runThroughVirtualMachine(session::CompilationSession &session, term::UsageP
     }
 
     vm::Vm machine;
-    const auto result = machine.runMain(module);
+    vm::SandboxOptions sandboxOptions{};
+    sandboxOptions.adapters        = vm::builtinSandboxAdapters();
+    sandboxOptions.maxInstructions = opts.sandboxMaxInstructions;
+    sandboxOptions.maxOutputBytes  = opts.sandboxMaxOutputBytes;
+    sandboxOptions.timeout         = std::chrono::milliseconds(opts.sandboxTimeoutMs);
+    const auto result = machine.runMain(module, {}, opts.sandbox ? &sandboxOptions : nullptr);
     if (result.status != vm::RunStatus::Ok) {
         err.red("[error]");
-        std::fprintf(stderr, " %s\n", result.message.empty() ? "VM v2 could not execute the program"
-                                                             : result.message.c_str());
+        std::fprintf(stderr, " %s\n",
+                     result.message.empty() ? "VM v2 could not execute the program"
+                                            : result.message.c_str());
         return false;
     }
     std::fputs(result.output.c_str(), stdout);
@@ -58,6 +64,7 @@ bool runThroughVirtualMachine(session::CompilationSession &session, term::UsageP
 #else
     (void)session;
     (void)exitCode;
+    (void)opts;
     err.red("[error]");
     std::fprintf(stderr,
                  " this build excludes the VM v2 slice; reconfigure with -DZITH_BUILD_VM=ON\n");
@@ -68,7 +75,7 @@ bool runThroughVirtualMachine(session::CompilationSession &session, term::UsageP
 // True when execution must go through the portable VM rather than native
 // codegen: an explicit --virtual-machine, or a build without LLVM.
 bool shouldUseVirtualMachine(const Options &opts) {
-    if (opts.flags.virtualMachine())
+    if (opts.sandbox || opts.flags.virtualMachine())
         return true;
 #if defined(ZITH_HAS_LLVM) && !defined(ZITH_IS_WASM)
     return false;
@@ -105,7 +112,7 @@ int execute(const Options &opts) {
             continue;
         }
 
-        if (opts.flags.interpreted()) {
+        if (opts.flags.interpreted() && !opts.sandbox) {
             interp::HirInterpreter interpreter(session.hirModule(), session.interner(),
                                                session.types());
             auto result = interpreter.runMain();
@@ -124,7 +131,7 @@ int execute(const Options &opts) {
         }
 
         if (shouldUseVirtualMachine(opts)) {
-            if (!runThroughVirtualMachine(session, err, exitCode)) {
+            if (!runThroughVirtualMachine(session, err, exitCode, opts)) {
                 allPassed = false;
             }
             continue;

@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
+#include <limits>
 #ifdef _WIN32
 #include <io.h>
 #elif !defined(ZITH_IS_WASM)
@@ -61,7 +63,7 @@ void Options::deriveTargetStage() {
         targetStage = session::Stage::HirLowered;
         return;
     }
-    if (flags.virtualMachine() && command == Command::Run) {
+    if ((sandbox || flags.virtualMachine()) && command == Command::Run) {
         targetStage = session::Stage::HirLowered;
         return;
     }
@@ -203,6 +205,21 @@ static Command subcommandToEnum(const char *arg) {
 
 void Cli::parseArgs(int argc, char **argv) {
     this->args = std::make_pair(argc, argv);
+
+    const auto parsePositiveSandboxValue = [this, argv](int &index,
+                                                        const char *flag) -> std::uint64_t {
+        requireValue(index, flag);
+        const char *value = argv[++index];
+        char *end         = nullptr;
+        errno             = 0;
+        const auto parsed = std::strtoull(value, &end, 10);
+        if (errno != 0 || end == value || *end != '\0' || value[0] == '-' || parsed == 0) {
+            err.red("[error]");
+            std::fprintf(stderr, " %s requires a positive integer\n", flag);
+            std::exit(1);
+        }
+        return static_cast<std::uint64_t>(parsed);
+    };
 
     const auto selectDocsMode = [this](const Options::DocsMode mode) {
         if (opts.docsModeExplicit && opts.docsMode != mode)
@@ -377,6 +394,43 @@ void Cli::parseArgs(int argc, char **argv) {
         }
 
         if (compare(argv[i], "--virtual-machine")) {
+            opts.flags.virtualMachine(true);
+            continue;
+        }
+
+        if (compare(argv[i], "--sandbox")) {
+            opts.sandbox = true;
+            opts.flags.virtualMachine(true);
+            continue;
+        }
+        if (compare(argv[i], "--sandbox-max-instructions")) {
+            opts.sandboxMaxInstructions =
+                parsePositiveSandboxValue(i, "--sandbox-max-instructions");
+            opts.sandbox = true;
+            opts.flags.virtualMachine(true);
+            continue;
+        }
+        if (compare(argv[i], "--sandbox-max-output")) {
+            const auto value = parsePositiveSandboxValue(i, "--sandbox-max-output");
+            if (!std::in_range<std::size_t>(value)) {
+                err.red("[error]");
+                std::fprintf(stderr, " --sandbox-max-output is too large\n");
+                std::exit(1);
+            }
+            opts.sandboxMaxOutputBytes = static_cast<std::size_t>(value);
+            opts.sandbox               = true;
+            opts.flags.virtualMachine(true);
+            continue;
+        }
+        if (compare(argv[i], "--sandbox-timeout-ms")) {
+            const auto value = parsePositiveSandboxValue(i, "--sandbox-timeout-ms");
+            if (value > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+                err.red("[error]");
+                std::fprintf(stderr, " --sandbox-timeout-ms is too large\n");
+                std::exit(1);
+            }
+            opts.sandboxTimeoutMs = value;
+            opts.sandbox          = true;
             opts.flags.virtualMachine(true);
             continue;
         }
