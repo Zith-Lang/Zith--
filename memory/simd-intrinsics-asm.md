@@ -1,5 +1,15 @@
 # SIMD, Intrinsics e Blocos Assembly
 
+> **Superado (2026-12-19):** a secção "Decisão 2026-09-14 - Machine intrinsics
+> e `unsafe asm`" fica superada por
+> [ADR-0072](../docs/adr/0072-generic-operations-and-register-sigil.md) e
+> [docs/specs/generic-operations.md](../docs/specs/generic-operations.md). O
+> `unsafe asm` sai da linguagem, as instruções únicas de CPU passam a ser
+> overloads de alvo que declaram efeitos e clobber, e o nível passa a
+> `trust`/`hazard`. O catálogo portável (`@fence`, `@pause`, `@timeStamp`,
+> `@byteSwap`) mantém-se como segunda camada. O resto desta nota, incluindo a
+> orientação de SIMD por intrinsics, continua válido.
+
 Decisão de orientação registada a 2026-08-06. SIMD não deve entrar por blocos
 assembly. O caminho recomendado é intrinsics opt-in cobertas por LLVM primeiro,
 tipos vetoriais depois.

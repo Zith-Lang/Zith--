@@ -49,6 +49,10 @@ contracts, decisions, and gotchas that are not discoverable from the source alon
   scalar intrinsics. Also records the 2026-09-14 full-Zith design for machine
   intrinsics, `unsafe asm`, and platform deltas, plus the known `@sizeOf`
   `E5001` lowering gap.
+- [generic-operations.md](generic-operations.md): full-Zith generic operation
+  surface (register sigil `$`, `@`-prefixed operations, target overloads,
+  two effect axes), plus the lexer facts and superseded notes. See
+  `docs/specs/generic-operations.md` and ADR-0072.
 - [stalin-debug.md](stalin-debug.md): strategy for narrowing compiler bugs by
   disabling reproducer/code paths step by step before deep debugging.
 - [parser-depth-limit.md](parser-depth-limit.md): recursive parser depth cap,
