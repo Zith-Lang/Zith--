@@ -12,8 +12,11 @@ version = "0.1.0"
 
 [build]
 runtime = true            # default: true; set false for OS/embedded targets
-asm     = "x86_64_intel"  # required if using inline assembly
-                          # errors if it diverges from the host machine or other project files
+
+[target]
+triple     = "x86_64-linux-gnu"  # default target; overridable by --target
+extensions = ["avx2"]            # target extensions the build may assume
+emulation  = "error"             # exact | emulate | error (default: error)
 
 [assets]
 paths = ["assets/"]       # compile-time-validated asset paths
@@ -29,6 +32,12 @@ std = "bundled"
 their `#[test]` functions. It defaults to `tests` when the key is absent, and
 `zithc create` writes it into the generated `ZithProject.toml`.
 
+The `[target]` section carries the build target and its policy. `triple`
+defaults to the host and `--target` overrides it. `extensions` lists the target
+extensions the build may assume. `emulation` selects how a target-specific
+operation behaves when the target does not match: `exact`, `emulate`, or `error`
+(the default). See [generic operations](specs/generic-operations.md).
+
 ### 19.2 `ZithFlags` (compiler / global)
 
 ```
@@ -36,7 +45,6 @@ their `#[test]` functions. It defaults to `tests` when the key is absent, and
                     # disables `must`, disables dynamically linked libraries and
                     # anything that depends on them, and forces all available
                     # std to be statically linked
---asm=arm64         # set the assembly dialect globally
 --release           # release mode 
 --debug             # debug mode (default)
 ```

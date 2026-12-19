@@ -43,6 +43,7 @@ about Zith implementation status.
 | `@name` | Compiler intrinsic or compiler magic. Zith-- also uses it for macro calls. |
 | `@<Tag>` | Dedicated full-Zith tag opener, closed by `</Tag>`. |
 | `#name` | Variable or field attribute, e.g. `#thread_local` or `#volatile` |
+| `$name` | Register binding. `let $r` is an SSA value, `var $r` is a reassignable place; the backend allocates the register. See [generic operations](specs/generic-operations.md). |
 | `::` | Scope resolution — reach past a shadowed name ([§2.3](02-module-system.md#23-namespace-access--scope-resolution)) |
 
 ---
@@ -202,7 +203,7 @@ behavior, read [`Zith--.md`](Zith--.md) and [`impl-status.md`](impl-status.md).
 | `&.` / `\|.` / `^.` / `~` / `<<` / `>>` | Operators | Bitwise. |
 | `@` / `@<` / `#` | Compiler syntax | `@` for intrinsics and compiler magic, `@<` for full-Zith tags. Zith-- also uses `@` for macro calls. `#` marks variable and field attributes. |
 | `extern 'C'` | Interop | C binding — automatic via `.h`, manual, or external. |
-| `runtime` / `asm` | Config | `ZithProject` / `ZithFlags` build settings. |
+| `runtime` / `target` | Config | `ZithProject` / `ZithFlags` build settings. `[target]` carries `triple`, `extensions`, and `emulation`. |
 | `assets` | Config | `ZithProject.toml` asset path declarations. |
 
 ### A.2 Compiler Intrinsics
