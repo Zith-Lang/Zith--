@@ -11,29 +11,60 @@ Status: proposed. This roadmap is a release-readiness plan, not a promise that
 every feature in either language specification will be implemented.
 
 Planning estimate: the previous 4 to 6 week estimate covered the user-facing
-beta work only and is superseded as a total estimate. The ABI and runtime
-identity track has not been estimated. Step 2 must produce a revised range
-before implementation begins. This is not a fixed release deadline. Do not
-shorten the plan by dropping a gate.
+beta work only and is superseded as a total estimate. ABI implementation is
+recorded on Linux x86-64, but supported-target acceptance and refreshed
+cross-repository work have not been estimated. Step 2 must produce a revised
+range after the target matrix and missing evidence are confirmed. This is not
+a fixed release deadline. Do not shorten the plan by dropping a gate.
 
 Preconditions:
 
-- Work from `/home/diogo/Zith`.
+- Work from `/home/diogo/Zith--` for compiler and documentation work in this
+  checkout.
 - Run every build and test through `agent-run`.
-- Reuse `/home/diogo/Zith/build`. Do not reconfigure or delete it.
+- Reuse `/home/diogo/Zith--/build`. Do not reconfigure or delete it.
 - Before making new changes in the LSP, extension, or website repositories,
   review their existing changes, run the relevant focused tests, and commit the
   intended baseline work separately. Preserve unrelated or unexplained changes.
 - Use only reviewed, committed revisions when preparing beta artifacts.
-- This planning task modifies only
-  `/home/diogo/Zith/docs/plans/zith-minusminus-beta-roadmap.md` and
-  `/home/diogo/Zith/docs/deltas/generic-abi-type-identity.md`. Keep the delta
-  under review. Do not import it into the canonical specification or create
-  its ADR until the review is complete and the project owner approves those
-  next steps.
+- This planning update modifies only
+  `/home/diogo/Zith--/docs/plans/zith-minusminus-beta-roadmap.md` and its
+  Sequenta tracking directory at
+  `docs/plans/zith-minusminus-beta-roadmap-reconciliation/`. Do not edit the
+  ABI delta, canonical specification, implementation status, compiler source,
+  tests, or external repositories as part of this planning update.
+- Keep `docs/deltas/generic-abi-type-identity.md` under its current review
+  status. ADR-0066 is already accepted, so do not create a duplicate ABI ADR
+  or import the delta into the canonical specification without a separate
+  owner decision.
 - After any implementation change, immediately run the affected focused test
   before beginning another change. Run the full release gates again on the
   final candidate revisions.
+
+## Current Review Snapshot
+
+This reconciliation was prepared on 2026-12-19 from
+`/home/diogo/Zith--`, commit `278d4969b35bceaca8556ead2ac1cc263aedfe92`,
+branch `main` ahead 18 commits from `origin/main`. At review start, the
+worktree already contained other modified tracked files and two untracked ADR
+files. This is a working checkout, not a reviewed beta candidate. Do not use
+it for release artifacts or treat its uncommitted documentation changes as
+approved baseline work.
+
+The beta roadmap's latest recorded update before this review was commit
+`7565ca58` on 2026-12-03. Its dated progress entries stop at that day's
+standard-library recheck. The 2026-11-24 repository snapshot and progress
+records below remain historical evidence. Re-capture all four repository
+revisions and worktree states before the next implementation or release
+candidate pass. This review did not inspect the current LSP, extension, or
+website worktrees, so their 2026-11 findings remain unverified.
+
+The ABI design is no longer awaiting an ADR. ADR-0066 is accepted and records
+implementation evidence for Linux x86-64. The beta publication gate remains
+open because the evidence must be repeated for every target retained in the
+approved beta support matrix. The delta remains marked `review`; reconcile it
+with ADR-0066 in a separate owner-reviewed decision rather than changing its
+status implicitly here.
 
 ## Scope And Baseline
 
@@ -116,6 +147,11 @@ Builds, mocked selection tests, and declared artifacts are not equivalent to
 native runtime or end-to-end support. Mark each matrix row with the evidence
 actually collected.
 
+As of 2026-12-19, this review did not recheck the workflows or current
+worktrees of the LSP, extension, or website repositories. Keep every gap above
+open until Step 1 records current revisions and Step 3 or Step 5 verifies the
+corresponding behavior.
+
 Existing work to carry forward rather than duplicate:
 
 - `docs/plans/zith-minusminus-publicity.md` owns the introduction article and
@@ -130,6 +166,21 @@ Existing work to carry forward rather than duplicate:
   promotion work. Do not promote modules to `std` just to enlarge the beta
   feature list.
 
+### Recent Compiler Work And Beta Scope
+
+The following commits are visible in the compiler history through the review
+checkout. Their presence in `main` does not by itself add a beta promise.
+
+| Work | Evidence in history | Beta disposition |
+|---|---|---|
+| VM v2 sandbox options, native state dispatch, scalar opcode execution, and execution limits | `1c736707`, `e4a79145`, `d8058843`, and `f368d026` on 2026-12-17, with parity fixtures in `f5c65484` and `c29d85c9` | Step 1 must identify whether an advertised beta command, no-LLVM build, or browser route depends on these paths. If it does, add target-specific runtime, parity, and limit-exhaustion evidence to that route's acceptance record. Otherwise label the path experimental or unsupported and defer broader VM parity work beyond beta. Do not infer sandbox guarantees from the existence of execution limits alone. |
+| Generic operations and register sigil | `faa6781a` added the surface specification, `404944fb` accepted ADR-0072, and `278d4969` recorded design notes. These commits change documentation, not compiler implementation or tests. | Keep the feature out of beta capability claims. Track implementation as post-beta work until a separately approved scope defines a minimal vertical slice and compiler regressions. |
+| Current local language-document changes | The review checkout contains uncommitted specification, ADR, status, and roadmap changes. | Keep these changes out of the release candidate until their intent is reviewed, they are committed in their owning change, and Step 2 rechecks any affected status or public claim against compiler behavior. |
+
+This classification preserves the beta's bounded scope. Reopen it only when a
+candidate's advertised route requires one of these features or the project
+owner explicitly changes the beta surface.
+
 ## Beta Acceptance Gates
 
 The beta is ready only when every gate below passes:
@@ -138,7 +189,9 @@ The beta is ready only when every gate below passes:
    quick-start material is supported by the current Zith-- compiler and has
    reproducible evidence. Every row in `docs/impl-status.md` has a checked
    disposition. No critical or high-priority public-claim discrepancy remains
-   open.
+   open. Accepted designs without compiler implementation are not beta
+   capabilities. Any advertised VM execution route has evidence for its
+   runtime behavior and documented limits on each supported target.
 2. **Editor journey:** a clean VS Code profile can install the packaged
    extension, open a Zith-- project, receive and clear diagnostics, use the
    advertised editor features, and run the documented check/run path without
@@ -204,7 +257,7 @@ new cross-repository work begins.
 **Actions:**
 
 1. Record `git status --short --branch` and `git rev-parse HEAD` in
-   `/home/diogo/Zith`, `/home/diogo/zith-lsp`,
+   `/home/diogo/Zith--`, `/home/diogo/zith-lsp`,
    `/home/diogo/zith-extension`, and `/home/diogo/Zith-website`.
 2. Review tracked and untracked changes in each related repository without
    discarding, overwriting, or staging any existing work. Record which changes
@@ -244,8 +297,8 @@ new cross-repository work begins.
 **Commands:**
 
 ```bash
-agent-run -t 30 -c 0 -- git -C /home/diogo/Zith status --short --branch
-agent-run -t 30 -c 0 -- git -C /home/diogo/Zith rev-parse HEAD
+agent-run -t 30 -c 0 -- git -C /home/diogo/Zith-- status --short --branch
+agent-run -t 30 -c 0 -- git -C /home/diogo/Zith-- rev-parse HEAD
 agent-run -t 30 -c 0 -- git -C /home/diogo/zith-lsp diff --check
 agent-run -t 30 -c 0 -- git -C /home/diogo/zith-lsp diff --cached --check
 agent-run -t 30 -c 0 -- git -C /home/diogo/zith-lsp status --short --branch
@@ -300,10 +353,11 @@ end-to-end evidence.
 
 ### 2. Reconcile The Specification, Status, And Compiler
 
-**Window:** Weeks 1-2 for the audit. The ABI and runtime identity track begins
-after its delta is reviewed and continues until its release gate passes. Its
-implementation duration is not yet estimated and may extend the candidate
-window.
+**Window:** Weeks 1-2 for the audit. ABI and runtime-identity implementation
+is recorded for Linux x86-64 under accepted ADR-0066. After Step 1 freezes the
+supported-target matrix, verify the remaining targets and estimate any
+target-specific fixes. That verification remains on the release critical path
+and may extend the candidate window.
 
 **Goal:** establish one evidence-backed account of current Zith-- behavior,
 then complete the release-blocking ABI and runtime identity track before beta
@@ -354,9 +408,9 @@ publication.
 **Commands:**
 
 ```bash
-agent-run -t 900 -c 0 -- cmake --build /home/diogo/Zith/build -j4
-agent-run -t 900 -c 0 -- ctest --test-dir /home/diogo/Zith/build --output-on-failure
-agent-run -t 30 -c 50 -- /home/diogo/Zith/build/zithc check /home/diogo/Zith/examples/loops-simple.zith
+agent-run -t 900 -c 0 -- cmake --build /home/diogo/Zith--/build -j4
+agent-run -t 900 -c 0 -- ctest --test-dir /home/diogo/Zith--/build --output-on-failure
+agent-run -t 30 -c 50 -- /home/diogo/Zith--/build/zithc check /home/diogo/Zith--/examples/loops-simple.zithm
 ```
 
 **Expected output:** all commands exit `0`. The discrepancy table covers every
@@ -387,10 +441,10 @@ below must also pass before the release candidate can be approved.
 
 #### Release-Blocking Compiler ABI And Runtime Identity Track
 
-**Window:** Starts after review of
-`docs/deltas/generic-abi-type-identity.md`. Estimate the implementation range
-after the design inventory in this track. Completion is required before beta
-publication.
+**Window:** The design decisions are recorded in accepted ADR-0066. Revalidate
+the implementation against the supported-target matrix after Step 1 freezes
+that matrix. Estimate the remaining verification and any target-specific fixes
+before starting them. Completion is required before beta publication.
 
 **Goal:** make generic symbol identity collision-free and versioned, keep
 runtime opaque tags stable for a project with its durable identity state, and
@@ -398,25 +452,27 @@ produce repeatable evidence on every supported beta target.
 
 **Actions:**
 
-1. Compare the ABI delta with its canonical target:
+1. Review `docs/deltas/generic-abi-type-identity.md` alongside
+   `docs/adr/0066-module-abi-and-runtime-type-identity.md`,
    `docs/Zith--.md#objetivo`, `docs/Zith--.md#opaque-tagged`, and
-   `docs/impl-status.md#functions-bindings`. Review the delta with the project
-   owner before importing it. Do not create the ABI ADR before the delta is
-   finalized.
-2. After the delta is finalized, record the implementation choices in the
-   next sequential ADR under `/home/diogo/Zith/docs/adr/`. The ADR must decide
-   the target-safe symbol text encoding, the durable registry's storage and
-   lifecycle, first-build assignment determinism, and module/artifact ABI
-   versioning. Do not start implementation while any of those choices is
-   implicit.
-3. Add or extend focused regressions in
-   `/home/diogo/Zith/tests/test-hir-lower-modern.cpp`,
-   `/home/diogo/Zith/tests/test-cache.cpp`, and
-   `/home/diogo/Zith/tests/test-codegen.cpp`. Cover two generic owners with
-   the same method and concrete type arguments, same-named methods from
-   explicit trait implementations defined in different modules, generic
-   argument arity, non-generic names, and the `extern fn`, `= extern`, and
-   `main` exceptions.
+   `docs/impl-status.md#functions-bindings`. ADR-0066 is accepted. Record any
+   remaining delta-to-ADR discrepancy for owner review. Do not create another
+   ABI ADR, change the delta's review status, or import it into the canonical
+   specification as part of this track.
+2. Treat the existing implementation and test evidence as Linux x86-64
+   evidence only. Read the current supported-target matrix from Step 1 and
+   build an ABI evidence row for every retained target. Include artifact and
+   native execution evidence, symbol-collision cases, structured cache
+   metadata round trips, durable identity across warm/cold builds and module
+   changes, module-order behavior, and ABI-version rejection.
+3. Inspect existing regressions before adding tests. Reuse or extend
+   `/home/diogo/Zith--/tests/test-hir-lower-modern.cpp`,
+   `/home/diogo/Zith--/tests/test-cache.cpp`, and
+   `/home/diogo/Zith--/tests/test-codegen.cpp` only where the matrix lacks
+   evidence. Cover two generic owners with the same method and concrete type
+   arguments, same-named methods from explicit trait implementations defined
+   in different modules, generic argument arity, non-generic names, and the
+   `extern fn`, `= extern`, and `main` exceptions.
 4. Assert that generic methods carry the defining module and owner identity
    once, use declaration template types for parameter spelling, omit implicit
    `self` and return type from symbol identity, and order canonical owner
@@ -444,10 +500,10 @@ produce repeatable evidence on every supported beta target.
 **Commands:**
 
 ```bash
-agent-run -t 900 -c 0 -- cmake --build /home/diogo/Zith/build -j4 --target test-hir-lower-modern test-cache test-codegen
-agent-run -t 900 -c 0 -- ctest --test-dir /home/diogo/Zith/build -R '^(test-hir-lower-modern|test-cache|test-codegen)$' --output-on-failure
-agent-run -t 900 -c 0 -- cmake --build /home/diogo/Zith/build -j4
-agent-run -t 900 -c 0 -- ctest --test-dir /home/diogo/Zith/build --output-on-failure
+agent-run -t 900 -c 0 -- cmake --build /home/diogo/Zith--/build -j4 --target test-hir-lower-modern test-cache test-codegen
+agent-run -t 900 -c 0 -- ctest --test-dir /home/diogo/Zith--/build -R '^(test-hir-lower-modern|test-cache|test-codegen)$' --output-on-failure
+agent-run -t 900 -c 0 -- cmake --build /home/diogo/Zith--/build -j4
+agent-run -t 900 -c 0 -- ctest --test-dir /home/diogo/Zith--/build --output-on-failure
 ```
 
 **Expected output:** every focused regression passes, including cold/warm
@@ -492,8 +548,8 @@ extension, not only from a developer checkout.
    `/home/diogo/zith-lsp` and `/home/diogo/zith-extension`. Use only reviewed,
    committed revisions for beta artifacts.
 2. Compare server capabilities with
-   `/home/diogo/Zith/docs/lsp-ide-api.md` and
-   `/home/diogo/Zith/docs/vscode-extension-lsp-api.md`. Advertise only
+   `/home/diogo/Zith--/docs/lsp-ide-api.md` and
+   `/home/diogo/Zith--/docs/vscode-extension-lsp-api.md`. Advertise only
    capabilities implemented and tested by the server.
 3. For every proposed supported platform and architecture, verify that the
    extension requests an artifact that exists in the configured release
@@ -589,8 +645,8 @@ behavior are clear to beta users.
 **Commands:**
 
 ```bash
-agent-run -t 900 -c 0 -- cmake --build /home/diogo/Zith/build -j4
-agent-run -t 900 -c 0 -- ctest --test-dir /home/diogo/Zith/build -R 'test-stdlib-modules|test-stdlib-io|test-stdlib-parity|test-examples' --output-on-failure
+agent-run -t 900 -c 0 -- cmake --build /home/diogo/Zith--/build -j4
+agent-run -t 900 -c 0 -- ctest --test-dir /home/diogo/Zith--/build -R 'test-stdlib-modules|test-stdlib-io|test-stdlib-parity|test-examples' --output-on-failure
 ```
 
 **Expected output:** all selected tests pass. Every advertised module appears
@@ -694,7 +750,7 @@ extension, website, and stdlib evidence all refers to the same reviewed state.
    and the compiler version shown by the candidate.
 2. Build the compiler and run the full CTest suite.
 3. Run the example from the repository's documented entry point:
-   `examples/loops-simple.zith`.
+   `examples/loops-simple.zithm`.
 4. Run the LSP tests, VS Code extension-host test, packaged-VSIX test,
    website build/tests, and stdlib tests from Steps 3-5.
 5. Repeat the ABI and runtime identity test matrix from Step 2 on every target
@@ -720,9 +776,9 @@ extension, website, and stdlib evidence all refers to the same reviewed state.
 **Commands:**
 
 ```bash
-agent-run -t 900 -c 0 -- cmake --build /home/diogo/Zith/build -j4
-agent-run -t 900 -c 0 -- ctest --test-dir /home/diogo/Zith/build --output-on-failure
-agent-run -t 30 -c 50 -- /home/diogo/Zith/build/zithc check /home/diogo/Zith/examples/loops-simple.zith
+agent-run -t 900 -c 0 -- cmake --build /home/diogo/Zith--/build -j4
+agent-run -t 900 -c 0 -- ctest --test-dir /home/diogo/Zith--/build --output-on-failure
+agent-run -t 30 -c 50 -- /home/diogo/Zith--/build/zithc check /home/diogo/Zith--/examples/loops-simple.zithm
 agent-run -t 900 -c 0 -- make -C /home/diogo/Zith-website build
 agent-run -t 30 -c 50 -- node /home/diogo/Zith-website/tests/docs-routing.test.js
 agent-run -t 30 -c 50 -- node /home/diogo/Zith-website/tests/docs-editor.test.js
@@ -760,7 +816,8 @@ evidence are recorded together.
   public claims, package, and regression tests before repeating acceptance.
 - If the old 4-6 week user-facing estimate is exceeded, continue only with
   bounded work needed to pass the gates. Re-estimate the compiler ABI track
-  after its design inventory. Defer publication rather than dropping a gate.
+  after the target matrix and missing acceptance evidence are recorded. Defer
+  publication rather than dropping a gate.
 
 **Success criterion:** every acceptance gate passes on one recorded set of
 reviewed revisions, including ABI and runtime identity on every supported
@@ -774,12 +831,12 @@ valid estimate for publication.
 
 | Track | Planning window |
 |---|---|
-| Repository baselines and beta surface | Week 1, as previously planned. |
-| Specification, implementation-status, and compiler audit | Weeks 1-2, as previously planned. |
-| ABI and runtime identity design inventory | Complete by the end of Week 2, after the delta review. |
-| ABI and runtime identity implementation and verification | Duration not yet estimated. Produce a revised range after the design inventory and before implementation begins. This is on the release critical path. |
-| Editor, library, and website onboarding tasks | Existing windows remain planning estimates and may run in parallel with the compiler track. |
-| Pilot and release candidate | Begin only after all other acceptance gates, including ABI and runtime identity, pass. |
+| Repository baselines and beta surface | Re-capture all four repositories before further execution. The 2026-11-24 snapshot is historical, not a current baseline. |
+| Specification, implementation-status, and compiler audit | Recheck against reviewed candidate commits. Do not use the current dirty checkout as candidate evidence. |
+| ABI and runtime identity design | ADR-0066 is accepted. Reconcile the delta under owner review without creating a duplicate ADR. |
+| ABI and runtime identity verification | Remaining target-matrix work and any target-specific fixes are unestimated. Produce a revised range after Step 1 freezes the matrix and Step 2 records missing evidence. This is on the release critical path. |
+| Editor, library, and website onboarding tasks | Historical evidence exists, but current external repository states were not inspected on 2026-12-19. Revalidate and estimate against the new baseline. |
+| Pilot and release candidate | The pilot is not recorded as complete. Begin only after all other acceptance gates, including ABI and runtime identity, pass. |
 
 Do not set a public beta date until the compiler-track estimate and the
 cross-repository work estimate are recorded. Approval, defects, and tester
@@ -789,7 +846,11 @@ than dropping a mandatory gate.
 
 ## Final Acceptance Record
 
-Fill this table for the selected candidate before release approval:
+Fill this table for the selected candidate before release approval. The
+2026-11-24 rows below are historical execution-start evidence, not the current
+baseline or a reviewed candidate. See Current Review Snapshot for the
+2026-12-19 compiler checkout state. Re-capture every repository before
+candidate selection.
 
 | Repository | Execution-start HEAD and worktree state | Reviewed existing-work commit | Reviewed candidate commit |
 |---|---|---|---|
@@ -1011,10 +1072,11 @@ Attach or link the following evidence in the release review:
   downloader mapping.
 - The frozen beta standard-library module list with maturity labels.
 - The completed spec/status/compiler discrepancy table.
-- The finalized ABI delta and ADR, target-specific ABI version, emitted-symbol
-  regression results, structured cache metadata round-trip results, and
-  runtime opaque-tag evidence for cold/warm builds, module-order permutations,
-  and module addition/removal with durable identity state preserved.
+- The accepted ADR-0066 and the recorded disposition of its review-status
+  delta, target-specific ABI version, emitted-symbol regression results,
+  structured cache metadata round-trip results, and runtime opaque-tag
+  evidence for cold/warm builds, module-order permutations, and module
+  addition/removal with durable identity state preserved.
 - Build, CTest, LSP, extension-host, VSIX, website, and stdlib test results.
 - Diagnostic fixture results for malformed imports and unbraced control-flow
   bodies, including message quality, source spans, and correction suggestions.
@@ -1359,3 +1421,25 @@ Step 4 module-list recheck and `std`/`soon` drift, 2026-12-03:
   exits 0; `git diff --check` passes. Files changed: `docs/beta-module-list.md`,
   `docs/20-standard-library.md`, `docs/plans/stdlib/soon-promotion.md`, and this
   log.
+
+Beta roadmap reconciliation, 2026-12-19:
+
+- Reviewed compiler history through `278d4969b35bceaca8556ead2ac1cc263aedfe92`.
+  The checkout is `main`, 18 commits ahead of `origin/main`, with pre-existing
+  uncommitted documentation changes. It is not a beta candidate.
+- Replaced the future-ADR instruction with a target-matrix verification track
+  against accepted ADR-0066. The ADR and implementation evidence cover Linux
+  x86-64. Public ABI and runtime-identity claims remain gated on evidence for
+  every target retained in the approved beta matrix.
+- Classified the 2026-12-17 VM dispatch, scalar execution, and sandbox-limit
+  commits as release-relevant only if an advertised beta route depends on
+  those paths. Classified generic operations as design-only and post-beta
+  until implementation scope and regressions are separately approved.
+- Corrected future compiler-work paths to `/home/diogo/Zith--` and the
+  verified example path to `examples/loops-simple.zithm`. Preserved the
+  2026-11-24 repository and test records as historical evidence.
+- Not rechecked: current LSP, extension, and website worktrees; target-specific
+  ABI acceptance; beta pilot; and whether a beta-advertised execution route
+  depends on the recent VM work. These remain open.
+- This entry records a roadmap review only. No compiler, LSP, extension, or
+  website build or test was run for this documentation update.

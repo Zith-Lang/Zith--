@@ -1,0 +1,20 @@
+[1]
+task: roadmap::reconcile_beta_plan
+status: done
+desc: Reconcile the beta roadmap with the current compiler history without changing the beta's approved scope or declaring unverified gates complete.
+impl:
+  - Edit only /home/diogo/Zith--/docs/plans/zith-minusminus-beta-roadmap.md and this Sequenta tracking directory.
+  - Preserve the existing uncommitted user changes in all other files.
+  - Record the current checkout HEAD and dirty state as a review snapshot, not a beta candidate or a replacement for the historical 2026-11-24 baseline.
+  - Correct future compiler-work paths to /home/diogo/Zith-- and use examples/loops-simple.zithm; preserve historical paths and evidence as historical.
+  - Replace the obsolete instruction to create an ABI ADR with verification against accepted ADR-0066, keeping the all-supported-target acceptance gate open.
+  - Record the 2026-12-17 VM work and the 2026-12-19 generic-operations design commits with explicit beta-scope dispositions.
+  - Keep generic operations outside beta claims until implemented and tested; make VM work release-relevant only when an advertised beta route depends on it.
+  - Append a dated, evidence-based reconciliation entry and state what remains unverified.
+  - Do not edit the ABI delta, canonical specifications, implementation status, source code, tests, or external repositories.
+tests:
+  | id | dado | quando | então |
+  | R-1 | roadmap update | inspect current release-blocking ABI section | ADR-0066 is treated as accepted, Linux x86-64 evidence is not generalized, and target-matrix evidence remains a release gate |
+  | R-2 | recent commit classification | inspect dated roadmap reconciliation | VM commits are not silently added as beta scope and generic operations are identified as design-only/post-beta |
+  | R-3 | review checkout | inspect acceptance record | current dirty checkout is explicitly not a release candidate and historical evidence remains intact |
+  | R-4 | changed documentation | run git diff --check and scripts/check-docs-consistency.py | both commands exit 0, or the existing failure is recorded without modifying unrelated files |
