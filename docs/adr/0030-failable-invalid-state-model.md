@@ -1,6 +1,9 @@
 # Failable Invalid-State Model
 
-Status: accepted for the full-Zith specification. Implementation remains spec-only.
+Status: accepted for the full-Zith specification. Handler decisions were superseded by
+[ADR-0073](0073-catch-observes-original-error-continuations.md). Implementation remains spec-only.
+
+The invalid-state model and the `try`, `or`, and postfix `!` decisions below remain in force.
 
 ## Context
 
@@ -23,16 +26,19 @@ users choose between a fallback, local inspection, and propagation.
   does not pass that invalid state to the fallback. If every alternative is
   invalid, the local result retains the last invalid state.
 - Postfix `!` propagates an invalid state to the enclosing function.
-- `fail` handles only invalid values whose types implement `Error`.
-- `catch` handles invalid values produced while initializing `with`, not
-  invalid values produced by the `with` body.
+
+### Superseded Handler Decision
+
+This ADR originally assigned observation of `Error` values to `fail` and
+assigned `catch` to invalid values produced while initializing `with`.
+[ADR-0073](0073-catch-observes-original-error-continuations.md) replaces that
+handler distinction: `catch` observes eligible operation failures, while the
+`with` initialization handler belongs to the standard library.
 
 ## Consequences
 
 - Absence can be handled as invalid without being treated as an error.
 - `try` and `or` do not force propagation. Code can retain an invalid result
   and branch on it later.
-- `fail` cannot intercept `Nil` or other invalid values that do not implement
-  `Error`. `catch` remains scoped to `with` initialization.
 - The full-Zith contract remains specification-only. Marker-only capability
-  syntax and the exact `with`/`catch` handler grammar remain open.
+  syntax and the exact standard-library `with` API remain open.

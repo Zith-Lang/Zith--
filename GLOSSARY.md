@@ -12,7 +12,8 @@ _Avoid_: Failable
 A marker capability that classifies an invalid value as an error; `Nil` is invalid but is not an error.
 
 **catch**:
-A handler for invalid outcomes whose types implement `Error`; it does not handle `Nil`.
+A lexical observer for operation failures whose invalid values implement `Error`; it does not
+handle `Nil`.
 _Avoid_: fail (for this handler)
 
 ## Low-level operations

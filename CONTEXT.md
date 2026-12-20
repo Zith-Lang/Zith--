@@ -92,6 +92,17 @@ _Avoid_: name parameter, identifier expression, simple name argument
 An unevaluated syntactic expression requested at the call site with `=expr`, where `expr` may include a block literal.
 _Avoid_: pass-by-AST, quoted expression, raw expression, unevaluated expression
 
+**Zith-- immediate named block**:
+A `name: { ... }` block whose body executes at its declaration and whose name
+can target control flow out of that block.
+_Avoid_: deferred block, decorative block label
+
+**Zith-- deferred named block**:
+A `'name: { ... }` declaration whose body is evaluated inline once at each
+later `'name` expression use within its lexical scope. It captures lexical
+bindings but is neither a closure nor a callable value.
+_Avoid_: closure, block function, callable label
+
 **Zith-- macro call attribute**:
 A named call-site attribute written in the `|name: value|` position and made visible through the macro body as `attributes.name`.
 _Avoid_: annotation, tag attribute, macro attribute list
@@ -687,13 +698,21 @@ _Avoid_: observing stage, implicit pipeline injection
 An `also` stage that borrows the current value for read-only use and leaves the chain value unchanged. Its `it` may be observed zero or more times, but the borrow, aliases, and derived references cannot escape the stage; independent copies may.
 _Avoid_: consuming stage, chain transform
 
+**Raw region**:
+An untyped contiguous range acquired and released as a unit by a raw-region source. It can back one or more allocator-managed storage blocks.
+_Avoid_: allocation, storage block, arena
+
 **Storage block**:
-The untyped byte region returned by an `Allocator` primitive. A storage block becomes typed only when `InPlace` construction or a collection reserves it for a concrete layout.
+An untyped byte range managed by an `Allocator`. A storage block becomes typed only when `InPlace` construction or a collection reserves it for a concrete layout.
 _Avoid_: raw allocation, memory chunk, buffer memory
 
 **Allocator**:
-The stdlib trait for raw storage: `alloc`, `free`, and `realloc`. It knows size and alignment, not object layout or construction.
+The stdlib contract for managing storage blocks. `realloc` resizes one block and may move it; `tryExpand` explicitly preserves its base. An allocator knows size and alignment, not object layout or construction.
 _Avoid_: memory manager, heap wrapper, object allocator
+
+**ChunkSource**:
+A provider that acquires and releases raw regions for chunk-backed allocators. It does not manage individual storage blocks.
+_Avoid_: allocator, heap allocator
 
 **Default-allocator overload**:
 A convenience overload of a free stdlib function that takes no allocator and injects `HeapAllocator {}` at the call site, delegating to the explicit-allocator form. It covers only the free functions `print`, `println`, `input` (`std/io/console`) and `format` (`std/io/format`); memory-owning constructors always take the allocator. See [ADR-0067](docs/adr/0067-default-allocator-for-io-convenience-facades.md).

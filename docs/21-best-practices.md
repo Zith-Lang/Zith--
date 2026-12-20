@@ -2,7 +2,7 @@
 
 > **Scope:** this chapter describes Zith. Zith and `Zith--` are sibling
 > languages with separate contracts. The patterns below use `%T`, `&T`,
-> `&mut T`, `^T`, `try ... or`, `fail`, `catch`, `resume`, `use`, `risky()!`,
+> `&mut T`, `^T`, `try ... or`, `catch`, `resume`, `use`, `risky()!`,
 > and `assert AS CHECK`. These are Zith design examples, not `Zith--`
 > requirements. Read [`Zith--.md`](Zith--.md) for that language's contract and
 > [impl-status.md](impl-status.md) for the compiler's current support.
@@ -22,7 +22,7 @@
 - **Prefer `try ... or` for any invalid state:** `let config = try loadPrimary() or loadBackup() or defaultConfig();`
 - **Keep a `try` result when you need to inspect it later:** bind it to a local and test it with `is @ok`.
 - **Keep absence distinct from errors:** `Nil` is invalid, but does not implement `Error`.
-- **Use `fail` to inspect an error value:** `fail (err) { log(err); }`
+- **Use `catch` to observe operation errors:** `catch (err) { log(err); }`
 - **Reserve `must` for cases where invalidity is fatal:** `const API_KEY = must env("API_KEY");`
 
 ### 21.3 Context Patterns
@@ -35,9 +35,10 @@
 - Use `or` for fallbacks across any invalid state. It evaluates a fallback only after invalidity
   and retains the last invalid result if every alternative is invalid.
 - Bind a `try` result when later code needs to test its state with `is @ok`.
-- Use `catch` only for invalid values produced during `with` initialization.
-- Use `fail` only for invalid values whose types implement `Error`, and use `resume value;`
-  to continue with a replacement result.
+- Use `catch` to observe each failed operation whose invalid value implements `Error`,
+  including intermediate failures in an `or` chain.
+- Let `catch` fall through to preserve the operation's error continuation. Use `resume value;`
+  when a valid replacement should continue through the success path.
 
 ### 21.5 Context and Tag Patterns
 

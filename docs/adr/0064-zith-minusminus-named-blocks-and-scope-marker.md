@@ -1,6 +1,7 @@
 # Named Blocks And Scope-Marker Cleanup
 
-Status: accepted design, implemented
+Status: partially superseded by [ADR-0074](0074-zith-minusminus-deferred-named-blocks.md).
+The `#[scope]` marker decisions remain accepted and implemented.
 
 Zith-- adds two statement forms: a plain named block (`setup: { ... }`) and a
 named block with a scope marker (`render: @scoped(a, b) { ... }`). This ADR

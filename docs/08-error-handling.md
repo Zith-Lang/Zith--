@@ -136,18 +136,20 @@ local result. The current invalid state is not passed to the fallback.
 Postfix `!` propagates the invalid state of an operation to the enclosing function. It does
 not convert `Nil` into an error or discard the original invalid value.
 
-### 8.4 `with` / provisional `invalid` handler
+### 8.4 Standard-library `with` / provisional `invalid` handler
 
-`with` evaluates its initialization expressions in order. If one produces an invalid value,
-evaluation stops, the body is skipped, and the attached initialization handler receives that
-original invalid value. It handles any invalid state, including `Nil` and states from user-defined
-`Fallible` types; it does not require the value's type to implement `Error`.
+The `with` abstraction and its initialization handler belong to the standard library, not to core
+syntax. The abstraction evaluates its initialization expressions in order. If one produces an
+invalid value, evaluation stops, the body is skipped, and the attached initialization handler
+receives that original invalid value. It handles any invalid state, including `Nil` and states
+from user-defined `Fallible` types. The value's type does not need to implement `Error`.
 
-`invalid` is a provisional name for this initialization handler, not a settled keyword. Whether
-this facility remains core syntax or is exposed through the standard library, its final handler
-name, and its exact grammar remain open. The initialization handler does not handle invalid
-states produced by operations in the `with` body; `catch` handles eligible errors there.
+`invalid` is a provisional name for the initialization handler, not a settled keyword. The
+standard-library API and the final handler name remain open. The initialization handler does not
+handle invalid states produced by operations in the `with` body. The lexical `catch` observer
+described below handles eligible errors there.
 
+The following shape is illustrative only. It does not define core syntax:
 ```zith
 with [connection: connectDb(), user: getUser(connection)] {
     process(user);
@@ -158,11 +160,14 @@ with [connection: connectDb(), user: getUser(connection)] {
 
 ### 8.5 `catch` Blocks
 
-A `catch` block listens for invalid outcomes in its lexical scope after the block is declared.
-It captures an invalid value only when that value's type implements the marker capability
-`Error`. It does not capture `Nil` or other invalid values whose types do not implement `Error`.
-The block receives the original value with its original type, not a generic `Error` value or a
-formatted diagnostic.
+A `catch` declaration observes operation failures in its lexical scope after the declaration and
+through the end of that scope. A catch declaration appears at the top level of its containing
+scope. Catch declarations cannot be nested, and a catch is not active while its own body runs.
+
+The observer runs for each failed operation whose invalid value implements the marker capability
+`Error`. This includes intermediate failures in an `or` chain. It receives the original value
+with its original type, not a generic `Error` value or a formatted diagnostic. It does not
+observe `Nil` or other invalid values whose types do not implement `Error`.
 
 ```zith
 {
@@ -175,12 +180,21 @@ formatted diagnostic.
 }
 ```
 
-`resume x;` replaces the failed operation's result with `x` and continues after that operation.
-The replacement must match the operation's successful result type. If the error is not
-resumed, it continues propagating. `catch` is distinct from `or` and the provisional
-initialization handler: `or` handles any invalid state without passing it to the fallback, the
-initialization handler receives any invalid value from `with` initialization, and `catch` receives
-only invalid values whose types implement `Error`.
+`catch` observes a failure without creating a new control-flow path. If its body falls through,
+the original error continues into the operation's existing error continuation. Re-emitting an
+enriched error replaces the original error value, then resumes that same continuation. For an
+operation used as the left side of `or`, the continuation evaluates the next fallback. For an
+operation propagated with `!`, the continuation propagates the original or enriched error from
+the enclosing function. The `catch` body itself does not cause that fallback or propagation.
+
+`resume x;` replaces the failed operation's result with `x` and continues through that operation's
+success continuation. The replacement must match the operation's successful result type. In an
+`or` chain, a valid replacement makes the chain succeed, so later alternatives are not evaluated.
+
+`catch` is distinct from `or` and from the standard-library initialization handler. `or` handles
+any invalid state to choose whether to evaluate a fallback, and does not pass the invalid state
+to that fallback. The initialization handler receives any invalid value from `with` initialization.
+`catch` observes only failed operations whose invalid values implement `Error`.
 
 ### 8.6 `throw`
 

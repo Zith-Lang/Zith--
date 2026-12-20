@@ -7,8 +7,11 @@
 > `stdlib/c/stdlib.zithm`, `stdlib/c/string.zithm`, `stdlib/c/fs.zithm`,
 > `stdlib/c/math.zithm`, and the Linux platform
 > variant `stdlib/c/posix.linux.zithm`. The experimental modules ship under `soon/`: the memory
-> DAG (`soon/memory/in-place`, `soon/memory/allocators/allocator`, `soon/memory/allocators/heap`,
-> `soon/memory/new`, with the `soon/memory` and `std/memory` facades), the concrete
+> DAG (`soon/memory/in-place`, `soon/memory/chunks`, `soon/memory/allocators/allocator`,
+> `soon/memory/allocators/heap`, `soon/memory/arena`, `soon/memory/free-list`,
+> `soon/memory/linux-source`, `soon/memory/new`), with `soon/memory` and `std/memory` facades
+> for the common `InPlace`, `Allocator`, `HeapAllocator`, and generic `new`/`delete` APIs. The
+> experimental collection modules include the concrete
 > `soon/collections/hash_map_u64` (a `u64 -> u64` map), the checked generic
 > `soon/collections/hash_map` (`HashMap<K, V>`) and `soon/collections/dyn_array`
 > (`DynArray<T>`), the canonical positional `soon/result` (`Result<T, E>` with
@@ -159,19 +162,32 @@ var line = input(heap);
 `FormatBuffer` and `InputLine` (the type) always take the allocator explicitly,
 so `emptyFormatBuffer(heap)` and `line.destroy()` keep the owner visible.
 
-#### `soon/memory` (allocator and heap)
+#### `soon/memory` (raw regions and allocators)
 
-Raw storage primitives and a default heap allocator. The trait methods use
-`self` read-only receivers because the current compiler invalidates a concrete
-receiver after a trait method call in the same scope. The `dyn Allocator`
-free functions are the supported repeatable call path.
+`ChunkSource` acquires and releases raw regions. It is not an `Allocator`:
+`Arena` and `FreeList` implement `Allocator` over the chunks they receive.
+`LinuxChunkSource` provides the native Linux mapping adapter, while
+`HeapAllocator` allocates individual blocks through the runtime primitives.
+The Linux source rounds requests up to the system page size and returns the
+rounded length in its chunk descriptor.
+Allocator trait methods use read-only `self` receivers because the current
+compiler invalidates a concrete receiver after a trait method call in the same
+scope. The `dyn Allocator` free functions are the supported repeatable call
+path.
 
 ```zith
+pub trait ChunkSource {
+    fn acquire(self, minimumBytes: u64): Result<MemoryChunk, MemoryError>;
+    fn release(self, chunk: MemoryChunk): bool;
+}
+
 pub trait Allocator {
     fn alloc(self, size: u64, align: u64): ?raw opaque;
     fn free(self, mem: raw opaque, size: u64, align: u64);
     fn realloc(self, old: raw opaque, old_size: u64, old_align: u64,
                new_size: u64, new_align: u64): ?raw opaque;
+    fn expand(self, mem: raw opaque, old_size: u64, align: u64,
+              new_size: u64): bool;
 }
 
 pub struct HeapAllocator {}
@@ -180,13 +196,32 @@ pub fn allocate(self: dyn Allocator, size: u64, align: u64): ?raw opaque;
 pub fn deallocate(self: dyn Allocator, mem: raw opaque, size: u64, align: u64);
 pub fn reallocate(self: dyn Allocator, old: raw opaque, old_size: u64,
                   old_align: u64, new_size: u64, new_align: u64): ?raw opaque;
+pub fn tryExpand(self: dyn Allocator, mem: raw opaque, old_size: u64,
+                 align: u64, new_size: u64): bool;
 ```
 
-`allocate` returns `null` when the underlying `malloc`/`realloc` call fails.
-The caller owns the storage and must pass the same `size`/`align` to
-`deallocate`. The larger `InPlace`/`new`/`delete`/`make`/`release` contract is
-recorded in [ADR 0010](adr/0010-allocator-inplace-drop.md). The trait lives in
-`stdlib/soon/memory/in-place.zithm`, `Allocator` in
+`reallocate` resizes one block and may move it. Failure leaves the old block
+valid. `tryExpand` attempts to enlarge a block without changing its base.
+Neither operation resizes the allocator object or its total backing capacity.
+An Arena may acquire another chunk while finding replacement storage for
+`reallocate`, but that does not extend the old block in place. Its
+`tryExpand` succeeds only for the last allocation in a chunk when contiguous
+space remains. `Arena.reset` invalidates allocations and retains its chunks.
+`Arena.delete` and `FreeList.delete` return their chunks to the source without
+calling `InPlace.clean`. Clean live values before bulk release. Both deletion
+functions report whether every chunk was released, so callers can retry after
+a source release failure.
+
+The `FreeList` reuses blocks returned by `free`. The Arena does not reclaim
+individual blocks through `free`. `new`/`delete` name allocator-instance
+lifecycle operations, while `init`/`deinit` apply to ordinary objects and
+collections. This convention does not rename the existing generic heap
+`new<T>`/`delete<T>` convenience helpers. The larger
+`InPlace`/`new`/`delete`/`make`/`release` contract is recorded in
+[ADR 0010](adr/0010-allocator-inplace-drop.md), with the raw-region and
+collection refinements in
+[ADR 0076](adr/0076-stdlib-allocators-chunks-and-collections.md).
+`InPlace` lives in `stdlib/soon/memory/in-place.zithm`, `Allocator` in
 `stdlib/soon/memory/allocators/allocator.zithm`, and `HeapAllocator` in
 `stdlib/soon/memory/allocators/heap.zithm`. `stdlib/soon/memory/new.zithm`
 ships real `new<T>`/`delete<T>` bodies. `new<T>` binds its result-only `T` from
@@ -241,20 +276,29 @@ segment.
 #### `soon/collections/dyn_array` (DynArray)
 
 ```zith
-struct DynArray<T> {
-    fn push(self: lend, val: T);
-    fn pop(self): ?T;
-    fn len(self): u64;
-    fn get(self, index: u64): ?T;
-}
+pub fn init<T>(var self: lend DynArray<T>, allocator: dyn Allocator,
+               initialCapacity: u64): bool;
+pub fn push<T>(var self: lend DynArray<T>, value: T): Result<PushReceipt, PushFailure<T>>;
+pub fn pushOrGrown<T>(var self: lend DynArray<T>, value: T,
+                      allocator: dyn Allocator): Result<PushReceipt, PushFailure<T>>;
+pub fn pushOrExtend<T>(var self: lend DynArray<T>, value: T,
+                       allocator: dyn Allocator): Result<PushReceipt, PushFailure<T>>;
+pub fn get<T>(self: view DynArray<T>, index: u64): ?view T;
+pub fn getMut<T>(var self: lend DynArray<T>, index: u64): ?lend T;
+pub fn remove<T>(var self: lend DynArray<T>, index: u64): ?T;
+pub fn deinit<T: InPlace>(var self: lend DynArray<T>);
 ```
 
-The generic `DynArray<T>` is consumable from another module through the same
-imported-instantiation path as `HashMap<K, V>` (ADR 0020): `da.create<i32>(heap)`
-constructs an array, `da.DynArray.reserve<i32>`/`da.push<i32>` grow it, and
-`da.get<i32>`/`da.remove<i32>`/`da.pop<i32>` return `?T`. `examples/dyn-array.zithm`
-passes `zithc check` and runs to exit 0, and `test-codegen` exercises an imported
-`DynArray<i32>` end-to-end.
+The generic `DynArray<T>` stores no allocator. `init` receives an allocator
+and explicit initial capacity. `push` does not allocate and returns the value
+when capacity is full. `pushOrGrown(allocator)` allocates new storage and moves
+the live elements. `pushOrExtend(allocator)` requests in-place growth.
+`get` returns a read-only view, `getMut` returns mutable access, and `remove`
+transfers the removed value. `deinit` cleans live values and clears the
+logical length without releasing backing storage. The allocator remains
+responsible for releasing that storage. The API is covered by
+`tests/soon/collections/` and the registered `test-soon-modules` harness.
+`examples/dyn-array.zithm` and `test-codegen` cover imported generic use.
 
 #### `soon/collections/hash_map_u64` (concrete)
 
@@ -274,25 +318,25 @@ let value = hm.HashMap.get(view map, 1u64); // ?u64
 hm.HashMap.destroy(lend map);
 ```
 
-#### `soon/collections/hash_map` (checked generic)
+#### `soon/collections/hash-map` (checked generic)
 
-`HashMap<K, V>`, `Entry<K, V>`, and `Hashable` form the generic checked map
-module. Concrete generic instances are reified with their type arguments
-stored as structural metadata on `StructType`, so nested `Entry<K, V>` slots
-keep the correct `K`/`V` mapping and `current.key.hash()` resolves through the
-`K: Hashable` bound.
+`HashMap<K, V>` uses open addressing with linear probing and tombstones. Keys
+implement both `Hashable` and `Eq`. The collection stores no allocator:
+`init` receives the allocator and explicit initial capacity, including zero.
+`put` never grows and returns a `Result`; `putOrGrow(allocator)` is the
+explicit growth path, starting at eight slots from zero and otherwise doubling
+capacity with overflow checks. Growth rehashes live entries into newly
+allocated storage before releasing the old table.
 
-The module is consumable from another module. `hm.HashMap<i64, i64>{}` reifies
-from the declaring module's template, field defaults (`count = 0`,
-`table = null`, ...) lower in the declaring module, and
-`hm.HashMap.init(lend map)` inherits the receiver's type arguments. Nested
-generic calls inside the body are concretized transitively, so
-`init<i64,i64>` calls `reserve<i64,i64>`. `examples/hash-map.zithm` passes
-`zithc check` and runs to exit 0, and both `tests/test-generic-hashmap.cpp` and
-`test-codegen` exercise an imported `HashMap<i64,i64>`. See
-[ADR 0020](adr/0020-imported-generic-instantiation.md) for the design. For a
-concrete shipped runtime example, the `u64 -> u64` module above remains
-available.
+`get` returns a read-only view and `getMut` a mutable reference. `remove`
+transfers the key and value without cleaning them; `removeAndClean` explicitly
+cleans both. `deinit` cleans live keys and values and resets logical state
+without releasing the backing table. The allocator remains responsible for
+storage lifetime and release. Imported generic instances are covered by
+`tests/test-generic-hashmap.cpp` and `test-codegen`; `examples/hash-map.zithm`
+exercises explicit capacity and growth. See [ADR 0020](adr/0020-imported-generic-instantiation.md)
+for imported generic instantiation and [ADR 0075](adr/0075-soon-containers-and-utf8-string.md)
+for the proposed collection contract.
 
 #### `soon/result`
 

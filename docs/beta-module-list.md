@@ -1,7 +1,7 @@
 # Zith-- Beta Module List
 
-Date: 2026-11-24
-Compiler: `Zith` HEAD `29444d4e`, build tree `build/`.
+Date: 2026-12-20
+Compiler: `Zith` HEAD `219c4076`; snapshot includes working-tree changes, build tree `build/`.
 
 This is the Step 4 deliverable "module purpose, import path, maturity,
 ownership/resource cleanup expectations, and one compiling example for every
@@ -179,9 +179,9 @@ coverage, but they do not clear the `soon`-promotion gate.
 | Result | `soon/result` | Positional `Result<T, E>` union with `Ok`/`Err`/`isOk`/`isErr`/`unwrap`/`unwrapErr` | Native-tested (`test_imported_result_runtime`); VM v2 and per-promise contract tests pending |
 | Result fallback | `soon/result/fallback` | Checked `unwrapOr`/`unwrapErrOr` over `soon/result` | Native-tested; VM v2 pending |
 | Panic | `soon/panic` | Fatal `panic(message)` through `R10004` | Native-tested (`test_imported_panic_runtime`) |
-| Memory DAG | `soon/memory/in-place`, `soon/memory/allocators/allocator`, `soon/memory/allocators/heap`, `soon/memory/new` | `InPlace`, `Allocator`, `HeapAllocator`, `new`/`delete` | Native-tested; the `std/memory` and `soon/memory` facades re-export them |
-| Memory facade | `soon/memory` | Re-exports the `soon/memory` DAG under one import root | Experimental alias of the `std/memory` facade; same target modules |
-| DynArray | `soon/collections/dyn_array` | Generic `DynArray<T>` with explicit allocator | `examples/dyn-array.zithm` runs to exit 0 |
+| Memory DAG | `soon/memory/in-place`, `soon/memory/chunks`, `soon/memory/allocators/allocator`, `soon/memory/allocators/heap`, `soon/memory/arena`, `soon/memory/free-list`, `soon/memory/linux-source`, `soon/memory/new` | `ChunkSource`, `Allocator`, `HeapAllocator`, `Arena`, `FreeList`, and `new`/`delete` | Allocator and collection contract tests run natively; the Linux mapping adapter is Linux-only. These modules are experimental and are not part of stable `std/` |
+| Memory facade | `soon/memory` | Re-exports `InPlace`, `Allocator`, `HeapAllocator`, and generic `new`/`delete` | Chunk sources and allocator policies are imported from their direct `soon/memory/...` modules; the `std/memory` facade exports the same common contracts |
+| DynArray | `soon/collections/dyn_array` | Generic `DynArray<T>` with explicit capacity, allocator-supplied growth, borrowed access, and transfer removal | `test-soon-modules` covers the native allocator-backed contract; `examples/dyn-array.zithm` covers imported use |
 | Hash map (concrete) | `soon/collections/hash_map_u64` | Concrete `u64 -> u64` open-addressed map | `examples/hash-map-u64.zithm` runs to exit 0 |
 | Hash map (generic) | `soon/collections/hash_map` | Checked generic `HashMap<K, V>` with `Hashable` | `examples/hash-map.zithm` runs to exit 0 |
 | String | `soon/string` | Owning byte string with a tagged-union iterator | Native and VM v2 parity case `soon_string_iterator_end_member`; promises signed (`ABI-STRING-01..10`, ADR-0068) and conformed by the `tests/soon/string/` corpus (18/18 native and VM v2, harness `test-soon-modules` 31/31) |

@@ -836,9 +836,8 @@ initialized`.
 
 ### Blocos Nomeados e Marcadores de Scope
 
-Um statement direto do corpo de uma `fn` ou `state` pode levar um nome
-descritivo. A forma simples cria um escopo lexical normal, sem efeito runtime e
-sem cleanup:
+Um bloco nomeado sem apóstrofo executa imediatamente e cria um escopo lexical
+normal:
 
 ```zith
 fn main() {
@@ -849,8 +848,58 @@ fn main() {
 }
 ```
 
-A forma com marcador aplica cleanup gerido a partir de uma macro marcada com
-`#[scope]`:
+O nome também identifica o bloco para controlo de fluxo. `break setup;` sai do
+bloco nomeado. Os labels de loops mantêm a sintaxe existente, como
+`break outer;` e `continue outer;`.
+
+Um bloco nomeado com apóstrofo declara um corpo adiado. A declaração não executa
+esse corpo. Cada uso de `'name` em posição de expressão executa-o uma vez,
+naquele ponto:
+
+```zith
+fn showing() {
+    var x: i32 = 0;
+    'add_fifty: {
+        x += 50;
+        x
+    }
+
+    log('add_fifty); // 50
+    log('add_fifty); // 100
+}
+```
+
+O corpo adiado não é uma função, closure nem valor callable. Não existe um
+valor que represente o corpo e que possa ser guardado, passado como argumento
+ou convertido num function pointer. O resultado normal da avaliação pode ser
+usado como qualquer outro valor. O corpo é avaliado inline em cada uso e não
+pode referenciar-se recursivamente. Referências entre corpos adiados que
+formem um ciclo também são rejeitadas.
+
+Os nomes são resolvidos lexicalmente. Um uso só pode referir uma declaração
+anterior enquanto o respetivo scope lexical estiver ativo. Os bindings
+capturados continuam a ser os bindings do scope da declaração, por isso
+avaliações repetidas observam e alteram o mesmo estado externo. Os bindings
+locais declarados dentro do corpo são novos em cada avaliação. Declarar o bloco
+não move nem empresta os bindings capturados. Ownership e borrows são
+verificados em cada avaliação.
+
+O tipo do corpo é inferido uma vez. A expressão final fornece o resultado. Um
+corpo sem expressão final tem tipo `void`. Um `break 'name value;` sai da
+avaliação atual e produz `value`, que tem de ser compatível com o tipo inferido
+do corpo. `break 'name;` sai sem valor e só é válido para um corpo `void`.
+`continue 'name` é rejeitado. `break`, `continue`, `return` e `jump` sem o
+label do bloco adiado mantêm o contexto lexical da declaração, não o local
+onde `'name` é usado. Cada avaliação tem o seu próprio alvo para `break
+'name` e o seu próprio âmbito de `defer`; os cleanups correm em qualquer saída
+dessa avaliação.
+
+Dentro de um corpo adiado declarado numa etapa de pipeline, `it` mantém o
+significado lexical da declaração. Um macro que duplica o AST de um uso duplica
+também a avaliação do corpo.
+
+A forma com marcador continua a aplicar cleanup gerido a partir de uma macro
+marcada com `#[scope]`:
 
 ```zith
 render: @scoped(renderer, log) {
@@ -896,10 +945,10 @@ Escreva `fn enter(self: view Self): dyn Guard` (ou `self: lend Self`) quando o
 corpo precisar de continuar a usar o recurso, como no exemplo
 `render: @scoped(renderer, log)` acima.
 
-A posição é restrita. Um bloco nomeado só é válido como statement direto do
-corpo de uma `fn` ou `state`, e é rejeitado dentro de `if`, loops, blocos
-anónimos e outros blocos nomeados. A única posição composta é um estágio de
-pipeline, onde o bloco nomeado é um estágio normal com todas as regras de `|>`:
+A forma simples e a forma com marcador continuam restritas às posições já
+suportadas: statement direto do corpo de uma `fn` ou `state`, ou estágio de
+pipeline. Uma declaração adiada pode aparecer em qualquer scope lexical, mas
+só pode ser usada depois da declaração e enquanto esse scope estiver ativo.
 
 ```zith
 value
@@ -907,12 +956,11 @@ value
     |> render: @scoped(r) { it * 2 };
 ```
 
-Os nomes são únicos por corpo de `fn`/`state`; duplicação é erro, incluindo
-colisão com um label de loop do mesmo corpo. Nomes de blocos nomeados nunca são
-alvo de `break`/`continue`. Os nomes são preservados no HIR para tooling e
-diagnósticos, mas não fazem parte da ABI nem do formato ZIRL. Três diagnósticos
-dedicados cobrem as rejeições novas: posição inválida, argumento que não
-implementa `Scope` (incluindo temporários), e nome duplicado.
+Os nomes dos blocos imediatos continuam sujeitos às regras de unicidade
+existentes por corpo, incluindo colisões com labels de loop. Os nomes são
+preservados no HIR para tooling e diagnósticos, mas não fazem parte da ABI nem
+do formato ZIRL. As regras de posição, argumento e duplicação do marcador
+`#[scope]` mantêm-se.
 
 ## Tipos
 

@@ -262,21 +262,66 @@ records the accepted ownership design, and
 
 ### 9.6 Named Blocks and Scope Markers
 
-A statement in a `fn` or `state` body may carry a descriptive name:
+A plain named block runs immediately and creates an ordinary lexical scope:
 
 ```zith
 fn main() {
     setup: {
-        // ordinary lexical scope, name is descriptive only
+        // ordinary lexical scope
     }
 }
 ```
 
-The plain named block creates a lexical scope. The name has no runtime effect,
-introduces no cleanup, and is never a `break` or `continue` target.
+The name is also a control-flow label. `break setup;` exits the named block.
+Loop labels keep their existing syntax, such as `break outer;` and
+`continue outer;`.
 
-A named block may also carry a scope marker, a call to a macro declared with
-`#[scope]`:
+A named block prefixed with an apostrophe declares a deferred body. The
+declaration does not execute the body. Each use of `'name` in expression
+position evaluates it once, inline at that point:
+
+```zith
+fn showing() {
+    var x: i32 = 0;
+    'add_fifty: {
+        x += 50;
+        x
+    }
+
+    log('add_fifty); // 50
+    log('add_fifty); // 100
+}
+```
+
+A deferred body is not a function, closure, or callable value. There is no
+value representing the body that can be stored, passed as an argument, or
+coerced to a function pointer. The result of evaluating the body is an ordinary
+value and can be used normally. The body cannot refer to itself recursively,
+and indirect cycles between deferred bodies are rejected.
+
+Names resolve lexically. A use must follow its declaration and remain inside
+the declaration's active lexical scope. Captured bindings remain the bindings
+from the declaration's scope, so repeated evaluations observe and mutate the
+same external state. Bindings declared inside the body are fresh for each
+evaluation. Declaring the body does not move or borrow its captures. Ownership
+and borrow checks apply to every evaluation.
+
+The body type is inferred once. Its final expression supplies the result. A
+body without a final expression has type `void`. `break 'name value;` exits
+the current evaluation and supplies its result, which must be compatible with
+the inferred body type. `break 'name;` exits without a value and is valid only
+for a `void` body. `continue 'name` is rejected. Unlabeled `break`,
+`continue`, `return`, and `jump` retain the lexical context of the declaration,
+not the point that uses `'name`. Each evaluation has its own `break 'name`
+target and `defer` scope. Deferred cleanup runs on every exit from that
+evaluation.
+
+Inside a deferred body declared in a pipeline stage, `it` keeps the lexical
+meaning it had at the declaration. A macro that duplicates a use's AST also
+duplicates that evaluation.
+
+An immediate named block may also carry a scope marker, a call to a macro
+declared with `#[scope]`:
 
 ```zith
 render: @scoped(renderer, log) {
@@ -322,10 +367,11 @@ later read of that argument reports `E4001 UseAfterMove`. Write
 needs to keep using the resource, as in the `render: @scoped(renderer, log)`
 example above.
 
-Position is restricted. A named block is valid only as a direct statement of a
-`fn` or `state` body. It is rejected inside `if`, loops, anonymous blocks, and
-other named blocks. The one composed position is a pipeline stage, where the
-named block is a normal stage with every pipeline rule intact:
+The scope-marker form keeps its existing position restriction. It is valid
+only as a direct statement of a `fn` or `state` body, or as a pipeline stage.
+The plain named-block form keeps the same position restriction. A deferred
+declaration can appear in any lexical scope, but it can only be used after its
+declaration and while that scope remains active.
 
 ```zith
 value
@@ -333,16 +379,16 @@ value
     |> render: @scoped(r) { it * 2 };
 ```
 
-Names are unique per `fn`/`state` body. A duplicate name, including a collision
-with a loop label in the same body, is rejected. Names are preserved in the HIR
-for tooling and diagnostics but are not part of the ABI or the ZIRL format.
+Immediate named-block names keep the existing uniqueness rule per `fn`/`state`
+body, including collisions with loop labels. Their names are preserved in the
+HIR for tooling and diagnostics but are not part of the ABI or the ZIRL format.
 
-Three dedicated diagnostics cover the new rejections: a named block in an
-invalid position, a marker argument that is not a place or does not implement
-`Scope`, and a duplicate name. Any other diagnostic raised while the body of a
-named block is checked is prefixed with `in block 'name':`, so an error deep in
-a phase points at the phase without the reader having to reconstruct which
-block it belongs to.
+The existing dedicated diagnostics cover scope-marker rejections: a named
+block in an invalid position, a marker argument that is not a place or does
+not implement `Scope`, and a duplicate immediate name. Any other diagnostic
+raised while a named block is checked is prefixed with `in block 'name':`, so
+an error deep in a phase points at the phase without the reader having to
+reconstruct which block it belongs to.
 
 ---
 

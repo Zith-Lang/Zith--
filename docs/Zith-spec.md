@@ -125,7 +125,7 @@ source -> lex -> scan -> resolve(import/symbols) -> sema -> comptime/solve -> SR
 The chapters below describe the Zith language design. Zith and `Zith--` are
 sibling languages with separate contracts, so features described here do not
 define `Zith--` or imply that it will grow into Zith. `string`, `T!` failable
-values, `&T`/`&mut T`, `^T`, `%T`, `try`/`fail`/`catch`, `use`/contexts/words,
+values, `&T`/`&mut T`, `^T`, `%T`, `try`/`catch`, `use`/contexts/words,
 and `tag` items appear here as Zith design material. For current `zithc`
 behavior, read [`Zith--.md`](Zith--.md) and [`impl-status.md`](impl-status.md).
 
@@ -137,7 +137,7 @@ behavior, read [`Zith--.md`](Zith--.md) and [`impl-status.md`](impl-status.md).
 | 5 | [Functions](05-functions.md) | `05-functions.md` | `fn`, `const fn`, `state`, `raw fn`, `extern fn`, return types |
 | 6 | [Mutability & Bindings](06-mutability-bindings.md) | `06-mutability-bindings.md` | `let`, `var`, `global`, `const`, deep mutability, destructuring |
 | 7 | [Memory Model (NRA)](07-memory-model.md) | `07-memory-model.md` | Zith ownership through `&`/`&mut`, `^`, and `%`, plus the four rules. Zith-- separately defines `lend`/`view` call annotations. |
-| 8 | [Error Handling](08-error-handling.md) | `08-error-handling.md` | `Failable` / `Invalid`, inferred invalid states, `try` / `or`, `fail`, `must` |
+| 8 | [Error Handling](08-error-handling.md) | `08-error-handling.md` | `Failable` / `Invalid`, inferred invalid states, `try` / `or`, `catch`, `must` |
 | 9 | [Control Flow](09-control-flow.md) | `09-control-flow.md` | `if`, `when`, `for`, `->`, `state`, docks, jumps |
 | 10 | [Concurrency & Runtime APIs](10-concurrency.md) | `10-concurrency.md` | stdlib/runtime concurrency surface, resource safety, no core syntax |
 | 11 | [Comptime](11-comptime.md) | `11-comptime.md` | `const`, reflection, type manipulation, intrinsics |
@@ -196,8 +196,8 @@ behavior, read [`Zith--.md`](Zith--.md) and [`impl-status.md`](impl-status.md).
 | `must` / `assert` | Errors | `must` guards a failable value; `assert` checks a boolean condition. They are distinct. |
 | `raw` | Errors / Raw | Always unchecked, in both debug and release. Compiler warns in release. |
 | `unsafe` | Raw | Stronger than `raw`; valid only inside raw contexts. |
-| `throw` / `fail` / `resume` | Errors | `fail` captures invalid values whose types implement `Error`; `resume x;` replaces the failed result. |
-| `with` / `catch` | Errors | `catch` captures any original invalid value from `with` initialization, not errors from its body. |
+| `throw` / `catch` / `resume` | Errors | `catch` observes failed operations whose invalid value implements `Error`. `resume x;` replaces that operation's result with a valid value. |
+| `with` / `invalid` | Errors | The standard-library initialization handler receives any invalid value from `with` initialization, including `Nil`; `invalid` is provisional. |
 | `::` | Operators | Scope resolution — access a shadowed outer name. |
 | `and` / `or` / `not` / `xor` | Operators | Logical (English keywords). |
 | `&.` / `\|.` / `^.` / `~` / `<<` / `>>` | Operators | Bitwise. |

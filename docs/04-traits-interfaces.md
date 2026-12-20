@@ -179,10 +179,10 @@ state defined by the `Failable` type.
 
 `Nil` is the universal absence state. It is invalid, but it is not an error. `Error` is a marker
 capability, not a generic error type. The type of an invalid value implements `Error` to classify
-that value as an error. `fail` captures only invalid values whose types implement `Error`, while
-`catch` can capture any invalid value produced during `with` initialization. The exact declaration
-syntax for a marker-only capability implementation remains open. `Null` and `Fail` are deprecated
-capability names.
+that value as an error. `catch` observes operation failures whose invalid values implement
+`Error`; it does not handle `Nil`. The standard-library handler for `with` initialization can
+receive any invalid value, including `Nil`. The exact declaration syntax for a marker-only
+capability implementation remains open. `Null` and `Fail` are deprecated capability names.
 
 #### `Trust` — Safe Sections with Raw Code
 

@@ -190,7 +190,7 @@ surfaces, and no beta material claims them for Zith--.
 |---|---|---|---|---|
 | NRA ownership proof | `nra-spec.md` | Zith only | none | keep |
 | `comptime` evaluation | `11-comptime.md` | Zith only | none | keep |
-| `try` / `fail` / `with` / `catch` / `throw` | `08-error-handling.md` | Zith only | none | keep |
+| `try` / `catch` / `with` / `throw` | `08-error-handling.md` | Zith only | none | keep |
 | Assets (`ZithProject.toml` asset paths) | `12-assets.md` | Zith only | none | keep |
 | `.zirl` binary format | `Zith-spec.md` §1.5 | Zith only | none | keep |
 | `@appendField`, `@removeField`, `@appendMethod` | `11-comptime.md` | Zith only | none | keep |

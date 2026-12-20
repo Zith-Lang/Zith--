@@ -19,7 +19,7 @@
 | F-08 | `@macro` calls | 15 | Working |
 | F-09 | Word call and sequence expressions | 16 | Parse error |
 | F-10 | `@sizeOf`, `@intrinsic` expressions | 11 | Working (layout intrinsics); generic `@intrinsic` remains full-Zith |
-| F-11 | `fail` / `with` / `catch` / `throw` / `must` | 8 | Spec only |
+| F-11 | `catch` / `with` / `throw` / `must` | 8 | Spec only |
 | F-12 | `T!` failable propagation (`!` postfix) | 8 | Full Zith only: `T!` and `!` propagation remain outside Zith-- |
 | F-13 | `raw` unwrap operator | 13 | Working for optional extraction; `unsafe`/raw-block surface remains full-Zith |
 | F-14 | NRA ownership proof before stable HIR (`lend`, `view`, `own`, `share`, `belong`) | 7 | In progress (residual-fact contract implemented in Wave 05; full rule diagnostics remain) |
@@ -63,7 +63,7 @@ F-32 validated C, F-33, F-34, F-35, F-36, F-40 ───────────
 F-43 test surface ─────────────────────────────────────────────────── partial
 
 F-05 (const fn parse) ─────────────────────┐
-F-11 (fail/with/catch)                     ├─ needs T! propagation (full Zith)
+F-11 (catch/with)                          ├─ needs T! propagation (full Zith)
 F-12 (failable propagation)                │
 F-14 (NRA full proof)                      │
 F-15-F-17, F-20, F-28 ────────────────── full-Zith only
@@ -96,7 +96,7 @@ full-Zith feature and stays outside the Zith-- core.
 ### Wave 03 — Error Handling
 F-13 (`raw` optional extraction) is working. F-12 is full-Zith only: `T!`
 declarations and `!` propagation are outside Zith--. F-11
-(`fail`/`with`/`catch`/`throw`/`must` assertion) remains full-Zith-only.
+(`catch`/`with`/`throw`/`must` assertion) remains full-Zith-only.
 
 ### Wave 04 — Comptime
 F-10 layout intrinsics (`@sizeOf`, `@offsetOf`, `@alignOf`, `@lengthOf`,
