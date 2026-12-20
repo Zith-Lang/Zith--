@@ -1,0 +1,42 @@
+# module: soon-memory-stack
+
+1. api_contract() -> MemoryAndCollectionContract
+
+2. chunk_source() -> CommonChunkSource
+   depends_on: soon-memory-stack::api_contract
+
+3. linux_source() -> LinuxChunkSource
+   depends_on: soon-memory-stack::chunk_source
+
+4. freelist() -> FreeListAllocator
+   depends_on: soon-memory-stack::chunk_source
+
+5. arena() -> ArenaAllocator
+   depends_on: soon-memory-stack::chunk_source
+
+6. dyn_array() -> UnmanagedDynArray
+   depends_on: soon-memory-stack::freelist
+   depends_on: soon-memory-stack::arena
+
+7. hash_map() -> UnmanagedHashMap
+   depends_on: soon-memory-stack::dyn_array
+
+8. final_verification() -> VerifiedMemoryAndCollections
+   depends_on: soon-memory-stack::linux_source
+   depends_on: soon-memory-stack::freelist
+   depends_on: soon-memory-stack::arena
+   depends_on: soon-memory-stack::dyn_array
+   depends_on: soon-memory-stack::hash_map
+
+9. result_owner_payloads() -> VerifiedGenericOwnerTransfer
+   depends_on: soon-memory-stack::dyn_array
+   depends_on: soon-memory-stack::hash_map
+
+10. post_audit_verification() -> VerifiedOwnerTransferAndSuite
+    depends_on: soon-memory-stack::result_owner_payloads
+
+11. realloc_zero_size() -> ZeroSizeReallocContract
+    depends_on: soon-memory-stack::freelist
+
+12. verify_zero_size_realloc() -> VerifiedZeroSizeRealloc
+    depends_on: soon-memory-stack::realloc_zero_size

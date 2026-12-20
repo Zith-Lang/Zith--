@@ -1,0 +1,182 @@
+[1]
+task: soon-memory-stack::api_contract
+status: done
+desc: Reconcile the reviewed drafts with the confirmed allocator, Arena, and collection contracts.
+impl:
+  - Keep String and receiver-call syntax out of ADR-0076.
+  - State that ChunkSource owns raw regions and is not an Allocator.
+  - Distinguish movable block-level realloc from same-base tryExpand and from Arena chunk acquisition.
+  - Record new/delete for allocator-instance lifecycle and init/deinit for ordinary objects and collections; keep only the collision-free allocator call spelling open.
+  - Use docs/adr/0076-stdlib-allocators-chunks-and-collections.md and docs/plans/stdlib/soon-memory-stack.md as the current documents.
+tests:
+  | id | dado | quando | então |
+  | DOC-01 | inspect memory ADR and plan | compare scope and API direction | both exclude String and agree on raw source, allocator, Arena, and collection ownership |
+  | DOC-02 | inspect ADR numbering | list tracked ADRs and user WIP | new proposal does not overwrite ADR-0072 or user-authored ADR-0073/0074 |
+
+[2]
+task: soon-memory-stack::chunk_source
+status: done
+desc: Implement and verify the common raw chunk source contract against the fake-source tests.
+impl:
+  - Use MemoryChunk { base, length } and target-neutral MemoryError.
+  - Reject zero-byte requests in the public wrapper.
+  - Preserve the exact descriptor on release and never treat a source as an Allocator.
+tests:
+  | id | dado | quando | então |
+  | CHUNK-01 | acquire a nonzero size | inspect Result | success contains a non-null base and length at least the request |
+  | CHUNK-02 | acquire zero bytes or inject failure | inspect Result and counters | invalid/OOM/backend failures transfer no ownership |
+  | CHUNK-03 | release a descriptor and inject release failure | inspect result and counters | failure retains caller ownership for retry |
+
+[3]
+task: soon-memory-stack::linux_source
+status: done
+desc: Implement the Linux-only mmap/munmap adapter without exposing MAP_FAILED.
+impl:
+  - Keep OS flags and sentinel handling in the Linux adapter.
+  - Return the exact descriptor needed by munmap, including any chosen size rounding.
+  - Do not claim VM v2, WASM, Windows, or cross-target OS support.
+tests:
+  | id | dado | quando | então |
+  | LINUX-01 | request and release a Linux chunk | run native Linux smoke test | mapping is writable and release succeeds with the original descriptor |
+  | LINUX-02 | request zero bytes or force backend failure | inspect Result | no invalid mapping or MAP_FAILED value escapes |
+
+[4]
+task: soon-memory-stack::freelist
+status: done
+desc: Implement FreeList as an Allocator over source-owned chunks.
+impl:
+  - Reuse freed valid subblocks locally and keep metadata inside owned chunks.
+  - Validate block ownership and size/alignment before free or realloc.
+  - Allocate replacement before copying and freeing the old block.
+  - Retain chunks whose source release fails so destroy can be retried.
+  - Never call InPlace.clean during bulk release.
+tests:
+  | id | dado | quando | então |
+  | FREE-01 | free a live subblock and request compatible storage | compare addresses and source calls | local storage is reused without another chunk |
+  | FREE-02 | force replacement acquisition to fail | inspect old block and bytes | realloc returns null and leaves old storage unchanged |
+  | FREE-03 | fail then retry chunk release | inspect retained list and counters | every owned chunk is released once after retry |
+  | FREE-04 | store an InPlace probe and destroy allocator | inspect cleanup counter | allocator does not clean typed values |
+
+[5]
+task: soon-memory-stack::arena
+status: done
+desc: Implement Arena as a bump Allocator with retained chunks and in-place growth for its last allocation.
+impl:
+  - Store Arena bookkeeping in acquired chunks and account for header/alignment padding.
+  - Make individual free a no-op and reset retain chunks while invalidating allocations.
+  - tryExpand preserves base and succeeds only for the last allocation in a chunk with contiguous room.
+  - realloc validates the exact live base and old layout; a successful move invalidates the old handle, while failure preserves it.
+  - Return failed-to-release chunks to the retained list for retry.
+  - Never call InPlace.clean during reset or bulk release.
+tests:
+  | id | dado | quando | então |
+  | ARENA-01 | allocate, reset, and allocate again | inspect source calls and address | the chunk is reused and stale storage is not dereferenced |
+  | ARENA-02 | expand a last allocation and a non-last allocation | inspect bool and base | only the last allocation grows in place |
+  | ARENA-03 | fail then retry source release | inspect counters | retained chunks can be released later |
+  | ARENA-04 | store an InPlace probe and reset/destroy | inspect cleanup counter | Arena never cleans typed values |
+  | ARENA-05 | realloc a foreign, interior, stale, or mismatched-layout pointer | inspect result and old allocation | invalid layouts fail without consuming or replacing the live block |
+  | ARENA-06 | move a valid non-last allocation or force replacement failure | inspect copied bytes and old handle | success copies and invalidates old handle; failure preserves it |
+
+[6]
+task: soon-memory-stack::dyn_array
+status: done
+desc: Remove allocator retention from DynArray and implement explicit capacity and growth operations.
+impl:
+  - push fails without capacity and returns the attempted value through its failure result.
+  - pushOrGrown takes an allocator, allocates new storage, moves live values, and preserves the old state on allocation failure.
+  - pushOrExtend takes an allocator and requests same-base growth without relocating elements.
+  - get returns a view, getMut a mutable reference, remove transfers the removed value, and deinit cleans live values without freeing storage.
+tests:
+  | id | dado | quando | então |
+  | ARRAY-01 | push at full capacity | inspect failure payload and storage | attempted value is returned and no implicit allocation occurs |
+  | ARRAY-02 | grow with allocation failure or success | inspect values, address, and allocator counters | failure preserves state; moved growth preserves elements |
+  | ARRAY-03 | extend through an allocator that can/cannot grow in place | inspect base and capacity | success keeps base; failure does not relocate |
+  | ARRAY-04 | remove and deinit values with cleanup probes | inspect returned owner, length, and storage | remove transfers ownership; deinit cleans once and never frees backing storage |
+
+[7]
+task: soon-memory-stack::hash_map
+status: done
+desc: Remove allocator retention from HashMap and implement the agreed explicit-capacity transfer API.
+impl:
+  - Keep zero as a valid initial capacity and make ordinary put a no-grow upsert.
+  - Require Hashable and a separately defined Eq contract only for key comparisons.
+  - putOrGrow allocates before rehashing and preserves entries on allocation failure.
+  - remove transfers key and value; any clean-removal path is explicit and uses InPlace bounds.
+tests:
+  | id | dado | quando | então |
+  | MAP-01 | put with zero/full capacity | inspect result and allocator counters | insertion does not allocate implicitly and returns rejected owners |
+  | MAP-02 | insert, replace, and remove colliding keys | inspect receipts and remaining lookup results | upsert/removal preserve linear-probing and tombstone semantics |
+  | MAP-03 | force growth allocation failure | inspect map and rejected owners | map remains unchanged and owners are returned |
+  | MAP-04 | remove with transfer and explicit cleanup | inspect cleanup probes | transfer does not clean; clean-removal cleans exactly the removed entry |
+
+[8]
+task: soon-memory-stack::final_verification
+status: done
+desc: Verify the integrated memory and collection contracts on supported backends and review the scoped diff.
+impl:
+  - Run focused targets in the existing build tree through agent-run with at most four jobs.
+  - Run the Linux adapter smoke only on native Linux and the common fake-source suite on supported native/VM backends.
+  - Run C++ static checks for changed compiler sources and full CTest once at the end.
+  - Preserve all pre-existing unrelated user changes and leave the ADR proposed until explicit acceptance.
+tests:
+  | id | dado | quando | então |
+  | VERIFY-01 | run focused native tests | inspect exit and test summary | memory and collection promises pass on native |
+  | VERIFY-02 | run supported VM corpus | inspect exit and exclusions | only documented unsupported OS adapter coverage is excluded |
+  | VERIFY-03 | run full suite and diff checks | inspect reports | no new failures, no whitespace errors, and unrelated edits remain untouched |
+
+[9]
+task: soon-memory-stack::result_owner_payloads
+status: done
+desc: Verify that generic Result payloads transfer InPlace owners through DynArray failures and HashMap replacement/failure receipts.
+impl:
+  - Edit only tests/soon/collections/dyn-array.zithm and tests/soon/collections/hash-map.zithm for this task unless a focused test exposes a production defect.
+  - Add a tracked InPlace value whose clean method increments a caller-owned counter.
+  - In DynArray, test failed push at zero capacity and failed pushOrGrown after injected allocation failure. Read the returned value, clean it in the caller, and prove deinit does not clean it again.
+  - In HashMap, use tracked values implementing Hashable and Eq for keys. Replace an equal key in a full-capacity map, clean the returned unused key and replaced value, then force an insertion failure and clean both returned owners.
+  - Deinitialize the map and verify only the key and value still stored in it are cleaned. Assert each tracked owner's counter independently so duplicated or lost ownership cannot cancel out.
+  - Run the focused filters collections::dyn-array:: and collections::hash-map:: against tests/soon with the existing build/zithc and --no-cache.
+  - If a focused run fails to compile, correct only the test syntax or use the existing public API. If it compiles and an ownership counter is wrong, inspect and fix the production transfer path, then retain the regression test.
+tests:
+  | OWNER-01 | reject an InPlace value from full-capacity push and failed pushOrGrown | explicitly clean each returned value, then deinit the array | each rejected owner is cleaned once by the caller and the array does not clean it |
+  | OWNER-02 | replace a tracked key/value and fail a full-map insertion | inspect and clean receipt/error owners, then deinit the map | receipt and error return the correct owners; stored owners are cleaned once by deinit |
+
+[10]
+task: soon-memory-stack::post_audit_verification
+status: done
+desc: Rebuild and verify the added owner-transfer cases plus the full supported test suite without disturbing existing worktree changes.
+impl:
+  - Rebuild only the test-soon-modules target incrementally in the existing build directory with at most four jobs.
+  - Run CTest test-soon-modules, then the full CTest suite once. Do not reconfigure or delete build/.
+  - Run git diff --check and inspect the final diff for unrelated staged or unstaged changes.
+  - Do not stage or commit pre-existing edits, generated artifacts, or changes from sibling worktrees.
+  - Leave ADR-0075 proposed. Its counted UTF-8 String contract remains unresolved against accepted ADR-0068 and is excluded from this memory implementation tranche.
+tests:
+  | AUDIT-01 | run focused owner tests, registered soon modules, and full CTest | inspect every exit code and summary | all supported tests pass and the VM/native exclusions remain explicit |
+  | AUDIT-02 | inspect diff and worktree states | compare modified paths with the pre-task status | only the planned owner tests/docs are newly changed and all prior edits remain present |
+
+[11]
+task: soon-memory-stack::realloc_zero_size
+status: done
+desc: Make zero-size block reallocation an invalid request that preserves the existing block.
+impl:
+  - Keep `realloc` scoped to one block, distinct from allocator backing-capacity growth.
+  - Treat `new_size == 0` as invalid, return null, and leave the old block allocated.
+  - Keep explicit `free` as the only operation that releases a block to allocator policy.
+  - Add the regression before changing FreeList and clarify the Allocator and ADR-0076 contracts.
+tests:
+  | id | dado | quando | então |
+  | REALLOC-01 | reallocate a live FreeList block to zero bytes | inspect result, old contents, and a subsequent valid reallocation | return null, preserve the old block, and allow it to be resized normally |
+
+[12]
+task: soon-memory-stack::verify_zero_size_realloc
+status: done
+desc: Verify zero-size realloc behavior through the focused native corpus and complete repository checks.
+impl:
+  - Run the focused FreeList realloc filter with `--no-cache`.
+  - Rebuild `test-soon-modules` incrementally in the existing build tree.
+  - Run the registered soon-module test, the full CTest suite once, and `git diff --check`.
+  - Preserve all pre-existing worktree changes and keep ADR-0076 proposed.
+tests:
+  | id | dado | quando | então |
+  | REALLOC-VERIFY-01 | run focused and registered tests after the fix | inspect output and exit status | zero-size failure preserves the old block and all supported allocator tests pass |
+  | REALLOC-VERIFY-02 | run full CTest and inspect the current diff | inspect summary and whitespace checks | the suite passes with only documented skips and no whitespace errors |

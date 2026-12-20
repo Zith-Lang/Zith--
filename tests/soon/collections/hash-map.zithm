@@ -1,0 +1,352 @@
+// Collection contract: docs/adr/0076-stdlib-allocators-chunks-and-collections.md.
+from std/test
+from c/stdlib
+from soon/result
+from soon/memory/allocators/allocator
+from soon/memory/in-place
+import soon/collections/hash-map as hm
+
+struct AllocationCounts {
+    allocs: *u64,
+    frees: *u64,
+    failNext: *u64,
+}
+
+fn newCounter(): *u64 {
+    let mem = malloc(8u64);
+    var value: *u64 = mem as *u64;
+    (*value) = 0u64;
+    return value;
+}
+
+struct CountingAllocator {
+    counts: AllocationCounts,
+}
+
+struct CleanProbe {
+    id: i32,
+    cleanCalls: *u64,
+}
+
+implement CleanProbe as InPlace {
+    fn inplace(var self, args: opaque): bool { return true; }
+    fn clean(var self) {
+        (*self->cleanCalls) = (*self->cleanCalls) + 1u64;
+    }
+}
+
+implement CleanProbe as Hashable {
+    fn hash(self): u64 {
+        return self.id as u64;
+    }
+}
+
+implement CleanProbe as Eq {
+    fn eq(self, other: CleanProbe): bool {
+        return self.id == other.id;
+    }
+}
+
+implement CountingAllocator as Allocator {
+    fn alloc(self, size: u64, align: u64): ?raw opaque {
+        (*self.counts.allocs) = (*self.counts.allocs) + 1u64;
+        if ((*self.counts.failNext) != 0u64) {
+            (*self.counts.failNext) = (*self.counts.failNext) - 1u64;
+            return null;
+        }
+        let remainder = size % align;
+        var rounded = size;
+        if (remainder != 0u64) {
+            rounded = size + align - remainder;
+        }
+        return aligned_alloc(align, rounded) as ?raw opaque;
+    }
+    fn free(self, mem: raw opaque, size: u64, align: u64) {
+        (*self.counts.frees) = (*self.counts.frees) + 1u64;
+        free(mem);
+    }
+    fn realloc(self, old: raw opaque, oldSize: u64, oldAlign: u64,
+               newSize: u64, newAlign: u64): ?raw opaque {
+        return null;
+    }
+}
+
+#[test]
+fn put_at_zero_or_full_capacity_returns_owners_without_allocating() {
+    let counts = AllocationCounts {
+        allocs: newCounter(), frees: newCounter(), failNext: newCounter(),
+    };
+    let allocator = CountingAllocator { counts: counts };
+    var empty: hm.HashMap<i32, i32> = hm.HashMap<i32, i32> {};
+
+    @assert(hm.init<i32, i32>(lend empty, allocator, 0u64));
+    @assert((*counts.allocs) == 0u64);
+    let zeroCapacity = hm.put<i32, i32>(lend empty, 7, 70);
+    @assert(isErr(zeroCapacity));
+    let zeroFailure = unwrapErr(zeroCapacity);
+    @assert(zeroFailure.key == 7);
+    @assert(zeroFailure.value == 70);
+    @assert((*counts.allocs) == 0u64);
+
+    var single: hm.HashMap<i32, i32> = hm.HashMap<i32, i32> {};
+    @assert(hm.init<i32, i32>(lend single, allocator, 1u64));
+    @assert((*counts.allocs) == 1u64);
+    @assert(isOk(hm.put<i32, i32>(lend single, 1, 10)));
+
+    let full = hm.put<i32, i32>(lend single, 2, 20);
+    @assert(isErr(full));
+    let fullFailure = unwrapErr(full);
+    @assert(fullFailure.key == 2);
+    @assert(fullFailure.value == 20);
+    @assert(hm.len<i32, i32>(view single) == 1u64);
+    @assert((*counts.allocs) == 1u64);
+    @assert((*counts.frees) == 0u64);
+}
+
+#[test]
+fn put_results_transfer_in_place_keys_and_values_to_caller() {
+    let allocationCounts = AllocationCounts {
+        allocs: newCounter(), frees: newCounter(), failNext: newCounter(),
+    };
+    let allocator = CountingAllocator { counts: allocationCounts };
+    let storedKeyCalls = newCounter();
+    let replacedValueCalls = newCounter();
+    let unusedKeyCalls = newCounter();
+    let storedValueCalls = newCounter();
+    let failedKeyCalls = newCounter();
+    let failedValueCalls = newCounter();
+    var map: hm.HashMap<CleanProbe, CleanProbe> =
+        hm.HashMap<CleanProbe, CleanProbe> {};
+
+    @assert(hm.init<CleanProbe, CleanProbe>(lend map, allocator, 1u64));
+    @assert(isOk(hm.put<CleanProbe, CleanProbe>(
+        lend map,
+        CleanProbe { id: 1, cleanCalls: storedKeyCalls },
+        CleanProbe { id: 10, cleanCalls: replacedValueCalls })));
+
+    let replacement = hm.put<CleanProbe, CleanProbe>(
+        lend map,
+        CleanProbe { id: 1, cleanCalls: unusedKeyCalls },
+        CleanProbe { id: 11, cleanCalls: storedValueCalls });
+    @assert(isOk(replacement));
+    var receipt = unwrap(replacement);
+    @assert(not (receipt.unusedKey is null));
+    @assert(not (receipt.replacedValue is null));
+    var unusedKey: CleanProbe = must receipt.unusedKey;
+    var replacedValue: CleanProbe = must receipt.replacedValue;
+    @assert(unusedKey.id == 1);
+    @assert(replacedValue.id == 10);
+    @assert((*unusedKeyCalls) == 0u64);
+    @assert((*replacedValueCalls) == 0u64);
+    unusedKey.clean();
+    replacedValue.clean();
+    @assert((*unusedKeyCalls) == 1u64);
+    @assert((*replacedValueCalls) == 1u64);
+
+    let failure = hm.put<CleanProbe, CleanProbe>(
+        lend map,
+        CleanProbe { id: 2, cleanCalls: failedKeyCalls },
+        CleanProbe { id: 20, cleanCalls: failedValueCalls });
+    @assert(isErr(failure));
+    var returnedOwners = unwrapErr(failure);
+    @assert(returnedOwners.reason == hm.PutError.CapacityFull);
+    @assert(returnedOwners.key.id == 2);
+    @assert(returnedOwners.value.id == 20);
+    @assert((*failedKeyCalls) == 0u64);
+    @assert((*failedValueCalls) == 0u64);
+    returnedOwners.key.clean();
+    returnedOwners.value.clean();
+    @assert((*failedKeyCalls) == 1u64);
+    @assert((*failedValueCalls) == 1u64);
+
+    @assert(hm.contains<CleanProbe, CleanProbe>(
+        view map, CleanProbe { id: 1, cleanCalls: newCounter() }));
+    @assert(not hm.contains<CleanProbe, CleanProbe>(
+        view map, CleanProbe { id: 2, cleanCalls: newCounter() }));
+    let retainedValue = hm.get<CleanProbe, CleanProbe>(
+        view map, CleanProbe { id: 1, cleanCalls: newCounter() });
+    @assert(not (retainedValue is null));
+    let retainedMappedValue = must retainedValue;
+    @assert(retainedMappedValue.id == 11);
+    @assert((*storedKeyCalls) == 0u64);
+    @assert((*storedValueCalls) == 0u64);
+    @assert(hm.len<CleanProbe, CleanProbe>(view map) == 1u64);
+
+    hm.deinit<CleanProbe, CleanProbe>(lend map);
+    @assert((*storedKeyCalls) == 1u64);
+    @assert((*storedValueCalls) == 1u64);
+    @assert((*unusedKeyCalls) == 1u64);
+    @assert((*replacedValueCalls) == 1u64);
+    @assert((*failedKeyCalls) == 1u64);
+    @assert((*failedValueCalls) == 1u64);
+}
+
+#[test]
+fn collisions_replacement_and_removal_preserve_other_entries() {
+    let counts = AllocationCounts {
+        allocs: newCounter(), frees: newCounter(), failNext: newCounter(),
+    };
+    let allocator = CountingAllocator { counts: counts };
+    var map: hm.HashMap<i32, i32> = hm.HashMap<i32, i32> {};
+
+    @assert(hm.init<i32, i32>(lend map, allocator, 4u64));
+    @assert(isOk(hm.put<i32, i32>(lend map, 1, 10)));
+    @assert(isOk(hm.put<i32, i32>(lend map, 5, 50)));
+
+    let first = hm.get<i32, i32>(view map, 1);
+    let colliding = hm.get<i32, i32>(view map, 5);
+    @assert(not (first is null));
+    @assert(not (colliding is null));
+    @assert(raw first == 10);
+    @assert(raw colliding == 50);
+
+    let replaced = unwrap(hm.put<i32, i32>(lend map, 1, 11));
+    @assert(must replaced.unusedKey == 1);
+    @assert(must replaced.replacedValue == 10);
+    @assert(hm.len<i32, i32>(view map) == 2u64);
+    let updated = hm.get<i32, i32>(view map, 1);
+    @assert(not (updated is null));
+    @assert(raw updated == 11);
+
+    let removed = must hm.remove<i32, i32>(lend map, 5);
+    @assert(removed.key == 5);
+    @assert(removed.value == 50);
+    @assert(hm.get<i32, i32>(view map, 5) is null);
+    let remaining = hm.get<i32, i32>(view map, 1);
+    @assert(not (remaining is null));
+    @assert(raw remaining == 11);
+    @assert(hm.len<i32, i32>(view map) == 1u64);
+}
+
+#[test]
+fn tombstones_preserve_later_keys_and_reuse_deleted_slots() {
+    let counts = AllocationCounts {
+        allocs: newCounter(), frees: newCounter(), failNext: newCounter(),
+    };
+    let allocator = CountingAllocator { counts: counts };
+    var map: hm.HashMap<i32, i32> = hm.HashMap<i32, i32> {};
+
+    @assert(hm.init<i32, i32>(lend map, allocator, 4u64));
+    @assert(isOk(hm.put<i32, i32>(lend map, 1, 10)));
+    @assert(isOk(hm.put<i32, i32>(lend map, 5, 50)));
+
+    let removed = must hm.remove<i32, i32>(lend map, 1);
+    @assert(removed.key == 1);
+    @assert(removed.value == 10);
+
+    let replaced = unwrap(hm.put<i32, i32>(lend map, 5, 55));
+    @assert(must replaced.unusedKey == 5);
+    @assert(must replaced.replacedValue == 50);
+    @assert(hm.len<i32, i32>(view map) == 1u64);
+
+    @assert(isOk(hm.put<i32, i32>(lend map, 9, 90)));
+    @assert(hm.len<i32, i32>(view map) == 2u64);
+    let later = hm.get<i32, i32>(view map, 5);
+    let inserted = hm.get<i32, i32>(view map, 9);
+    @assert(not (later is null));
+    @assert(not (inserted is null));
+    @assert(raw later == 55);
+    @assert(raw inserted == 90);
+}
+
+#[test]
+fn put_or_grow_failure_preserves_entries_and_returns_owners() {
+    let counts = AllocationCounts {
+        allocs: newCounter(), frees: newCounter(), failNext: newCounter(),
+    };
+    let allocator = CountingAllocator { counts: counts };
+    var map: hm.HashMap<i32, i32> = hm.HashMap<i32, i32> {};
+
+    @assert(hm.init<i32, i32>(lend map, allocator, 1u64));
+    @assert(isOk(hm.put<i32, i32>(lend map, 1, 10)));
+    (*counts.failNext) = 1u64;
+
+    let failed = hm.putOrGrow<i32, i32>(lend map, 2, 20, allocator);
+    @assert(isErr(failed));
+    let owners = unwrapErr(failed);
+    @assert(owners.key == 2);
+    @assert(owners.value == 20);
+    @assert(owners.reason == hm.PutError.AllocationFailure);
+    @assert(hm.len<i32, i32>(view map) == 1u64);
+    @assert(hm.capacity<i32, i32>(view map) == 1u64);
+    @assert(hm.get<i32, i32>(view map, 2) is null);
+    let existing = hm.get<i32, i32>(view map, 1);
+    @assert(not (existing is null));
+    @assert(raw existing == 10);
+
+    @assert(isOk(hm.putOrGrow<i32, i32>(lend map, 2, 20, allocator)));
+    @assert(hm.len<i32, i32>(view map) == 2u64);
+    @assert(hm.capacity<i32, i32>(view map) == 2u64);
+    let grown = hm.get<i32, i32>(view map, 2);
+    @assert(not (grown is null));
+    @assert(raw grown == 20);
+    @assert((*counts.allocs) == 3u64);
+    @assert((*counts.frees) == 1u64);
+}
+
+#[test]
+fn put_or_grow_from_zero_starts_with_eight_slots() {
+    let counts = AllocationCounts {
+        allocs: newCounter(), frees: newCounter(), failNext: newCounter(),
+    };
+    let allocator = CountingAllocator { counts: counts };
+    var map: hm.HashMap<i32, i32> = hm.HashMap<i32, i32> {};
+
+    @assert(hm.init<i32, i32>(lend map, allocator, 0u64));
+    @assert(isOk(hm.putOrGrow<i32, i32>(lend map, 7, 70, allocator)));
+    @assert(hm.len<i32, i32>(view map) == 1u64);
+    @assert(hm.capacity<i32, i32>(view map) == 8u64);
+    @assert((*counts.allocs) == 1u64);
+    @assert((*counts.frees) == 0u64);
+    let inserted = hm.get<i32, i32>(view map, 7);
+    @assert(not (inserted is null));
+    @assert(raw inserted == 70);
+}
+
+#[test]
+fn remove_transfers_and_explicit_cleanup_cleans_once_without_freeing_storage() {
+    let allocationCounts = AllocationCounts {
+        allocs: newCounter(), frees: newCounter(), failNext: newCounter(),
+    };
+    let allocator = CountingAllocator { counts: allocationCounts };
+    let cleanCalls = newCounter();
+    var map: hm.HashMap<CleanProbe, CleanProbe> =
+        hm.HashMap<CleanProbe, CleanProbe> {};
+
+    @assert(hm.init<CleanProbe, CleanProbe>(lend map, allocator, 4u64));
+    @assert(isOk(hm.put<CleanProbe, CleanProbe>(
+        lend map,
+        CleanProbe { id: 1, cleanCalls: cleanCalls },
+        CleanProbe { id: 11, cleanCalls: cleanCalls })));
+
+    var transferred = must hm.remove<CleanProbe, CleanProbe>(
+        lend map, CleanProbe { id: 1, cleanCalls: cleanCalls });
+    @assert((*cleanCalls) == 0u64);
+    @assert(transferred.key.id == 1);
+    @assert(transferred.value.id == 11);
+    transferred.key.clean();
+    transferred.value.clean();
+    @assert((*cleanCalls) == 2u64);
+
+    @assert(isOk(hm.put<CleanProbe, CleanProbe>(
+        lend map,
+        CleanProbe { id: 2, cleanCalls: cleanCalls },
+        CleanProbe { id: 22, cleanCalls: cleanCalls })));
+    @assert(hm.removeAndClean<CleanProbe, CleanProbe>(
+        lend map, CleanProbe { id: 2, cleanCalls: cleanCalls }));
+    @assert((*cleanCalls) == 4u64);
+
+    @assert(isOk(hm.put<CleanProbe, CleanProbe>(
+        lend map,
+        CleanProbe { id: 3, cleanCalls: cleanCalls },
+        CleanProbe { id: 33, cleanCalls: cleanCalls })));
+    let retainedCapacity = hm.capacity<CleanProbe, CleanProbe>(view map);
+    hm.deinit<CleanProbe, CleanProbe>(lend map);
+    @assert((*cleanCalls) == 6u64);
+    @assert(hm.len<CleanProbe, CleanProbe>(view map) == 0u64);
+    @assert(hm.capacity<CleanProbe, CleanProbe>(view map) == retainedCapacity);
+    @assert((*allocationCounts.frees) == 0u64);
+
+    hm.deinit<CleanProbe, CleanProbe>(lend map);
+    @assert((*cleanCalls) == 6u64);
+}

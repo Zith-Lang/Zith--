@@ -107,3 +107,19 @@ through the module's `PerModuleSema::lowerTypeExpr`, which resolves import
 bindings. Regression coverage: `test_imported_tagged_union_is_member_runtime`
 in `tests/test-codegen.cpp` and the `soon_string_iterator_end_member` parity
 case in `tests/test-stdlib-parity.cpp` (native + VM v2).
+
+## Arena `realloc` Layout Guard
+
+The native `soon/` corpus showed that `Arena.realloc` accepted a mismatched
+`oldSize` when the inactive, size, and alignment checks shared one three-term
+`or` condition. Splitting them into separate early returns restored the
+expected rejection. `tryExpand` already rejected the same mismatched-size
+fixture. The compiler cause is unconfirmed, so keep the regression coverage in
+`tests/soon/memory/arena.zithm` and do not collapse the checks without
+retesting the native corpus.
+
+## Focused `soon/` Test Invocation
+
+The positional argument to `zithc test` is the test directory, not an
+individual `.zithm` file. To isolate a case, pass the corpus root such as
+`tests/soon` and select its module/function with `--filter`.

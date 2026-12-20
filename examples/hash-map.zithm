@@ -1,25 +1,32 @@
 // Exercises: the checked generic `HashMap<K, V>` from the standard library.
 // Expected exit code: 0
 
-import soon/collections/hash_map as hm
+import soon/collections/hash-map as hm
 from soon/memory
+from soon/result
 
 fn main(): i32 {
     let heap = HeapAllocator {};
     var map = hm.HashMap<i64, i64> {};
-    if not(hm.HashMap.init(lend map, heap)) {
+    if not(hm.HashMap.init(lend map, heap, 1u64)) {
         return 2;
     }
-    if not(hm.HashMap.put<i64, i64>(lend map, 3i64, 30i64)) {
+    if not(isOk(hm.HashMap.put(lend map, 3i64, 30i64))) {
         return 3;
     }
-    let value = hm.HashMap.get<i64, i64>(view map, 3i64);
-    if (value is null) {
+    if not(isOk(hm.HashMap.putOrGrow(lend map, 4i64, 40i64, heap))) {
         return 4;
     }
-    if (must value != 30i64) {
+    let value = hm.HashMap.get(view map, 3i64);
+    if (value is null) {
         return 5;
     }
-    hm.HashMap.destroy(lend map);
+    if (must value != 30i64) {
+        return 6;
+    }
+    let grownValue = hm.HashMap.get(view map, 4i64);
+    if (grownValue is null or raw grownValue != 40i64) {
+        return 7;
+    }
     0
 }

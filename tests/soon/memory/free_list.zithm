@@ -1,0 +1,260 @@
+// FreeList tests over an injected source. Invalid layouts, foreign blocks,
+// mismatched metadata and failed releases must not transfer ownership.
+from std/test
+from c/stdlib
+from soon/result
+from soon/memory/chunks
+from soon/memory/allocators/allocator
+from soon/memory/in-place
+import soon/memory/free-list as fl
+
+struct FakeSource {
+    store: *u8,
+    length: u64,
+    acquireCalls: *u64,
+    releaseCalls: *u64,
+    failAcquire: *u64,
+    failRelease: *u64,
+    secondStore: ?*u8 = null,
+}
+
+implement FakeSource as ChunkSource {
+    fn acquire(self, minimumBytes: u64): Result<MemoryChunk, MemoryError> {
+        (*self.acquireCalls) = (*self.acquireCalls) + 1u64;
+        if ((*self.failAcquire) != 0u64) {
+            return Err<MemoryChunk, MemoryError>(MemoryError.OutOfMemory);
+        }
+        if (minimumBytes == 0u64) {
+            return Err<MemoryChunk, MemoryError>(MemoryError.InvalidRequest);
+        }
+        if (minimumBytes > self.length) {
+            return Err<MemoryChunk, MemoryError>(MemoryError.OutOfMemory);
+        }
+        var chunkBase = self.store;
+        let secondStore = self.secondStore;
+        if ((*self.acquireCalls) > 1u64 and not (secondStore is null)) {
+            chunkBase = raw secondStore;
+        }
+        return Ok<MemoryChunk, MemoryError>(
+            MemoryChunk { base: chunkBase as raw opaque, length: self.length });
+    }
+    fn release(self, chunk: MemoryChunk): bool {
+        if ((*self.failRelease) != 0u64) {
+            (*self.failRelease) = (*self.failRelease) - 1u64;
+            return false;
+        }
+        (*self.releaseCalls) = (*self.releaseCalls) + 1u64;
+        return true;
+    }
+}
+
+struct CleanProbe {
+    cleanCalls: *u64,
+}
+
+implement CleanProbe as InPlace {
+    fn inplace(var self, args: opaque): bool { return true; }
+    fn clean(var self) { (*self->cleanCalls) = (*self->cleanCalls) + 1u64; }
+}
+
+fn counter(): *u64 {
+    let p = malloc(8u64) as *u64;
+    (*p) = 0u64;
+    p
+}
+
+fn newFreeList(source: dyn ChunkSource, chunkBytes: u64): FreeList {
+    let result = fl.new(source, chunkBytes);
+    @assert(isOk(result));
+    return unwrap(result);
+}
+
+#[test]
+fn new_rejects_zero_chunk_size() {
+    let backing = malloc(256u64) as *u8;
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(),
+        failAcquire: counter(), failRelease: counter() };
+    let result = fl.new(source, 0u64);
+    @assert(isErr(result));
+    @assert(unwrapErr(result) == MemoryError.InvalidRequest);
+}
+
+#[test]
+fn freed_subblock_is_reused_locally() {
+    let backing = malloc(256u64) as *u8;
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(),
+        failAcquire: counter(), failRelease: counter() };
+    var list = newFreeList(source, 256u64);
+    let first = allocate(list, 24u64, 8u64);
+    @assert(not (first is null));
+    deallocate(list, raw first, 24u64, 8u64);
+    let second = allocate(list, 24u64, 8u64);
+    @assert(second == first);
+    @assert((*source.acquireCalls) == 1u64);
+}
+
+#[test]
+fn smaller_reuse_can_be_freed_and_reused_again() {
+    let backing = malloc(256u64) as *u8;
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(),
+        failAcquire: counter(), failRelease: counter() };
+    var list = newFreeList(source, 256u64);
+    let large = allocate(list, 64u64, 8u64);
+    @assert(not (large is null));
+    deallocate(list, raw large, 64u64, 8u64);
+
+    let smaller = allocate(list, 24u64, 8u64);
+    @assert(smaller == large);
+    deallocate(list, raw smaller, 24u64, 8u64);
+
+    let reused = allocate(list, 24u64, 8u64);
+    @assert(reused == smaller);
+    @assert((*source.acquireCalls) == 1u64);
+}
+
+#[test]
+fn invalid_layouts_do_not_acquire_chunks() {
+    let backing = malloc(256u64) as *u8;
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(),
+        failAcquire: counter(), failRelease: counter() };
+    var list = newFreeList(source, 256u64);
+    @assert(allocate(list, 0u64, 8u64) is null);
+    @assert(allocate(list, 24u64, 3u64) is null);
+    @assert(allocate(list, 24u64, 9223372036854775808u64) is null);
+    @assert((*source.acquireCalls) == 0u64);
+}
+
+#[test]
+fn invalid_free_metadata_and_foreign_blocks_do_not_release_storage() {
+    let backing = malloc(256u64) as *u8;
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(),
+        failAcquire: counter(), failRelease: counter() };
+    var list = newFreeList(source, 256u64);
+    let first = allocate(list, 24u64, 8u64);
+    @assert(not (first is null));
+    let foreign = malloc(24u64) as raw opaque;
+    deallocate(list, foreign, 24u64, 8u64);
+    deallocate(list, raw first, 16u64, 8u64);
+    deallocate(list, raw first, 24u64, 4u64);
+
+    let second = allocate(list, 24u64, 8u64);
+    @assert(not (second is null));
+    @assert(second != first);
+
+    deallocate(list, raw first, 24u64, 8u64);
+    deallocate(list, raw first, 24u64, 8u64);
+    deallocate(list, raw second, 24u64, 8u64);
+    let reuseA = allocate(list, 24u64, 8u64);
+    let reuseB = allocate(list, 24u64, 8u64);
+    @assert(reuseA != reuseB);
+    @assert((reuseA == first or reuseA == second) and
+            (reuseB == first or reuseB == second));
+}
+
+#[test]
+fn realloc_rejects_foreign_or_mismatched_old_layout() {
+    let backing = malloc(256u64) as *u8;
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(),
+        failAcquire: counter(), failRelease: counter() };
+    var list = newFreeList(source, 256u64);
+    let old = allocate(list, 16u64, 8u64);
+    @assert(not (old is null));
+    let oldByte = (raw old) as *u8;
+    (*oldByte) = 0x5au8;
+    let foreign = malloc(16u64) as raw opaque;
+    @assert(reallocate(list, foreign, 16u64, 8u64, 32u64, 8u64) is null);
+    @assert(reallocate(list, raw old, 8u64, 8u64, 32u64, 8u64) is null);
+    @assert((*oldByte) == 0x5au8);
+    let grown = reallocate(list, raw old, 16u64, 8u64, 32u64, 8u64);
+    @assert(not (grown is null));
+    let grownByte = (raw grown) as *u8;
+    @assert((*grownByte) == 0x5au8);
+}
+
+#[test]
+fn realloc_zero_size_preserves_old_block() {
+    let backing = malloc(256u64) as *u8;
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(),
+        failAcquire: counter(), failRelease: counter() };
+    var list = newFreeList(source, 256u64);
+    let old = allocate(list, 16u64, 8u64);
+    @assert(not (old is null));
+    let oldByte = (raw old) as *u8;
+    (*oldByte) = 0x5au8;
+
+    let zeroSized = reallocate(list, raw old, 16u64, 8u64, 0u64, 8u64);
+    @assert(zeroSized is null);
+    @assert((*oldByte) == 0x5au8);
+
+    let grown = reallocate(list, raw old, 16u64, 8u64, 24u64, 8u64);
+    @assert(not (grown is null));
+    let grownByte = (raw grown) as *u8;
+    @assert((*grownByte) == 0x5au8);
+}
+
+#[test]
+fn realloc_failure_preserves_old_block_bytes() {
+    let backing = malloc(256u64) as *u8;
+    let failFlag = counter();
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(),
+        failAcquire: failFlag, failRelease: counter() };
+    var list = newFreeList(source, 64u64);
+    let old = allocate(list, 16u64, 8u64);
+    @assert(not (old is null));
+    let oldBytes = (raw old) as *u8;
+    (*oldBytes) = 0x5au8;
+    (*failFlag) = 1u64;
+    let grown = reallocate(list, raw old, 16u64, 8u64, 512u64, 8u64);
+    @assert(grown is null);
+    @assert((*source.acquireCalls) == 2u64);
+    @assert((*oldBytes) == 0x5au8);
+}
+
+#[test]
+fn destroy_releases_each_chunk_once_and_retries_failure() {
+    let backing = malloc(256u64) as *u8;
+    let secondBacking = malloc(256u64) as *u8;
+    let failFlag = counter();
+    let releases = counter();
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: releases,
+        failAcquire: counter(), failRelease: failFlag,
+        secondStore: secondBacking };
+    var list = newFreeList(source, 256u64);
+    let p = allocate(list, 128u64, 8u64);
+    let q = allocate(list, 128u64, 8u64);
+    @assert(not (p is null));
+    @assert(not (q is null));
+    @assert(p != q);
+    @assert((*source.acquireCalls) == 2u64);
+    (*failFlag) = 1u64;
+    @assert(not fl.delete(lend list));
+    @assert((*releases) == 1u64);
+    (*failFlag) = 0u64;
+    @assert(fl.delete(lend list));
+    @assert((*releases) == 2u64);
+}
+
+#[test]
+fn destroy_does_not_clean_typed_values() {
+    let backing = malloc(256u64) as *u8;
+    let cleanCalls = counter();
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(),
+        failAcquire: counter(), failRelease: counter() };
+    var list = newFreeList(source, 128u64);
+    let storage = allocate(list, @sizeOf(CleanProbe), @alignOf(CleanProbe) as u64);
+    @assert(not (storage is null));
+    let probe = (raw storage) as *CleanProbe;
+    (*probe) = CleanProbe { cleanCalls: cleanCalls };
+    @assert(fl.delete(lend list));
+    @assert((*cleanCalls) == 0u64);
+}

@@ -117,7 +117,7 @@ void test_imported_generic_functions_resolve_explicit_arguments() {
 void test_imported_generic_layout_intrinsic_lowers_with_module_context() {
     SessionRunner t;
     const bool ok =
-        t.run("import soon/collections/dyn_array as array\n"
+        t.run("import soon/collections/dyn-array as array\n"
               "fn main(): i32 { return 0; }\n",
               session::Stage::HirLowered, [](const session::CompilationSession &result) {
                   bool found_template = false;

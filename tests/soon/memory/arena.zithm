@@ -1,0 +1,261 @@
+// Raw-memory Arena tests. Never dereference pointers after reset.
+from std/test
+from c/stdlib
+from soon/result
+from soon/memory/chunks
+from soon/memory/allocators/allocator
+from soon/memory/in-place
+import soon/memory/arena as arenaApi
+
+struct FakeSource {
+    store: *u8,
+    length: u64,
+    acquireCalls: *u64,
+    releaseCalls: *u64,
+    failRelease: *u64,
+    secondStore: ?*u8 = null,
+}
+
+implement FakeSource as ChunkSource {
+    fn acquire(self, minimumBytes: u64): Result<MemoryChunk, MemoryError> {
+        (*self.acquireCalls) = (*self.acquireCalls) + 1u64;
+        if (minimumBytes == 0u64) {
+            return Err<MemoryChunk, MemoryError>(MemoryError.InvalidRequest);
+        }
+        if (minimumBytes > self.length) {
+            return Err<MemoryChunk, MemoryError>(MemoryError.OutOfMemory);
+        }
+        var chunkBase = self.store;
+        let secondStore = self.secondStore;
+        if ((*self.acquireCalls) > 1u64 and not (secondStore is null)) {
+            chunkBase = raw secondStore;
+        }
+        return Ok<MemoryChunk, MemoryError>(
+            MemoryChunk { base: chunkBase as raw opaque, length: self.length });
+    }
+    fn release(self, chunk: MemoryChunk): bool {
+        if ((*self.failRelease) != 0u64) {
+            (*self.failRelease) = (*self.failRelease) - 1u64;
+            return false;
+        }
+        (*self.releaseCalls) = (*self.releaseCalls) + 1u64;
+        return true;
+    }
+}
+
+struct CleanProbe {
+    cleanCalls: *u64,
+}
+
+implement CleanProbe as InPlace {
+    fn inplace(var self, args: opaque): bool { return true; }
+    fn clean(var self) { (*self->cleanCalls) = (*self->cleanCalls) + 1u64; }
+}
+
+fn counter(): *u64 {
+    let p = malloc(8u64) as *u64;
+    (*p) = 0u64;
+    p
+}
+
+fn newArena(source: dyn ChunkSource, chunkBytes: u64): Arena {
+    let result = arenaApi.new(source, chunkBytes);
+    @assert(isOk(result));
+    return unwrap(result);
+}
+
+#[test]
+fn new_rejects_zero_chunk_size() {
+    let source = FakeSource {
+        store: malloc(128u64) as *u8,
+        length: 128u64,
+        acquireCalls: counter(),
+        releaseCalls: counter(),
+        failRelease: counter(),
+    };
+    let result = arenaApi.new(source, 0u64);
+    @assert(isErr(result));
+    @assert(unwrapErr(result) == MemoryError.InvalidRequest);
+    @assert((*source.acquireCalls) == 0u64);
+}
+
+#[test]
+fn reset_retains_chunks_for_reuse() {
+    let backing = malloc(256u64) as *u8;
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(), failRelease: counter() };
+    var arena = newArena(source, 256u64);
+    @assert((*source.acquireCalls) == 0u64);
+    let before = allocate(arena, 16u64, 8u64);
+    @assert(not (before is null));
+    @assert((*source.acquireCalls) == 1u64);
+    arenaApi.reset(lend arena);
+    @assert((*source.releaseCalls) == 0u64);
+    let after = allocate(arena, 16u64, 8u64);
+    @assert(after == before);
+    @assert((*source.acquireCalls) == 1u64);
+}
+
+#[test]
+fn arena_in_place_expand_only_accepts_last_allocation() {
+    let backing = malloc(256u64) as *u8;
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(), failRelease: counter() };
+    var arena = newArena(source, 256u64);
+    let first = allocate(arena, 16u64, 8u64);
+    let second = allocate(arena, 16u64, 8u64);
+    @assert(not (first is null));
+    @assert(not (second is null));
+    @assert(not tryExpand(arena, raw first, 16u64, 8u64, 32u64));
+    @assert(tryExpand(arena, raw second, 16u64, 8u64, 32u64));
+    @assert(second == reallocate(arena, raw second, 32u64, 8u64, 32u64, 8u64));
+}
+
+#[test]
+fn realloc_moves_non_last_block_and_preserves_bytes() {
+    let backing = malloc(512u64) as *u8;
+    let source = FakeSource { store: backing, length: 512u64,
+        acquireCalls: counter(), releaseCalls: counter(), failRelease: counter() };
+    var arena = newArena(source, 512u64);
+    let first = allocate(arena, 16u64, 8u64);
+    let second = allocate(arena, 16u64, 8u64);
+    @assert(not (first is null));
+    @assert(not (second is null));
+    let firstBytes = (raw first) as *u8;
+    (*firstBytes) = 0x5au8;
+    let moved = reallocate(arena, raw first, 16u64, 8u64, 32u64, 8u64);
+    @assert(not (moved is null));
+    @assert(moved != first);
+    let movedBytes = (raw moved) as *u8;
+    @assert(raw movedBytes[0u64] == 0x5au8);
+    let stale = reallocate(arena, raw first, 16u64, 8u64, 32u64, 8u64);
+    @assert(stale is null);
+}
+
+#[test]
+fn realloc_failure_preserves_old_block_and_bytes() {
+    let backing = malloc(512u64) as *u8;
+    let source = FakeSource { store: backing, length: 512u64,
+        acquireCalls: counter(), releaseCalls: counter(), failRelease: counter() };
+    var arena = newArena(source, 256u64);
+    let first = allocate(arena, 16u64, 8u64);
+    let second = allocate(arena, 16u64, 8u64);
+    @assert(not (first is null));
+    @assert(not (second is null));
+    let firstBytes = (raw first) as *u8;
+    (*firstBytes) = 0x5au8;
+
+    let failed = reallocate(arena, raw first, 16u64, 8u64, 1024u64, 8u64);
+    @assert(failed is null);
+    @assert(raw firstBytes[0u64] == 0x5au8);
+
+    let recovered = reallocate(arena, raw first, 16u64, 8u64, 32u64, 8u64);
+    @assert(not (recovered is null));
+    @assert(recovered != first);
+    let recoveredBytes = (raw recovered) as *u8;
+    @assert(raw recoveredBytes[0u64] == 0x5au8);
+}
+
+#[test]
+fn realloc_rejects_foreign_and_interior_pointers() {
+    let backing = malloc(256u64) as *u8;
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(), failRelease: counter() };
+    var arena = newArena(source, 256u64);
+    let owned = allocate(arena, 16u64, 8u64);
+    @assert(not (owned is null));
+
+    let foreign = malloc(16u64) as *u8;
+    let foreignResult = reallocate(arena, foreign as raw opaque, 16u64, 8u64, 32u64, 8u64);
+    @assert(foreignResult is null);
+    @assert(not tryExpand(arena, foreign as raw opaque, 16u64, 8u64, 32u64));
+
+    let ownedBytes = (raw owned) as *u8;
+    let interior = @ptrOf(raw ownedBytes[1u64..16u64]) as raw opaque;
+    let interiorResult = reallocate(arena, interior, 8u64, 1u64, 16u64, 1u64);
+    @assert(interiorResult is null);
+    @assert(not tryExpand(arena, interior, 8u64, 1u64, 16u64));
+    @assert(reallocate(arena, raw owned, 15u64, 8u64, 32u64, 8u64) is null);
+    @assert(reallocate(arena, raw owned, 16u64, 4u64, 32u64, 8u64) is null);
+}
+
+#[test]
+fn realloc_rejects_mismatched_old_size() {
+    let backing = malloc(256u64) as *u8;
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(), failRelease: counter() };
+    var arena = newArena(source, 256u64);
+    let owned = allocate(arena, 16u64, 8u64);
+    @assert(not (owned is null));
+    @assert(reallocate(arena, raw owned, 15u64, 8u64, 32u64, 8u64) is null);
+}
+
+#[test]
+fn try_expand_rejects_mismatched_old_size() {
+    let backing = malloc(256u64) as *u8;
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(), failRelease: counter() };
+    var arena = newArena(source, 256u64);
+    let owned = allocate(arena, 16u64, 8u64);
+    @assert(not (owned is null));
+    @assert(not tryExpand(arena, raw owned, 15u64, 8u64, 32u64));
+}
+
+#[test]
+fn delete_releases_each_chunk_once() {
+    let backing = malloc(512u64) as *u8;
+    let source = FakeSource { store: backing, length: 512u64,
+        acquireCalls: counter(), releaseCalls: counter(), failRelease: counter() };
+    var arena = newArena(source, 128u64);
+    let p = allocate(arena, 16u64, 8u64);
+    @assert(not (p is null));
+    @assert(arenaApi.delete(lend arena));
+    @assert((*source.releaseCalls) == 1u64);
+}
+
+#[test]
+fn delete_retries_chunks_that_failed_to_release() {
+    let firstBacking = malloc(512u64) as *u8;
+    let secondBacking = malloc(512u64) as *u8;
+    let failRelease = counter();
+    (*failRelease) = 1u64;
+    let source = FakeSource {
+        store: firstBacking,
+        length: 512u64,
+        acquireCalls: counter(),
+        releaseCalls: counter(),
+        failRelease: failRelease,
+        secondStore: secondBacking,
+    };
+    var arena = newArena(source, 128u64);
+    let first = allocate(arena, 320u64, 8u64);
+    let second = allocate(arena, 160u64, 8u64);
+    @assert(not (first is null));
+    @assert(not (second is null));
+    @assert((*source.acquireCalls) == 2u64);
+    @assert(not arenaApi.delete(lend arena));
+    @assert((*source.releaseCalls) == 1u64);
+    @assert(arenaApi.delete(lend arena));
+    @assert((*source.releaseCalls) == 2u64);
+}
+
+#[test]
+fn reset_and_delete_do_not_clean_typed_values() {
+    let backing = malloc(256u64) as *u8;
+    let cleanCalls = counter();
+    let source = FakeSource { store: backing, length: 256u64,
+        acquireCalls: counter(), releaseCalls: counter(), failRelease: counter() };
+    var arena = newArena(source, 256u64);
+    let before = allocate(arena, @sizeOf(CleanProbe), @alignOf(CleanProbe) as u64);
+    @assert(not (before is null));
+    let probe = (raw before) as *CleanProbe;
+    (*probe) = CleanProbe { cleanCalls: cleanCalls };
+    arenaApi.reset(lend arena);
+    @assert((*cleanCalls) == 0u64);
+    @assert((*source.releaseCalls) == 0u64);
+    let after = allocate(arena, @sizeOf(CleanProbe), @alignOf(CleanProbe) as u64);
+    @assert(after == before);
+    @assert(arenaApi.delete(lend arena));
+    @assert((*cleanCalls) == 0u64);
+    @assert((*source.releaseCalls) == 1u64);
+}

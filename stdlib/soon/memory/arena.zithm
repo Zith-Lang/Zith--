@@ -1,0 +1,395 @@
+from c/string
+from soon/memory/allocators/allocator
+from soon/memory/chunks
+from soon/result
+
+struct ArenaChunk {
+    next: ?*ArenaChunk,
+    region: MemoryChunk,
+    cursor: u64,
+    startOffset: u64,
+    allocations: ?raw opaque,
+    lastAllocation: ?raw opaque,
+}
+
+struct ArenaAllocation {
+    next: ?raw opaque,
+    owner: *ArenaChunk,
+    base: raw opaque,
+    baseOffset: u64,
+    size: u64,
+    align: u64,
+    reservedEnd: u64,
+    active: bool,
+}
+
+pub struct Arena {
+    pub source: ?dyn ChunkSource,
+    pub chunks: ?raw opaque,
+    pub chunkBytes: u64,
+}
+
+fn alignedOffset(offset: u64, align: u64): ?u64 {
+    if (align == 0u64 or (align &. (align - 1u64)) != 0u64) {
+        return null;
+    }
+    let padding = align - 1u64;
+    if (offset > 18446744073709551615u64 - padding) {
+        return null;
+    }
+    let padded = offset + padding;
+    return (padded / align) * align;
+}
+
+fn eraseBytePointer(pointer: *u8): raw opaque {
+    return raw pointer as raw opaque;
+}
+
+fn initializeChunk(chunk: MemoryChunk): ?*ArenaChunk {
+    let headerSize = @sizeOf(ArenaChunk) as u64;
+    if ((chunk.base as ?*u8) is null or chunk.length <= headerSize) {
+        return null;
+    }
+    let node = chunk.base as ?*ArenaChunk;
+    let rawNode = raw node;
+    (*rawNode) = ArenaChunk {
+        next: null,
+        region: chunk,
+        cursor: headerSize,
+        startOffset: headerSize,
+        allocations: null,
+        lastAllocation: null,
+    };
+    return node;
+}
+
+fn appendChunk(self: *Arena, minimumBytes: u64): ?*ArenaChunk {
+    let storedSource = self->source;
+    if (storedSource is null) {
+        return null;
+    }
+    let source = raw storedSource;
+    let acquired = acquireChunk(source, minimumBytes);
+    if (not isOk(acquired)) {
+        return null;
+    }
+    let region = unwrap(acquired);
+    let node = initializeChunk(region);
+    if (node is null) {
+        _ = releaseChunk(source, region);
+        return null;
+    }
+
+    let head = self->chunks as ?*ArenaChunk;
+    if (head is null) {
+        self->chunks = node as ?raw opaque;
+        return node;
+    }
+    var tail = raw head;
+    for (not ((*tail).next is null)) {
+        let next = (*tail).next;
+        tail = raw next;
+    }
+    (*tail).next = node;
+    return node;
+}
+
+fn allocateFromChunk(node: *ArenaChunk, size: u64, align: u64): ?raw opaque {
+    let metadataOffset = alignedOffset((*node).cursor, @alignOf(ArenaAllocation) as u64);
+    if (metadataOffset is null) {
+        return null;
+    }
+    let metadataStart = raw metadataOffset;
+    let metadataSize = @sizeOf(ArenaAllocation) as u64;
+    let length = (*node).region.length;
+    if (metadataStart > length or metadataSize > length - metadataStart) {
+        return null;
+    }
+    let afterMetadata = metadataStart + metadataSize;
+    let start = alignedOffset(afterMetadata, align);
+    if (start is null) {
+        return null;
+    }
+    let offset = raw start;
+    if (offset > length or size > length - offset) {
+        return null;
+    }
+    let bytePointer = (*node).region.base as ?*u8;
+    if (bytePointer is null) {
+        return null;
+    }
+    let end = offset + size;
+    let result = eraseBytePointer(@ptrOf(raw bytePointer[offset..length]));
+    let metadataRaw = eraseBytePointer(@ptrOf(raw bytePointer[metadataStart..length]));
+    let metadata = metadataRaw as ?*ArenaAllocation;
+    if (metadata is null) {
+        return null;
+    }
+    var rawMetadata: *ArenaAllocation = raw metadata;
+    (*rawMetadata) = ArenaAllocation {
+        next: (*node).allocations,
+        owner: node,
+        base: result,
+        baseOffset: offset,
+        size: size,
+        align: align,
+        reservedEnd: end,
+        active: true,
+    };
+    (*node).allocations = metadata as ?raw opaque;
+    (*node).lastAllocation = metadata as ?raw opaque;
+    (*node).cursor = end;
+    return result;
+}
+
+fn minimumChunkBytes(size: u64, align: u64): ?u64 {
+    var required = size;
+    let chunkOverhead = (@sizeOf(ArenaChunk) as u64) +
+        (@alignOf(ArenaChunk) as u64) - 1u64;
+    if (required > 18446744073709551615u64 - chunkOverhead) {
+        return null;
+    }
+    required = required + chunkOverhead;
+
+    let allocationOverhead = (@sizeOf(ArenaAllocation) as u64) +
+        (@alignOf(ArenaAllocation) as u64) - 1u64;
+    if (required > 18446744073709551615u64 - allocationOverhead) {
+        return null;
+    }
+    required = required + allocationOverhead;
+
+    let alignmentPadding = align - 1u64;
+    if (required > 18446744073709551615u64 - alignmentPadding) {
+        return null;
+    }
+    return required + alignmentPadding;
+}
+
+fn allocateInArena(self: *Arena, size: u64, align: u64): ?raw opaque {
+    if (size == 0u64 or align == 0u64 or (align &. (align - 1u64)) != 0u64 or
+        align > (@alignOf(ArenaChunk) as u64)) {
+        return null;
+    }
+    let head = self->chunks as ?*ArenaChunk;
+    if (not (head is null)) {
+        var current = raw head;
+        for (true) {
+            let result = allocateFromChunk(current, size, align);
+            if (not (result is null)) {
+                return result;
+            }
+            if ((*current).next is null) {
+                break;
+            }
+            let next = (*current).next;
+            current = raw next;
+        }
+    }
+
+    var minimumBytes = self->chunkBytes;
+    let required = minimumChunkBytes(size, align);
+    if (required is null) {
+        return null;
+    }
+    let requiredBytes = raw required;
+    if (minimumBytes < requiredBytes) {
+        minimumBytes = requiredBytes;
+    }
+    let node = appendChunk(self, minimumBytes);
+    if (node is null) {
+        return null;
+    }
+    return allocateFromChunk(raw node, size, align);
+}
+
+implement Arena as Allocator {
+    fn alloc(self, size: u64, align: u64): ?raw opaque {
+        return allocateInArena(self, size, align);
+    }
+
+    fn free(self, mem: raw opaque, size: u64, align: u64) {}
+
+    fn realloc(self, old: raw opaque, oldSize: u64, oldAlign: u64,
+               newSize: u64, newAlign: u64): ?raw opaque {
+        if (newSize == 0u64 or not isAligned(old, newAlign)) {
+            return null;
+        }
+        let allocation = findAllocation(self, old);
+        if (allocation is null) {
+            return null;
+        }
+        let blockPointer = allocation as ?*ArenaAllocation;
+        var block: *ArenaAllocation = raw blockPointer;
+        if (not (*block).active) {
+            return null;
+        }
+        if ((*block).size != oldSize) {
+            return null;
+        }
+        if ((*block).align != oldAlign) {
+            return null;
+        }
+        if (newSize <= oldSize and isAligned(old, newAlign)) {
+            (*block).size = newSize;
+            (*block).align = newAlign;
+            return old as ?raw opaque;
+        }
+        if (newSize > oldSize and isAligned(old, newAlign) and
+            expandAllocation(block, newSize)) {
+            (*block).align = newAlign;
+            return old as ?raw opaque;
+        }
+        let replacement = allocateInArena(self, newSize, newAlign);
+        if (replacement is null) {
+            return null;
+        }
+        var copySize = oldSize;
+        if (newSize < copySize) {
+            copySize = newSize;
+        }
+        _ = memcpy(replacement as ?*char, old as ?*char, copySize);
+        (*block).active = false;
+        return replacement;
+    }
+
+    fn expand(self, mem: raw opaque, oldSize: u64, align: u64,
+              newSize: u64): bool {
+        return expandLast(self, mem, oldSize, align, newSize);
+    }
+}
+
+pub fn new(source: dyn ChunkSource, chunkBytes: u64): Result<Arena, MemoryError> {
+    if (chunkBytes == 0u64) {
+        return Err<Arena, MemoryError>(MemoryError.InvalidRequest);
+    }
+    return Ok<Arena, MemoryError>(Arena {
+        source: source,
+        chunks: null,
+        chunkBytes: chunkBytes,
+    });
+}
+
+fn isAligned(mem: raw opaque, align: u64): bool {
+    return align != 0u64 and (align &. (align - 1u64)) == 0u64 and
+        align <= (@alignOf(ArenaChunk) as u64);
+}
+
+fn findAllocation(self: *Arena, mem: raw opaque): ?raw opaque {
+    let head = self->chunks as ?*ArenaChunk;
+    if (head is null) {
+        return null;
+    }
+    var current = raw head;
+    for (true) {
+        var allocation = (*current).allocations;
+        for (not (allocation is null)) {
+            let blockPointer = allocation as ?*ArenaAllocation;
+            var block: *ArenaAllocation = raw blockPointer;
+            if (block->base == mem) {
+                if (block->active) {
+                    return allocation;
+                }
+                return null;
+            }
+            allocation = block->next;
+        }
+        if ((*current).next is null) {
+            return null;
+        }
+        let next = (*current).next;
+        current = raw next;
+    }
+    return null;
+}
+
+fn expandAllocation(block: *ArenaAllocation, newSize: u64): bool {
+    var node: *ArenaChunk = (*block).owner;
+    if (node->lastAllocation != (block as ?raw opaque)) {
+        return false;
+    }
+    let offset = block->baseOffset;
+    if (newSize > 18446744073709551615u64 - offset) {
+        return false;
+    }
+    let newEnd = offset + newSize;
+    let currentEnd = block->reservedEnd;
+    if (newEnd > currentEnd) {
+        if (node->cursor != currentEnd or newEnd > node->region.length) {
+            return false;
+        }
+        node->cursor = newEnd;
+        block->reservedEnd = newEnd;
+    }
+    block->size = newSize;
+    return true;
+}
+
+fn expandLast(self: *Arena, mem: raw opaque, oldSize: u64, align: u64,
+              newSize: u64): bool {
+    if (newSize < oldSize or not isAligned(mem, align)) {
+        return false;
+    }
+    let allocation = findAllocation(self, mem);
+    if (allocation is null) {
+        return false;
+    }
+    let blockPointer = allocation as ?*ArenaAllocation;
+    var block: *ArenaAllocation = raw blockPointer;
+    if (block->size != oldSize or block->align != align) {
+        return false;
+    }
+    return expandAllocation(block, newSize);
+}
+
+pub fn reset(var self: lend Arena) {
+    let head = self->chunks as ?*ArenaChunk;
+    if (head is null) {
+        return;
+    }
+    var current = raw head;
+    for (true) {
+        (*current).cursor = (*current).startOffset;
+        (*current).allocations = null;
+        (*current).lastAllocation = null;
+        if ((*current).next is null) {
+            break;
+        }
+        let next = (*current).next;
+        current = raw next;
+    }
+}
+
+pub fn delete(var self: lend Arena): bool {
+    let storedSource = self->source;
+    if (storedSource is null) {
+        self->chunks = null;
+        self->chunkBytes = 0u64;
+        return true;
+    }
+    let source = raw storedSource;
+    var current = self->chunks as ?*ArenaChunk;
+    var previous: ?*ArenaChunk = null;
+    var allReleased = true;
+    for (not (current is null)) {
+        let node = raw current;
+        let next = (*node).next;
+        if (releaseChunk(source, (*node).region)) {
+            if (previous is null) {
+                self->chunks = next as ?raw opaque;
+            } else {
+                var prev = raw previous;
+                (*prev).next = next;
+            }
+        } else {
+            allReleased = false;
+            previous = current;
+        }
+        current = next;
+    }
+    if (allReleased) {
+        self->source = null;
+        self->chunks = null;
+        self->chunkBytes = 0u64;
+    }
+    return allReleased;
+}

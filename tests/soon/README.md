@@ -11,10 +11,16 @@ Run it directly:
 
 ```sh
 ./build/zithc --include stdlib test tests/soon
-./build/zithc --include stdlib --virtual-machine test tests/soon
 ```
 
-or through the registered harness (native + VM v2):
+The allocator, raw-memory, and allocator-backed collection tests are native-only
+for now. ADR 0076 makes no VM v2 support promise for them; dynamic allocator
+calls and the raw-memory source path are not yet supported by that backend. The
+registered harness runs the full corpus natively and stages a separate VM
+corpus without `tests/soon/memory/` or `tests/soon/collections/`. Those
+exclusions are explicit and do not reduce native coverage.
+
+Run both supported backends through the registered harness:
 
 ```sh
 ./build/test-soon-modules

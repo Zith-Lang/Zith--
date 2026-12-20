@@ -746,9 +746,11 @@ if(BUILD_TESTING AND NOT ZITH_IS_WASM)
             add_dependencies(test-lang-corpus zithc)
 
             # soon/ module corpus: every `.zithm` under tests/soon/ is run
-            # through `zithc test` on native and VM v2. It is the conforming
-            # seam for the soon/string contract (docs/plans/stdlib/soon-string.md,
-            # ADR 0068): one `#[test]` per promise id under tests/soon/string/.
+            # through `zithc test` on native; VM v2 runs only modules whose
+            # contracts promise VM support. ADR 0076 excludes memory from VM.
+            # This remains the conforming seam for the soon/string contract
+            # (docs/plans/stdlib/soon-string.md, ADR 0068): one `#[test]` per
+            # promise id under tests/soon/string/.
             add_zith_test(test-soon-modules tests/test-soon-modules.cpp)
             target_compile_definitions(test-soon-modules PRIVATE
                 ZITHC_BINARY="$<TARGET_FILE:zithc>"

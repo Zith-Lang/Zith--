@@ -1,0 +1,56 @@
+from c/posix
+from soon/memory/chunks
+from soon/result
+
+pub struct LinuxChunkSource {}
+
+fn roundToPageSize(minimumBytes: u64, pageBytes: u64): ?u64 {
+    if (minimumBytes == 0u64 or pageBytes == 0u64) {
+        return null;
+    }
+    let remainder = minimumBytes % pageBytes;
+    if (remainder == 0u64) {
+        return minimumBytes;
+    }
+    let padding = pageBytes - remainder;
+    if (minimumBytes > 18446744073709551615u64 - padding) {
+        return null;
+    }
+    return minimumBytes + padding;
+}
+
+implement LinuxChunkSource as ChunkSource {
+    fn acquire(self, minimumBytes: u64): Result<MemoryChunk, MemoryError> {
+        if (minimumBytes == 0u64) {
+            return Err<MemoryChunk, MemoryError>(MemoryError.InvalidRequest);
+        }
+
+        let systemPageBytes = getpagesize();
+        if (systemPageBytes <= 0) {
+            return Err<MemoryChunk, MemoryError>(MemoryError.BackendFailure);
+        }
+        let roundedBytes = roundToPageSize(minimumBytes, systemPageBytes as u64);
+        if (roundedBytes is null) {
+            return Err<MemoryChunk, MemoryError>(MemoryError.OutOfMemory);
+        }
+        let length = raw roundedBytes;
+
+        let protection = PROT_READ |. PROT_WRITE;
+        let flags = MAP_PRIVATE |. MAP_ANONYMOUS;
+        let mapping = mmap(null, length, protection, flags, -1, 0i64);
+        if (mapping is null) {
+            return Err<MemoryChunk, MemoryError>(MemoryError.BackendFailure);
+        }
+        return Ok<MemoryChunk, MemoryError>(MemoryChunk {
+            base: raw mapping,
+            length: length,
+        });
+    }
+
+    fn release(self, chunk: MemoryChunk): bool {
+        if (chunk.length == 0u64 or (chunk.base as ?raw opaque) is null) {
+            return false;
+        }
+        return munmap(chunk.base, chunk.length) == 0;
+    }
+}

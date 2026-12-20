@@ -1,6 +1,6 @@
 // Runs the `soon/` module corpus under `tests/soon/` through the real
-// `zithc test` command, on native and through the portable VM v2, and asserts
-// every discovered `#[test]` passes on both.
+// `zithc test` command. Native runs the full corpus; VM v2 runs only modules
+// whose contracts promise VM support.
 //
 // This is the conforming seam for the `soon/string` contract
 // (docs/plans/stdlib/soon-string.md, ADR 0068): one `#[test]` per promise id
@@ -303,6 +303,32 @@ void test_soon_modules() {
     CHECK(!ec, "the soon/ corpus is staged into a scratch directory");
     if (ec)
         return;
+    const fs::path linuxSourcePath = root / "soon" / "memory" / "linux";
+#if defined(__linux__)
+    const fs::path linuxSourceCorpus = root / "linux-memory";
+    const fs::path linuxSourceTests = linuxSourceCorpus / "tests";
+    fs::create_directories(linuxSourceTests, ec);
+    CHECK(!ec, "the Linux-only memory project and test directory are created");
+    if (ec)
+        return;
+    fs::copy_file(linuxSourcePath / "linux_source.zithm", linuxSourceTests / "linux_source.zithm",
+                  fs::copy_options::overwrite_existing, ec);
+    CHECK(!ec, "the Linux-only memory smoke test is staged separately");
+    if (ec)
+        return;
+    {
+        std::ofstream project(linuxSourceCorpus / "ZithProject.toml");
+        project << "[project]\nname = \"soon-linux-memory-fixture\"\nversion = \"0.1.0\"\n\n"
+                   "[paths]\ntest_dir = \"tests\"\n";
+        CHECK(project.good(), "the Linux-only memory project manifest is written");
+        if (!project.good())
+            return;
+    }
+#endif
+    fs::remove_all(linuxSourcePath, ec);
+    CHECK(!ec, "the Linux-only memory test is excluded from the common corpus");
+    if (ec)
+        return;
     fs::remove_all(root / "soon" / "environment", ec);
     CHECK(!ec, "process fixtures are kept out of the test-function corpus");
     if (ec)
@@ -314,10 +340,43 @@ void test_soon_modules() {
         runCorpus(root / "soon", nativeOut, nativeErr, /*virtualMachine=*/false);
     checkBackend(nativeOut, nativeErr, nativeCode, "native",
                  "string::construction::init_owns_and_terminates");
+    CHECK(readFile(nativeOut).find("memory::chunks::acquire_success_returns_chunk") !=
+              std::string::npos,
+          "the native soon/ corpus includes the common memory tests");
+
+#if defined(__linux__)
+    const fs::path linuxOut = root / "linux-memory.stdout";
+    const fs::path linuxErr = root / "linux-memory.stderr";
+    const int linuxCode =
+        runCorpus(linuxSourceCorpus, linuxOut, linuxErr, /*virtualMachine=*/false);
+    checkBackend(linuxOut, linuxErr, linuxCode, "native Linux",
+                 "linux_source::mapping_rounds_to_pages_is_writable_and_releases");
+#endif
+
+    const fs::path vmRoot = root / "vm-supported";
+    fs::create_directories(vmRoot, ec);
+    CHECK(!ec, "the VM-supported corpus directory is created");
+    if (ec)
+        return;
+    fs::copy(root / "soon", vmRoot / "soon", fs::copy_options::recursive, ec);
+    CHECK(!ec, "the VM-supported soon/ corpus is staged");
+    if (ec)
+        return;
+    fs::remove_all(vmRoot / "soon" / "memory", ec);
+    CHECK(!ec, "the native-only memory tests are excluded from VM v2");
+    if (ec)
+        return;
+    fs::remove_all(vmRoot / "soon" / "collections", ec);
+    CHECK(!ec, "allocator-backed collection tests are excluded from VM v2");
+    if (ec)
+        return;
+    CHECK(!fs::exists(vmRoot / "soon" / "memory") &&
+              !fs::exists(vmRoot / "soon" / "collections"),
+          "the VM corpus contains only modules with a VM support contract");
 
     const fs::path vmOut = root / "soon-vm.stdout";
     const fs::path vmErr = root / "soon-vm.stderr";
-    const int vmCode = runCorpus(root / "soon", vmOut, vmErr, /*virtualMachine=*/true);
+    const int vmCode = runCorpus(vmRoot / "soon", vmOut, vmErr, /*virtualMachine=*/true);
     checkBackend(vmOut, vmErr, vmCode, "VM v2",
                  "string::construction::init_owns_and_terminates");
 
@@ -352,7 +411,8 @@ void test_soon_modules() {
         return;
     {
         std::ofstream project(promoted_root / "ZithProject.toml");
-        project << "[paths]\ntest_dir = \"soon\"\n";
+        project << "[project]\nname = \"soon-promotion-fixture\"\nversion = \"0.1.0\"\n\n"
+                    "[paths]\ntest_dir = \"soon\"\n";
         CHECK(project.good(), "the promotion fixture project manifest is written");
         if (!project.good())
             return;
@@ -369,6 +429,11 @@ void test_soon_modules() {
     if (ec)
         return;
 
+    fs::remove_all(promoted_tests / "memory" / "linux", ec);
+    CHECK(!ec, "the Linux-only memory smoke test is excluded from promotion coverage");
+    if (ec)
+        return;
+
     const fs::path promotedNativeOut = root / "promoted-native.stdout";
     const fs::path promotedNativeErr = root / "promoted-native.stderr";
     const int promotedNativeCode =
@@ -376,6 +441,18 @@ void test_soon_modules() {
     checkBackend(promotedNativeOut, promotedNativeErr, promotedNativeCode,
                  "native after soon/string promotion",
                  "string::construction::init_owns_and_terminates");
+
+    fs::remove_all(promoted_tests / "memory", ec);
+    CHECK(!ec, "native-only memory tests are excluded from promoted VM v2");
+    if (ec)
+        return;
+    fs::remove_all(promoted_tests / "collections", ec);
+    CHECK(!ec, "allocator-backed collection tests are excluded from promoted VM v2");
+    if (ec)
+        return;
+    CHECK(!fs::exists(promoted_tests / "memory") &&
+              !fs::exists(promoted_tests / "collections"),
+          "the promoted VM corpus contains only modules with a VM support contract");
 
     const fs::path promotedVmOut = root / "promoted-vm.stdout";
     const fs::path promotedVmErr = root / "promoted-vm.stderr";

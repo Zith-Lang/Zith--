@@ -1,0 +1,36 @@
+from std/test
+from c/posix
+from soon/memory/chunks
+from soon/memory/linux-source
+from soon/result
+
+#[test]
+fn mapping_rounds_to_pages_is_writable_and_releases() {
+    let source = LinuxChunkSource {};
+    let acquired = acquireChunk(source, 70u64);
+    @assert(isOk(acquired));
+
+    let chunk = unwrap(acquired);
+    @assert(chunk.length >= 70u64);
+    @assert((chunk.length % (getpagesize() as u64)) == 0u64);
+
+    var bytes: *u8 = chunk.base as *u8;
+    raw bytes[0u64] = 0x5au8;
+    raw bytes[chunk.length - 1u64] = 0xa5u8;
+    @assert(raw bytes[0u64] == 0x5au8);
+    @assert(raw bytes[chunk.length - 1u64] == 0xa5u8);
+    @assert(releaseChunk(source, chunk));
+}
+
+#[test]
+fn zero_byte_request_is_rejected_before_mapping() {
+    let result = acquireChunk(LinuxChunkSource {}, 0u64);
+    @assert(isErr(result));
+    @assert(unwrapErr(result) == MemoryError.InvalidRequest);
+}
+
+#[test]
+fn mmap_failure_does_not_return_a_chunk() {
+    let result = acquireChunk(LinuxChunkSource {}, 9223372036854775808u64);
+    @assert(isErr(result));
+}

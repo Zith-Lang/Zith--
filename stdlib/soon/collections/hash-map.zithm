@@ -1,6 +1,8 @@
 from c/string
 
 from soon/memory/allocators/allocator
+from soon/memory/in-place
+from soon/result
 
 /// Owning generic hash-map API for the standard library.
 ///
@@ -12,18 +14,18 @@ from soon/memory/allocators/allocator
 /// `docs/adr/0020-imported-generic-instantiation.md`.
 pub struct HashMap<K, V> {
     count: u64 = 0,
+    used: u64 = 0,
     capacity: u64 = 0,
     table: ?*Entry<K, V> = null,
-    head: u64 = 0,
-    allocator: ?dyn Allocator = null,
 }
 
 /// One open-addressed slot owned by a `HashMap`.
 pub struct Entry<K, V> {
     key: K,
     value: V,
+    hash: u64 = 0u64,
     occupied: bool = false,
-    next: u64 = 0,
+    deleted: bool = false,
 }
 
 /// Hashing contract for `HashMap` keys.
@@ -31,9 +33,42 @@ pub trait Hashable {
     fn hash(self): u64;
 }
 
+/// Equality contract for keys used by hash-map lookup operations.
+pub trait Eq {
+    fn eq(self, other: Self): bool;
+}
+
+pub enum PutError {
+    CapacityFull,
+    AllocationFailure,
+    CapacityOverflow,
+}
+
+pub struct PutReceipt<K, V> {
+    pub unusedKey: ?K = null,
+    pub replacedValue: ?V = null,
+}
+
+pub struct PutFailure<K, V> {
+    pub key: K,
+    pub value: V,
+    pub reason: PutError,
+}
+
+pub struct Removed<K, V> {
+    pub key: K,
+    pub value: V,
+}
+
 implement i32 as Hashable {
     fn hash(self): u64 {
         return self as u64;
+    }
+}
+
+implement i32 as Eq {
+    fn eq(self, other: i32): bool {
+        return (self as u64) == (other as u64);
     }
 }
 
@@ -43,9 +78,21 @@ implement i64 as Hashable {
     }
 }
 
+implement i64 as Eq {
+    fn eq(self, other: i64): bool {
+        return (self as u64) == (other as u64);
+    }
+}
+
 implement u32 as Hashable {
     fn hash(self): u64 {
         return self as u64;
+    }
+}
+
+implement u32 as Eq {
+    fn eq(self, other: u32): bool {
+        return (self as u64) == (other as u64);
     }
 }
 
@@ -55,9 +102,21 @@ implement u64 as Hashable {
     }
 }
 
+implement u64 as Eq {
+    fn eq(self, other: u64): bool {
+        return (self as u64) == (other as u64);
+    }
+}
+
 implement char as Hashable {
     fn hash(self): u64 {
         return self as u64;
+    }
+}
+
+implement char as Eq {
+    fn eq(self, other: char): bool {
+        return (self as u64) == (other as u64);
     }
 }
 
@@ -67,22 +126,29 @@ implement *char as Hashable {
     }
 }
 
-/// Allocates the backing array for `capacity` entries. Returns `null` on
-/// allocation failure and leaves the map untouched.
-pub fn reserve<K, V>(var self: lend HashMap<K, V>, capacity: u64): bool {
-    if (capacity == 0u64 and self->table is null) {
+implement *char as Eq {
+    fn eq(self, other: *char): bool {
+        return self.hash() == other.hash();
+    }
+}
+
+/// Initializes the map with explicit backing capacity. Zero capacity allocates
+/// no storage.
+pub fn init<K, V>(var self: lend HashMap<K, V>, allocator: dyn Allocator,
+                  initialCapacity: u64): bool {
+    if (not (self->table is null) or self->count != 0u64 or self->capacity != 0u64) {
+        return false;
+    }
+    if (initialCapacity == 0u64) {
         return true;
     }
-    let storedAllocator = self.allocator;
-    if (storedAllocator is null) {
-        return false;
-    }
-    let allocator = raw storedAllocator;
+
     let entrySize = @sizeOf(Entry<K, V>);
-    if (capacity > 18446744073709551615u64 / entrySize) {
+    if (entrySize == 0u64 or
+        initialCapacity > 18446744073709551615u64 / entrySize) {
         return false;
     }
-    let bytes = capacity * entrySize;
+    let bytes = initialCapacity * entrySize;
     let entryAlign = @alignOf(Entry<K, V>) as u64;
     let mem: ?raw opaque = allocate(allocator, bytes, entryAlign);
     if (mem is null) {
@@ -94,98 +160,295 @@ pub fn reserve<K, V>(var self: lend HashMap<K, V>, capacity: u64): bool {
         deallocate(allocator, mem, bytes, entryAlign);
         return false;
     }
-    let old = self->table;
-    if (not (old is null)) {
-        deallocate(allocator, old as raw opaque,
-                   self->capacity * entrySize, entryAlign);
-    }
     self->table = table;
-    self->capacity = capacity;
-    self->count = 0u64;
-    self->head = 0u64;
+    self->capacity = initialCapacity;
     return true;
-}
-
-pub fn init<K, V>(var self: lend HashMap<K, V>, allocator: dyn Allocator): bool {
-    if (not (self->table is null)) {
-        return false;
-    }
-    self->allocator = allocator;
-    if (reserve<K, V>(lend self, 64u64)) {
-        return true;
-    }
-    self->allocator = null;
-    return false;
-}
-
-pub fn destroy<K, V>(var self: lend HashMap<K, V>) {
-    let table = self->table;
-    if (not (table is null)) {
-        let storedAllocator = self.allocator;
-        if (not (storedAllocator is null)) {
-            deallocate(raw storedAllocator, table as raw opaque,
-                       self->capacity * @sizeOf(Entry<K, V>),
-                       @alignOf(Entry<K, V>) as u64);
-        }
-    }
-    self->table = null;
-    self->capacity = 0u64;
-    self->count = 0u64;
-    self->head = 0u64;
-    self->allocator = null;
 }
 
 pub fn len<K, V>(self: view HashMap<K, V>): u64 {
     return self->count;
 }
 
-pub fn contains<K: Hashable, V>(self: view HashMap<K, V>, key: K): bool {
-    if (self->table is null or self->count == 0u64) {
-        return false;
-    }
-    var entries: []Entry<K, V> = raw self->table[0u64..self->capacity];
-    var index = self->head;
-    for (index != 0u64) {
-        let current = raw entries[index - 1u64];
-        if (current.occupied and current.key.hash() == key.hash() and current.key == key) {
-            return true;
-        }
-        index = current.next;
-    }
-    return false;
+pub fn capacity<K, V>(self: view HashMap<K, V>): u64 {
+    return self.capacity;
 }
 
-pub fn get<K: Hashable, V>(self: view HashMap<K, V>, key: K): ?V {
-    if (self->table is null or self->count == 0u64) {
+fn findIndex<K: Hashable + Eq, V>(self: view HashMap<K, V>, key: K): ?u64 {
+    if (self.table is null or self.count == 0u64 or self.capacity == 0u64) {
         return null;
     }
-    var entries: []Entry<K, V> = raw self->table[0u64..self->capacity];
-    var index = self->head;
-    for (index != 0u64) {
-        let current = raw entries[index - 1u64];
-        if (current.occupied and current.key.hash() == key.hash() and current.key == key) {
-            return current.value;
+    var entries: []Entry<K, V> = raw self.table[0u64..self.capacity];
+    let hash = key.hash();
+    var index = hash % self.capacity;
+    var probes = 0u64;
+    for (probes < self.capacity) {
+        let current = raw entries[index];
+        if (current.occupied) {
+            if (current.hash == hash and current.key.eq(key)) {
+                return index;
+            }
+        } else (not current.deleted) {
+            return null;
         }
-        index = current.next;
+        index = index + 1u64;
+        if (index == self.capacity) {
+            index = 0u64;
+        }
+        probes = probes + 1u64;
     }
     return null;
 }
 
-pub fn put<K: Hashable, V>(var self: lend HashMap<K, V>, key: K, value: V): bool {
-    if (self->table is null) {
+pub fn contains<K: Hashable + Eq, V>(self: view HashMap<K, V>, key: K): bool {
+    return not (findIndex<K, V>(view self, key) is null);
+}
+
+pub fn get<K: Hashable + Eq, V>(self: view HashMap<K, V>, key: K): ?view V {
+    let found = findIndex<K, V>(view self, key);
+    if (found is null) {
+        return null;
+    }
+    var entries: []Entry<K, V> = raw self.table[0u64..self.capacity];
+    return raw entries[raw found].value;
+}
+
+/// Returns mutable access to the value associated with `key`.
+pub fn getMut<K: Hashable + Eq, V>(var self: lend HashMap<K, V>, key: K): ?lend V {
+    let found = findIndex<K, V>(view self, key);
+    if (found is null) {
+        return null;
+    }
+    var entries: []Entry<K, V> = raw self->table[0u64..self->capacity];
+    return raw entries[raw found].value;
+}
+
+/// Removes an entry and transfers its key and value to the caller.
+pub fn remove<K: Hashable + Eq, V>(
+    var self: lend HashMap<K, V>, key: K
+): ?Removed<K, V> {
+    let found = findIndex<K, V>(view self, key);
+    if (found is null) {
+        return null;
+    }
+    var entries: []Entry<K, V> = raw self->table[0u64..self->capacity];
+    let index = raw found;
+    let current = raw entries[index];
+    entries[index] = Entry<K, V> {
+        key: current.key, value: current.value, hash: current.hash,
+        occupied: false, deleted: true,
+    };
+    self->count = self->count - 1u64;
+    return Removed<K, V> { key: current.key, value: current.value };
+}
+
+/// Removes an entry and cleans its key and value instead of transferring them.
+pub fn removeAndClean<K: Hashable + Eq + InPlace, V: InPlace>(
+    var self: lend HashMap<K, V>, key: K
+): bool {
+    let removed = remove<K, V>(lend self, key);
+    if (removed is null) {
         return false;
     }
-    if (not contains<K, V>(view self, key)) {
-        if (self->count >= self->capacity) {
-            return false;
-        }
-        var entries: []Entry<K, V> = raw self->table[0u64..self->capacity];
-        let index = self->count + 1u64;
-        entries[index - 1u64] = Entry<K, V> {
-            key, value, true, self->head,
-        };
-        self->head = index;
-        self->count = self->count + 1u64;
-    }
+
+    var owners = raw removed;
+    owners.key.clean();
+    owners.value.clean();
     return true;
+}
+
+/// Cleans all live keys and values while retaining the backing table.
+pub fn deinit<K: InPlace, V: InPlace>(var self: lend HashMap<K, V>) {
+    if (self->table is null) {
+        self->count = 0u64;
+        self->used = 0u64;
+        return;
+    }
+
+    var entries: []Entry<K, V> = raw self->table[0u64..self->capacity];
+    for (entry in lend entries) {
+        if (entry.occupied) {
+            entry.key.clean();
+            entry.value.clean();
+            entry.occupied = false;
+        }
+        entry.deleted = false;
+    }
+    self->count = 0u64;
+    self->used = 0u64;
+}
+
+/// Inserts without allocating. Replacements return the unused key and the
+/// value that was replaced. A full map returns both attempted owners.
+pub fn put<K: Hashable + Eq, V>(
+    var self: lend HashMap<K, V>, key: K, value: V
+): Result<PutReceipt<K, V>, PutFailure<K, V> > {
+    if (self->capacity == 0u64 or self->table is null) {
+        return Err<PutReceipt<K, V>, PutFailure<K, V> >(
+            PutFailure<K, V> { key: key, value: value, reason: PutError.CapacityFull });
+    }
+
+    var entries: []Entry<K, V> = raw self->table[0u64..self->capacity];
+    let hash = key.hash();
+    var index = hash % self->capacity;
+    var firstDeleted = self->capacity;
+    var probes = 0u64;
+    for (probes < self->capacity) {
+        let current = raw entries[index];
+        if (current.occupied) {
+            if (current.hash == hash and current.key.eq(key)) {
+                let replacedValue = current.value;
+                entries[index] = Entry<K, V> {
+                    key: current.key, value: value, hash: current.hash,
+                    occupied: true, deleted: false,
+                };
+                return Ok<PutReceipt<K, V>, PutFailure<K, V> >(
+                    PutReceipt<K, V> { unusedKey: key, replacedValue: replacedValue });
+            }
+        } else (current.deleted) {
+            if (firstDeleted == self->capacity) {
+                firstDeleted = index;
+            }
+        } else {
+            var insertionIndex = index;
+            if (firstDeleted != self->capacity) {
+                insertionIndex = firstDeleted;
+            }
+            entries[insertionIndex] = Entry<K, V> {
+                key: key, value: value, hash: hash, occupied: true, deleted: false,
+            };
+            self->count = self->count + 1u64;
+            if (firstDeleted == self->capacity) {
+                self->used = self->used + 1u64;
+            }
+            return Ok<PutReceipt<K, V>, PutFailure<K, V> >(
+                PutReceipt<K, V> {});
+        }
+
+        index = index + 1u64;
+        if (index == self->capacity) {
+            index = 0u64;
+        }
+        probes = probes + 1u64;
+    }
+
+    if (firstDeleted != self->capacity) {
+        entries[firstDeleted] = Entry<K, V> {
+            key: key, value: value, hash: hash, occupied: true, deleted: false,
+        };
+        self->count = self->count + 1u64;
+        return Ok<PutReceipt<K, V>, PutFailure<K, V> >(PutReceipt<K, V> {});
+    }
+    return Err<PutReceipt<K, V>, PutFailure<K, V> >(
+        PutFailure<K, V> { key: key, value: value, reason: PutError.CapacityFull });
+}
+
+/// Inserts without growth when possible, otherwise moves live entries into a
+/// larger allocation and retries the insertion.
+pub fn putOrGrow<K: Hashable + Eq, V>(
+    var self: lend HashMap<K, V>, key: K, value: V, allocator: dyn Allocator
+): Result<PutReceipt<K, V>, PutFailure<K, V> > {
+    let attempt = put<K, V>(lend self, key, value);
+    if (isOk(attempt)) {
+        return Ok<PutReceipt<K, V>, PutFailure<K, V> >(unwrap(attempt));
+    }
+
+    let rejected = unwrapErr(attempt);
+
+    let max = 18446744073709551615u64;
+    var newCapacity = 8u64;
+    if (self->capacity != 0u64) {
+        if (self->capacity > max / 2u64) {
+            return Err<PutReceipt<K, V>, PutFailure<K, V> >(
+                PutFailure<K, V> {
+                    key: rejected.key, value: rejected.value,
+                    reason: PutError.CapacityOverflow,
+                });
+        }
+        newCapacity = self->capacity * 2u64;
+    }
+
+    let entrySize = @sizeOf(Entry<K, V>);
+    if (entrySize == 0u64 or newCapacity <= self->count or
+        newCapacity > max / entrySize) {
+        return Err<PutReceipt<K, V>, PutFailure<K, V> >(
+            PutFailure<K, V> {
+                key: rejected.key, value: rejected.value,
+                reason: PutError.CapacityOverflow,
+            });
+    }
+
+    let newBytes = newCapacity * entrySize;
+    let entryAlign = @alignOf(Entry<K, V>) as u64;
+    let memory = allocate(allocator, newBytes, entryAlign);
+    if (memory is null) {
+        return Err<PutReceipt<K, V>, PutFailure<K, V> >(
+            PutFailure<K, V> {
+                key: rejected.key, value: rejected.value,
+                reason: PutError.AllocationFailure,
+            });
+    }
+
+    _ = memset(memory as ?*char, 0, newBytes);
+    let newTable: ?*Entry<K, V> = memory as ?*Entry<K, V>;
+    if (newTable is null) {
+        deallocate(allocator, memory, newBytes, entryAlign);
+        return Err<PutReceipt<K, V>, PutFailure<K, V> >(
+            PutFailure<K, V> {
+                key: rejected.key, value: rejected.value,
+                reason: PutError.AllocationFailure,
+            });
+    }
+
+    var newEntries: []Entry<K, V> = raw newTable[0u64..newCapacity];
+    let oldTable = self->table;
+    let oldCapacity = self->capacity;
+    if (not (oldTable is null)) {
+        var oldEntries: []Entry<K, V> = raw oldTable[0u64..oldCapacity];
+        var sourceIndex = 0u64;
+        for (sourceIndex < oldCapacity) {
+            let current = raw oldEntries[sourceIndex];
+            if (current.occupied) {
+                var targetIndex = current.hash % newCapacity;
+                var target = raw newEntries[targetIndex];
+                for (target.occupied) {
+                    targetIndex = targetIndex + 1u64;
+                    if (targetIndex == newCapacity) {
+                        targetIndex = 0u64;
+                    }
+                    target = raw newEntries[targetIndex];
+                }
+                newEntries[targetIndex] = Entry<K, V> {
+                    key: current.key, value: current.value, hash: current.hash,
+                    occupied: true, deleted: false,
+                };
+            }
+            sourceIndex = sourceIndex + 1u64;
+        }
+    }
+
+    self->table = newTable;
+    self->capacity = newCapacity;
+    self->used = self->count;
+    if (not (oldTable is null)) {
+        let oldBytes = oldCapacity * entrySize;
+        deallocate(allocator, oldTable as raw opaque, oldBytes, entryAlign);
+    }
+
+    let hash = rejected.key.hash();
+    var insertionIndex = hash % newCapacity;
+    var insertionTarget = raw newEntries[insertionIndex];
+    for (insertionTarget.occupied) {
+        insertionIndex = insertionIndex + 1u64;
+        if (insertionIndex == newCapacity) {
+            insertionIndex = 0u64;
+        }
+        insertionTarget = raw newEntries[insertionIndex];
+    }
+    newEntries[insertionIndex] = Entry<K, V> {
+        key: rejected.key, value: rejected.value, hash: hash,
+        occupied: true, deleted: false,
+    };
+    self->count = self->count + 1u64;
+    self->used = self->used + 1u64;
+    return Ok<PutReceipt<K, V>, PutFailure<K, V> >(PutReceipt<K, V> {});
 }

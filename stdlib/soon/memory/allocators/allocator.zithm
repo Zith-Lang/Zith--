@@ -8,10 +8,19 @@ pub trait Allocator {
     /// Release a block using the exact size and alignment supplied to alloc.
     fn free(self, mem: raw opaque, size: u64, align: u64);
 
-    /// Resize a block and preserve its contents up to the smaller size.
-    /// Returning null must leave the old block allocated and unchanged.
+    /// Resize one block, possibly moving it, and preserve its contents up to
+    /// the smaller size. `new_size` must be nonzero. Returning null leaves the
+    /// old block unchanged.
     fn realloc(self, old: raw opaque, old_size: u64, old_align: u64,
                new_size: u64, new_align: u64): ?raw opaque;
+
+    /// Try to extend one block without changing its base address. This does
+    /// not resize the allocator's total backing capacity. Implementations that
+    /// cannot guarantee in-place growth return false.
+    fn expand(self, mem: raw opaque, old_size: u64, align: u64,
+              new_size: u64): bool {
+        return false;
+    }
 
     /// Layout-specific convenience pair. Implementations may override either
     /// method once object construction and layout intrinsics are available.
@@ -35,6 +44,12 @@ pub fn deallocate(self: dyn Allocator, mem: raw opaque, size: u64, align: u64) {
 pub fn reallocate(self: dyn Allocator, old: raw opaque, old_size: u64, old_align: u64,
                   new_size: u64, new_align: u64): ?raw opaque {
     return self.realloc(old, old_size, old_align, new_size, new_align);
+}
+
+/// Try to grow a block while preserving its base address.
+pub fn tryExpand(self: dyn Allocator, mem: raw opaque, old_size: u64, align: u64,
+                 new_size: u64): bool {
+    return self.expand(mem, old_size, align, new_size);
 }
 
 // Allocator-owned layout convenience pair. The trait-default `make`/`release`

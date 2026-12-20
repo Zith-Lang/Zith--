@@ -1,0 +1,37 @@
+from soon/result
+
+pub enum MemoryError {
+    InvalidRequest,
+    OutOfMemory,
+    UnsupportedBackend,
+    BackendFailure,
+}
+
+/// A raw region and the exact length required to release it.
+pub struct MemoryChunk {
+    pub base: raw opaque,
+    pub length: u64,
+}
+
+/// Provides raw regions. A source does not allocate or manage sub-blocks.
+pub trait ChunkSource {
+    fn acquire(self, minimumBytes: u64): Result<MemoryChunk, MemoryError>;
+    fn release(self, chunk: MemoryChunk): bool;
+}
+
+/// Request a region of at least `minimumBytes`.
+pub fn acquireChunk(self: dyn ChunkSource, minimumBytes: u64):
+    Result<MemoryChunk, MemoryError> {
+    if (minimumBytes == 0u64) {
+        return Err<MemoryChunk, MemoryError>(MemoryError.InvalidRequest);
+    }
+    return self.acquire(minimumBytes);
+}
+
+/// Release a region using the descriptor returned by `acquireChunk`.
+pub fn releaseChunk(self: dyn ChunkSource, chunk: MemoryChunk): bool {
+    if (chunk.length == 0u64) {
+        return false;
+    }
+    return self.release(chunk);
+}

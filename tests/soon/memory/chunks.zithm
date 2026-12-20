@@ -1,0 +1,155 @@
+// Contract: docs/plans/stdlib/soon-memory-stack.md.
+// These tests use an injected fake ChunkSource, so they need no OS allocation.
+from std/test
+from c/stdlib
+from soon/memory/chunks
+from soon/result
+
+struct FakeSource {
+    store: *u8,
+    storeLen: u64,
+    acquired: *u64,
+    released: *u64,
+    failAcquire: *u64,
+    failRelease: *u64,
+}
+
+fn newU64(): *u64 {
+    let mem = malloc(8u64);
+    var p: *u64 = mem as *u64;
+    (*p) = 0u64;
+    p
+}
+
+implement FakeSource as ChunkSource {
+    fn acquire(self, minimumBytes: u64): Result<MemoryChunk, MemoryError> {
+        (*self.acquired) = (*self.acquired) + 1u64;
+        if ((*self.failAcquire) == 1u64) {
+            return Err<MemoryChunk, MemoryError>(MemoryError.OutOfMemory);
+        }
+        if ((*self.failAcquire) == 2u64) {
+            return Err<MemoryChunk, MemoryError>(MemoryError.UnsupportedBackend);
+        }
+        if ((*self.failAcquire) == 3u64) {
+            return Err<MemoryChunk, MemoryError>(MemoryError.BackendFailure);
+        }
+        if (minimumBytes == 0u64) {
+            return Err<MemoryChunk, MemoryError>(MemoryError.InvalidRequest);
+        }
+        if (minimumBytes > self.storeLen) {
+            return Err<MemoryChunk, MemoryError>(MemoryError.OutOfMemory);
+        }
+        return Ok<MemoryChunk, MemoryError>(
+            MemoryChunk { base: self.store as raw opaque, length: self.storeLen });
+    }
+    fn release(self, chunk: MemoryChunk): bool {
+        if ((*self.failRelease) != 0u64) {
+            return false;
+        }
+        (*self.released) = (*self.released) + 1u64;
+        return true;
+    }
+}
+
+#[test]
+fn acquire_success_returns_chunk_with_exact_release_length() {
+    let backing = malloc(64u64) as *u8;
+    let src = FakeSource {
+        store: backing, storeLen: 64u64,
+        acquired: newU64(), released: newU64(),
+        failAcquire: newU64(), failRelease: newU64(),
+    };
+    let result = acquireChunk(src, 32u64);
+    @assert(isOk(result));
+    let chunk = unwrap(result);
+    @assert(chunk.length == 64u64);
+    @assert(chunk.length >= 32u64);
+    @assert((*src.acquired) == 1u64);
+}
+
+#[test]
+fn acquire_zero_bytes_is_invalid_request() {
+    let src = FakeSource {
+        store: malloc(64u64) as *u8, storeLen: 64u64,
+        acquired: newU64(), released: newU64(),
+        failAcquire: newU64(), failRelease: newU64(),
+    };
+    let result = acquireChunk(src, 0u64);
+    @assert(isErr(result));
+    @assert(unwrapErr(result) == MemoryError.InvalidRequest);
+}
+
+#[test]
+fn source_smaller_than_minimum_reports_out_of_memory() {
+    let src = FakeSource {
+        store: malloc(64u64) as *u8, storeLen: 64u64,
+        acquired: newU64(), released: newU64(),
+        failAcquire: newU64(), failRelease: newU64(),
+    };
+    let result = acquireChunk(src, 65u64);
+    @assert(isErr(result));
+    @assert(unwrapErr(result) == MemoryError.OutOfMemory);
+    @assert((*src.released) == 0u64);
+}
+
+#[test]
+fn acquire_failure_transfers_no_ownership() {
+    let failure = newU64();
+    (*failure) = 1u64;
+    let src = FakeSource {
+        store: malloc(64u64) as *u8, storeLen: 64u64,
+        acquired: newU64(), released: newU64(),
+        failAcquire: failure, failRelease: newU64(),
+    };
+    let result = acquireChunk(src, 16u64);
+    @assert(isErr(result));
+    @assert(unwrapErr(result) == MemoryError.OutOfMemory);
+    @assert((*src.released) == 0u64);
+}
+
+#[test]
+fn acquire_preserves_unsupported_backend_error() {
+    let failure = newU64();
+    (*failure) = 2u64;
+    let src = FakeSource {
+        store: malloc(64u64) as *u8, storeLen: 64u64,
+        acquired: newU64(), released: newU64(),
+        failAcquire: failure, failRelease: newU64(),
+    };
+    let result = acquireChunk(src, 16u64);
+    @assert(isErr(result));
+    @assert(unwrapErr(result) == MemoryError.UnsupportedBackend);
+    @assert((*src.released) == 0u64);
+}
+
+#[test]
+fn acquire_preserves_backend_failure() {
+    let failure = newU64();
+    (*failure) = 3u64;
+    let src = FakeSource {
+        store: malloc(64u64) as *u8, storeLen: 64u64,
+        acquired: newU64(), released: newU64(),
+        failAcquire: failure, failRelease: newU64(),
+    };
+    let result = acquireChunk(src, 16u64);
+    @assert(isErr(result));
+    @assert(unwrapErr(result) == MemoryError.BackendFailure);
+    @assert((*src.released) == 0u64);
+}
+
+#[test]
+fn release_failure_keeps_chunk_available_for_retry() {
+    let failRelease = newU64();
+    let src = FakeSource {
+        store: malloc(64u64) as *u8, storeLen: 64u64,
+        acquired: newU64(), released: newU64(),
+        failAcquire: newU64(), failRelease: failRelease,
+    };
+    let chunk = unwrap(acquireChunk(src, 16u64));
+    (*failRelease) = 1u64;
+    @assert(not releaseChunk(src, chunk));
+    @assert((*src.released) == 0u64);
+    (*failRelease) = 0u64;
+    @assert(releaseChunk(src, chunk));
+    @assert((*src.released) == 1u64);
+}

@@ -1,0 +1,327 @@
+from c/string
+from soon/result
+from soon/memory/chunks
+from soon/memory/allocators/allocator
+
+struct FreeChunk {
+    next: ?raw opaque,
+    descriptor: MemoryChunk,
+    used: u64,
+    blocks: ?raw opaque,
+}
+
+struct FreeBlock {
+    next: ?raw opaque,
+    memory: raw opaque,
+    size: u64,
+    capacity: u64,
+    align: u64,
+    available: bool,
+}
+
+fn eraseBytePointer(pointer: *u8): raw opaque {
+    return raw pointer as raw opaque;
+}
+
+pub struct FreeList {
+    pub source: ?dyn ChunkSource = null,
+    pub chunks: ?raw opaque = null,
+    pub chunkBytes: u64 = 0u64,
+}
+
+fn roundUp(value: u64, alignment: u64): u64 {
+    let mask = alignment - 1u64;
+    if (value > 18446744073709551615u64 - mask) {
+        return 0u64;
+    }
+    return (value + mask) &. (0u64 - alignment);
+}
+
+fn validLayout(size: u64, align: u64): bool {
+    return size != 0u64 and align != 0u64 and
+        (align &. (align - 1u64)) == 0u64 and
+        align <= (@alignOf(FreeChunk) as u64);
+}
+
+fn newChunk(var self: lend FreeList, minimum: u64): bool {
+    let storedSource = self->source;
+    if (storedSource is null) {
+        return false;
+    }
+    let source = raw storedSource;
+    var request = self->chunkBytes;
+    if (request < minimum) {
+        request = minimum;
+    }
+    let result = acquireChunk(source, request);
+    if (isErr(result)) {
+        return false;
+    }
+    let descriptor = unwrap(result);
+    if ((descriptor.base as ?*u8) is null or descriptor.length < request or
+        descriptor.length <= (@sizeOf(FreeChunk) as u64)) {
+        _ = releaseChunk(source, descriptor);
+        return false;
+    }
+    let header = descriptor.base as ?*FreeChunk;
+    if (header is null) {
+        _ = releaseChunk(source, descriptor);
+        return false;
+    }
+    let chunkHeader = raw header;
+    (*chunkHeader) = FreeChunk {
+        next: self->chunks,
+        descriptor: descriptor,
+        used: @sizeOf(FreeChunk) as u64,
+        blocks: null,
+    };
+    self->chunks = descriptor.base;
+    return true;
+}
+
+fn destroyFreeList(var self: lend FreeList): bool {
+    let storedSource = self->source;
+    if (storedSource is null) {
+        return self->chunks is null;
+    }
+    let source = raw storedSource;
+    var previous: ?raw opaque = null;
+    var current = self->chunks;
+    var success = true;
+    for (true) {
+        if (current is null) {
+            break;
+        }
+        let chunkHeader = current as ?*FreeChunk;
+        var header: *FreeChunk = raw chunkHeader;
+        let next = header->next;
+        if (releaseChunk(source, header->descriptor)) {
+            if (previous is null) {
+                self->chunks = next;
+            } else {
+                let previousHeader = previous as ?*FreeChunk;
+                var mutablePrevious: *FreeChunk = raw previousHeader;
+                mutablePrevious->next = next;
+            }
+        } else {
+            success = false;
+            previous = current;
+        }
+        current = next;
+    }
+    if (success) {
+        self->source = null;
+        self->chunks = null;
+        self->chunkBytes = 0u64;
+    }
+    return success;
+}
+
+pub fn new(source: dyn ChunkSource, chunkBytes: u64): Result<FreeList, MemoryError> {
+    if (chunkBytes == 0u64) {
+        return Err<FreeList, MemoryError>(MemoryError.InvalidRequest);
+    }
+    return Ok<FreeList, MemoryError>(FreeList {
+        source: source,
+        chunks: null,
+        chunkBytes: chunkBytes,
+    });
+}
+
+pub fn delete(var self: lend FreeList): bool {
+    return destroyFreeList(lend self);
+}
+
+fn findBlock(self: view FreeList, memory: raw opaque): ?raw opaque {
+    var chunk = self.chunks;
+    for (true) {
+        if (chunk is null) {
+            break;
+        }
+        let chunkPointer = chunk as ?*FreeChunk;
+        var header: *FreeChunk = raw chunkPointer;
+        var blockPointer = header->blocks;
+        for (true) {
+            if (blockPointer is null) {
+                break;
+            }
+            let blockHeader = blockPointer as ?*FreeBlock;
+            var block: *FreeBlock = raw blockHeader;
+            if (block->memory == memory) {
+                return blockPointer;
+            }
+            blockPointer = block->next;
+        }
+        chunk = header->next;
+    }
+    return null;
+}
+
+fn findFreeBlock(self: view FreeList, size: u64, align: u64): ?raw opaque {
+    var chunk = self.chunks;
+    for (true) {
+        if (chunk is null) {
+            break;
+        }
+        let chunkHeader = chunk as ?*FreeChunk;
+        var header: *FreeChunk = raw chunkHeader;
+        var blockPointer = header->blocks;
+        for (true) {
+            if (blockPointer is null) {
+                break;
+            }
+            let blockHeader = blockPointer as ?*FreeBlock;
+            var block: *FreeBlock = raw blockHeader;
+            if (block->available and block->capacity >= size and block->align == align) {
+                return blockPointer;
+            }
+            blockPointer = block->next;
+        }
+        chunk = header->next;
+    }
+    return null;
+}
+
+fn tryChunk(chunk: ?raw opaque, size: u64, align: u64): ?raw opaque {
+    let chunkPointer = chunk as ?*FreeChunk;
+    var header: *FreeChunk = raw chunkPointer;
+    let base = header->descriptor.base as ?*u8;
+    if (base is null) {
+        return null;
+    }
+    let metadataAlign = @alignOf(FreeBlock) as u64;
+    let blockOffset = roundUp(header->used, metadataAlign);
+    if (blockOffset == 0u64 or
+        blockOffset > 18446744073709551615u64 - (@sizeOf(FreeBlock) as u64)) {
+        return null;
+    }
+    let afterHeader = blockOffset + (@sizeOf(FreeBlock) as u64);
+    let payloadOffset = roundUp(afterHeader, align);
+    if (payloadOffset == 0u64 or size > 18446744073709551615u64 - payloadOffset) {
+        return null;
+    }
+    let end = payloadOffset + size;
+    if (end > header->descriptor.length) {
+        return null;
+    }
+
+    let nodeAddress = eraseBytePointer(@ptrOf(raw base[blockOffset..afterHeader]));
+    let nodePointer = nodeAddress as ?*FreeBlock;
+    if (nodePointer is null) {
+        return null;
+    }
+    let node = raw nodePointer;
+    let memory = eraseBytePointer(@ptrOf(raw base[payloadOffset..end]));
+    (*node) = FreeBlock {
+        next: header->blocks,
+        memory: memory,
+        size: size,
+        capacity: size,
+        align: align,
+        available: false,
+    };
+    header->blocks = nodeAddress;
+    header->used = end;
+    return memory;
+}
+
+fn allocFreeList(var self: lend FreeList, size: u64, align: u64): ?raw opaque {
+    if (not validLayout(size, align)) {
+        return null;
+    }
+    let available = findFreeBlock(view self, size, align);
+    if (not (available is null)) {
+        let typedBlock = available as ?*FreeBlock;
+        if (typedBlock is null) {
+            return null;
+        }
+        var block: *FreeBlock = raw typedBlock;
+        block->size = size;
+        block->available = false;
+        return block->memory;
+    }
+
+    var current = self->chunks;
+    for (true) {
+        if (current is null) {
+            break;
+        }
+        let memory = tryChunk(current, size, align);
+        if (not (memory is null)) {
+            return memory;
+        }
+        let typedChunk = current as ?*FreeChunk;
+        if (typedChunk is null) {
+            return null;
+        }
+        var chunk: *FreeChunk = raw typedChunk;
+        current = chunk->next;
+    }
+
+    let overhead = (@sizeOf(FreeChunk) as u64) +
+                   (@sizeOf(FreeBlock) as u64) + align;
+    if (size > 18446744073709551615u64 - overhead) {
+        return null;
+    }
+    if (not newChunk(lend self, size + overhead)) {
+        return null;
+    }
+    return tryChunk(self->chunks, size, align);
+}
+
+fn freeFreeList(var self: lend FreeList, memory: raw opaque,
+                size: u64, align: u64) {
+    let blockPointer = findBlock(view self, memory);
+    if (blockPointer is null) {
+        return;
+    }
+    let typedBlock = blockPointer as ?*FreeBlock;
+    var block: *FreeBlock = raw typedBlock;
+    if (block->available or block->size != size or block->align != align) {
+        return;
+    }
+    block->available = true;
+}
+
+fn reallocFreeList(var self: lend FreeList, old: raw opaque, oldSize: u64,
+                   oldAlign: u64, newSize: u64, newAlign: u64): ?raw opaque {
+    let oldBlock = findBlock(view self, old);
+    if (oldBlock is null) {
+        return null;
+    }
+    let typedOldBlock = oldBlock as ?*FreeBlock;
+    var oldHeader: *FreeBlock = raw typedOldBlock;
+    if (oldHeader->available or oldHeader->size != oldSize or
+        oldHeader->align != oldAlign) {
+        return null;
+    }
+    let replacement = allocFreeList(lend self, newSize, newAlign);
+    if (replacement is null) {
+        return null;
+    }
+    var copyBytes = oldSize;
+    if (copyBytes > newSize) {
+        copyBytes = newSize;
+    }
+    _ = memcpy(replacement as ?*char, old as ?*char, copyBytes);
+    oldHeader->available = true;
+    return replacement;
+}
+
+implement FreeList as Allocator {
+    fn alloc(var self, size: u64, align: u64): ?raw opaque {
+        return allocFreeList(lend self, size, align);
+    }
+
+    fn free(var self, memory: raw opaque, size: u64, align: u64) {
+        freeFreeList(lend self, memory, size, align);
+    }
+
+    fn realloc(var self, old: raw opaque, oldSize: u64, oldAlign: u64,
+               newSize: u64, newAlign: u64): ?raw opaque {
+        if ((old as ?*u8) is null) {
+            return allocFreeList(lend self, newSize, newAlign);
+        }
+        return reallocFreeList(lend self, old, oldSize, oldAlign, newSize, newAlign);
+    }
+}

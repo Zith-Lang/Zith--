@@ -144,14 +144,17 @@ bool CompilationSession::prepareNativeLinkInputs() {
     const fs::path objectRoot = fs::path(mProjectRoot) / "cache" / "c-obj" / targetKey;
     fs::create_directories(objectRoot);
 
-    bool hasEnvironmentRuntime = false;
+    bool hasEnvironmentRuntime  = false;
+    bool hasLinuxMemoryRuntime  = false;
     if (mInterner != nullptr) {
         for (size_t index = 0; index < mHirModule.getFnCount(); ++index) {
-            if (mInterner->lookup(mHirModule.getFn(index).name) ==
-                "zith_environment_runtime_supported") {
+            const auto name = mInterner->lookup(mHirModule.getFn(index).name);
+            if (name == "zith_environment_runtime_supported")
                 hasEnvironmentRuntime = true;
+            if (name == "zith_linux_mmap")
+                hasLinuxMemoryRuntime = true;
+            if (hasEnvironmentRuntime && hasLinuxMemoryRuntime)
                 break;
-            }
         }
     }
     const bool posixTarget =
@@ -164,6 +167,31 @@ bool CompilationSession::prepareNativeLinkInputs() {
         const fs::path runtimeSource =
             fs::path(ZITH_SOURCE_DIR) / "src" / "runtime" / "environment-posix.c";
         const fs::path runtimeObject = objectRoot / "environment-posix.o";
+        cc::CCompileRequest request;
+        request.inputPath      = runtimeSource.string();
+        request.outputPath     = runtimeObject.string();
+        request.targetTriple   = mOpts.get().targetTriple;
+        request.sysroot        = mOpts.get().sysroot;
+        request.driverOverride = mOpts.get().ccDriverOverride;
+        request.verbose        = mOpts.get().flags.verbose();
+        const auto result = cc::compileCSource(request);
+        if (!result.ok) {
+            for (const auto &diag : result.diagnostics) {
+                writeOutput("%s[error]%s %s\n", ansicolor("\033[31m"),
+                            ansicolor("\033[0m"), diag.message.c_str());
+            }
+            if (!result.toolOutput.empty())
+                writeOutput("%s", result.toolOutput.c_str());
+            return false;
+        }
+        mExtraObjectPaths.push_back(runtimeObject.string());
+    }
+
+    const bool linuxTarget = targetKey.find("linux") != std::string::npos;
+    if (hasLinuxMemoryRuntime && linuxTarget) {
+        const fs::path runtimeSource =
+            fs::path(ZITH_SOURCE_DIR) / "src" / "runtime" / "memory-linux.c";
+        const fs::path runtimeObject = objectRoot / "memory-linux.o";
         cc::CCompileRequest request;
         request.inputPath      = runtimeSource.string();
         request.outputPath     = runtimeObject.string();
