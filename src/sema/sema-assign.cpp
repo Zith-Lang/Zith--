@@ -358,9 +358,10 @@ bool PerModuleSema::pointerAliasEscapesScope(frontend::ExprId id) const {
         // by the callee (or a C interop pointer), not by caller storage.
         return false;
     }
-    if (expr.text == "&" ||
-        (expr.kind == frontend::ExprKind::LayoutIntrinsic && expr.text == "ptrOf"))
+    if (expr.text == "&")
         return true;
+    if (expr.kind == frontend::ExprKind::LayoutIntrinsic && expr.text == "ptrOf")
+        return escapingPointerExprs_.contains(id.value);
     if (expr.kind == frontend::ExprKind::Unary && expr.text == "*")
         return false;
     // Indexing through an in-scope local pointer reads or writes its pointee.
@@ -406,9 +407,10 @@ bool PerModuleSema::directPointerEscape(frontend::ExprId id) const {
         expr.kind == frontend::ExprKind::DockCall) {
         return false;
     }
-    if (expr.text == "&" ||
-        (expr.kind == frontend::ExprKind::LayoutIntrinsic && expr.text == "ptrOf"))
+    if (expr.text == "&")
         return true;
+    if (expr.kind == frontend::ExprKind::LayoutIntrinsic && expr.text == "ptrOf")
+        return escapingPointerExprs_.contains(id.value);
     if (expr.kind == frontend::ExprKind::Unary && expr.text == "*")
         return false;
     if (expr.kind == frontend::ExprKind::Index && expr.operands.size() >= 2U) {

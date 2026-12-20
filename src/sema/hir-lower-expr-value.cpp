@@ -325,6 +325,30 @@ hir::HirExprId HirLowerModern::lowerBinary(const frontend::Expression &expr,
                                            const types::TypeId type) {
     if (expr.operands.size() != 2U)
         return hir::kInvalidHirExpr;
+    if ((expr.text == "==" || expr.text == "!=") && current_module_ != nullptr &&
+        current_module_->frontend != nullptr) {
+        const auto is_null_literal = [&](const frontend::ExprId id) {
+            if (!id || id.value > current_module_->frontend->expressions().size())
+                return false;
+            const auto &node = current_module_->frontend->expressions()[id.value - 1U];
+            return node.kind == frontend::ExprKind::Literal && node.text == "null";
+        };
+        const auto null_index = is_null_literal(expr.operands[0])
+                                    ? size_t{0}
+                                    : (is_null_literal(expr.operands[1]) ? size_t{1} : size_t{2});
+        if (null_index < 2U) {
+            const auto optional_expr = expr.operands[1U - null_index];
+            if (types_.kindOf(typeOfExpr(optional_expr)) == types::TypeKind::Optional) {
+                auto is_present = lowerOptionalCondition(optional_expr);
+                if (is_present == hir::kInvalidHirExpr)
+                    return hir::kInvalidHirExpr;
+                if (expr.text == "==")
+                    return addExpr(hir::HirUnary{hir::HirUnaryOp::Not, is_present,
+                                                 types::kBoolType});
+                return is_present;
+            }
+        }
+    }
     if (expr.text == "in") {
         const auto value = lowerExpr(expr.operands[0]);
         if (value == hir::kInvalidHirExpr)
@@ -551,6 +575,32 @@ hir::HirExprId HirLowerModern::lowerAssign(const frontend::Expression &expr,
     };
 
     const auto &lhs_expr = current_module_->frontend->expressions()[expr.operands[0].value - 1U];
+    if (lhs_expr.kind == frontend::ExprKind::Unary && lhs_expr.text == "raw" &&
+        lhs_expr.operands.size() == 1U) {
+        const auto raw_operand_id = lhs_expr.operands[0];
+        const auto &raw_operand =
+            current_module_->frontend->expressions()[raw_operand_id.value - 1U];
+        const auto optional_type =
+            sema_.typeTable().canonical(semaTypeOfExpr(raw_operand_id));
+        const auto *optional = sema_.typeTable().optional(optional_type);
+        const auto *borrowed =
+            optional != nullptr
+                ? sema_.typeTable().qualified(
+                      sema_.typeTable().canonical(optional->inner))
+                : nullptr;
+        if (raw_operand.kind == frontend::ExprKind::Name && raw_operand.isRawName &&
+            borrowed != nullptr && borrowed->ownership == types::OwnershipKind::Lend) {
+            const auto target_type = typeOfExpr(expr.operands[0]);
+            const auto pointer = lowerOptionalPayload(lhs_expr, target_type, /*checked=*/false);
+            const auto target = addExpr(hir::HirUnary{
+                hir::HirUnaryOp::Deref, pointer, target_type});
+            const auto value_slice = coerceAssignValue(
+                target_type, semaTypeOfExpr(expr.operands[0]), expr.operands[1]);
+            if (pointer == hir::kInvalidHirExpr || value_slice == hir::kInvalidHirExpr)
+                return hir::kInvalidHirExpr;
+            return addExpr(hir::HirAssign{target, value_slice});
+        }
+    }
     if (lhs_expr.kind == frontend::ExprKind::Name) {
         if (const auto *resolved = findResolvedExpr(expr.operands[0]);
             resolved != nullptr && resolved->local) {
@@ -742,12 +792,44 @@ hir::HirExprId HirLowerModern::lowerOptionalPayload(const frontend::Expression &
 
 hir::HirExprId HirLowerModern::lowerMust(const frontend::Expression &expr,
                                          const types::TypeId type) {
-    return lowerOptionalPayload(expr, type, /*checked=*/true);
+    const auto payload = lowerOptionalPayload(expr, type, /*checked=*/true);
+    if (payload == hir::kInvalidHirExpr || expr.operands.empty())
+        return payload;
+
+    const auto optional_type =
+        sema_.typeTable().canonical(semaTypeOfExpr(expr.operands[0]));
+    const auto *optional = sema_.typeTable().optional(optional_type);
+    const auto *borrowed =
+        optional != nullptr
+            ? sema_.typeTable().qualified(sema_.typeTable().canonical(optional->inner))
+            : nullptr;
+    if (borrowed != nullptr &&
+        (borrowed->ownership == types::OwnershipKind::Lend ||
+         borrowed->ownership == types::OwnershipKind::View)) {
+        return addExpr(hir::HirUnary{hir::HirUnaryOp::Deref, payload, type});
+    }
+    return payload;
 }
 
 hir::HirExprId HirLowerModern::lowerRawOptional(const frontend::Expression &expr,
                                                 const types::TypeId type) {
-    return lowerOptionalPayload(expr, type, /*checked=*/false);
+    const auto payload = lowerOptionalPayload(expr, type, /*checked=*/false);
+    if (payload == hir::kInvalidHirExpr || expr.operands.empty())
+        return payload;
+
+    const auto optional_type =
+        sema_.typeTable().canonical(semaTypeOfExpr(expr.operands[0]));
+    const auto *optional = sema_.typeTable().optional(optional_type);
+    const auto *borrowed =
+        optional != nullptr
+            ? sema_.typeTable().qualified(sema_.typeTable().canonical(optional->inner))
+            : nullptr;
+    if (borrowed != nullptr &&
+        (borrowed->ownership == types::OwnershipKind::Lend ||
+         borrowed->ownership == types::OwnershipKind::View)) {
+        return addExpr(hir::HirUnary{hir::HirUnaryOp::Deref, payload, type});
+    }
+    return payload;
 }
 
 hir::HirExprId HirLowerModern::lowerCast(const frontend::Expression &expr,

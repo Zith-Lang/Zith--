@@ -215,6 +215,39 @@ static void test_ref_deref_param() {
     CHECK_EQ(r.exitCode, 23, "Parameter references round-trip through memory");
 }
 
+static void test_optional_lend_return_preserves_alias() {
+    CodegenTest t;
+    auto r = t.run("codegen-optional-lend-return.zithm",
+                   "fn borrow(p: lend i32): ?lend i32 {\n"
+                   "    return p;\n"
+                   "}\n"
+                   "fn main(): i32 {\n"
+                   "    var value: i32 = 17;\n"
+                   "    let item = borrow(lend value);\n"
+                   "    if (item is null) { return 1; }\n"
+                   "    raw item = 23;\n"
+                   "    if (value != 23) { return 2; }\n"
+                   "    return 0;\n"
+                   "}\n");
+    CHECK(r.ok, "optional lend return compiles, links and runs");
+    CHECK_EQ(r.exitCode, 0, "optional lend return aliases the original array element");
+}
+
+static void test_must_optional_view_in_branch_condition() {
+    CodegenTest t;
+    auto r = t.run("codegen-must-optional-view.zithm",
+                   "fn check(maybe: ?view i64): i32 {\n"
+                   "    if (must maybe != 30i64) { return 6; }\n"
+                   "    return 0;\n"
+                   "}\n"
+                   "fn main(): i32 {\n"
+                   "    var value: i64 = 30i64;\n"
+                   "    return check(view value);\n"
+                   "}\n");
+    CHECK(r.ok, "must unwraps an optional view in a branch condition");
+    CHECK_EQ(r.exitCode, 0, "optional-view branch condition preserves the borrowed value");
+}
+
 static void test_pointer_parameter_call() {
     CodegenTest t;
     auto r = t.run("codegen-pointer-param-call.zithm", "fn load(p: *i32): i32 {\n"
@@ -1367,29 +1400,32 @@ static void test_nested_optional_for_in_runtime() {
 }
 
 // Exercises the imported generic `HashMap<K, V>` from the standard library
-// end-to-end: the optional-typed `allocator`/`table` fields must accept bare
-// `T` assignments (wrapped as `Some`), and `get<K, V>` must return the reified
-// `?V` aggregate rather than a bare `V`.
+// end-to-end: the collection takes explicit capacity and allocator arguments,
+// and allocator-backed growth preserves entries across a table rehash.
 static void test_imported_generic_hashmap_runtime() {
     CodegenTest t;
     auto r = t.run("codegen-generic-hashmap.zithm",
-                   "import soon/collections/hash_map as hm\n"
+                   "import soon/collections/hash-map as hm\n"
                    "from soon/memory\n"
+                   "from soon/result\n"
                    "fn main(): i32 {\n"
                    "    let heap = HeapAllocator {};\n"
                    "    var map = hm.HashMap<i64, i64> {};\n"
-                   "    if not (hm.HashMap.init(lend map, heap)) { return 2; }\n"
-                   "    if not (hm.HashMap.put(lend map, 1i64, 42i64)) { return 3; }\n"
-                   "    if not (hm.HashMap.contains(view map, 1i64)) { return 4; }\n"
-                   "    if (hm.HashMap.contains(view map, 2i64)) { return 5; }\n"
+                   "    if not (hm.HashMap.init(lend map, heap, 1u64)) { return 2; }\n"
+                   "    if not (isOk(hm.HashMap.put(lend map, 1i64, 42i64))) { return 3; }\n"
+                   "    if not (isOk(hm.HashMap.putOrGrow(lend map, 2i64, 84i64, heap))) { return 4; }\n"
+                   "    if not (hm.HashMap.contains(view map, 1i64)) { return 5; }\n"
+                   "    if not (hm.HashMap.contains(view map, 2i64)) { return 6; }\n"
+                   "    if (hm.HashMap.contains(view map, 3i64)) { return 7; }\n"
                    "    let value = hm.HashMap.get(view map, 1i64);\n"
-                   "    if (value is null or raw value != 42i64) { return 6; }\n"
-                   "    if (hm.HashMap.len(view map) != 1u64) { return 7; }\n"
-                   "    hm.HashMap.destroy(lend map);\n"
+                   "    if (value is null or raw value != 42i64) { return 8; }\n"
+                   "    let grown = hm.HashMap.get(view map, 2i64);\n"
+                   "    if (grown is null or raw grown != 84i64) { return 9; }\n"
+                   "    if (hm.HashMap.len(view map) != 2u64) { return 10; }\n"
                    "    return 0;\n"
                    "}\n");
     CHECK(r.ok, "imported generic HashMap<i64,i64> compiles, links, and executes");
-    CHECK_EQ(r.exitCode, 0, "init/put/contains/get/len/destroy round-trip on the stdlib HashMap");
+    CHECK_EQ(r.exitCode, 0, "explicit init/put/grow/contains/get/len round-trip on HashMap");
 }
 
 // Exercises the imported generic `DynArray<T>` from the standard library
@@ -1400,30 +1436,28 @@ static void test_imported_generic_hashmap_runtime() {
 static void test_imported_generic_dynarray_runtime() {
     CodegenTest t;
     auto r = t.run("codegen-generic-dynarray.zithm",
-                   "import soon/collections/dyn_array as da\n"
+                   "import soon/collections/dyn-array as da\n"
                    "from soon/memory\n"
+                   "from soon/result\n"
                    "fn main(): i32 {\n"
                    "    let heap = HeapAllocator {};\n"
-                   "    var values = da.create<i32>(heap);\n"
-                   "    if not (da.DynArray.reserve<i32>(lend values, 2u64)) { return 1; }\n"
-                   "    if not (da.push<i32>(lend values, 10)) { return 2; }\n"
-                   "    if not (da.push<i32>(lend values, 20)) { return 3; }\n"
-                   "    if not (da.push<i32>(lend values, 30)) { return 4; }\n"
+                   "    var values: da.DynArray<i32> = da.DynArray<i32> {};\n"
+                   "    if not (da.init<i32>(lend values, heap, 2u64)) { return 1; }\n"
+                   "    if not (isOk(da.push<i32>(lend values, 10))) { return 2; }\n"
+                   "    if not (isOk(da.push<i32>(lend values, 20))) { return 3; }\n"
+                   "    if (isOk(da.push<i32>(lend values, 30))) { return 4; }\n"
+                   "    if not (isOk(da.pushOrGrown<i32>(lend values, 30, heap))) { return 5; }\n"
                    "    let middle = da.get<i32>(view values, 1u64);\n"
-                   "    if (middle is null or raw middle != 20) { return 5; }\n"
+                   "    if (middle is null or raw middle != 20) { return 6; }\n"
                    "    let removed = da.remove<i32>(lend values, 1u64);\n"
-                   "    if (removed is null or raw removed != 20) { return 6; }\n"
+                   "    if (removed is null or raw removed != 20) { return 7; }\n"
                    "    let shifted = da.get<i32>(view values, 1u64);\n"
-                   "    if (shifted is null or raw shifted != 30) { return 7; }\n"
-                   "    let last = da.pop<i32>(lend values);\n"
-                   "    if (last is null or raw last != 30) { return 8; }\n"
-                   "    if (da.len<i32>(view values) != 1u64) { return 9; }\n"
-                   "    da.destroy<i32>(lend values);\n"
-                   "    if (da.len<i32>(view values) != 0u64) { return 10; }\n"
+                   "    if (shifted is null or raw shifted != 30) { return 8; }\n"
+                   "    if (da.len<i32>(view values) != 2u64) { return 9; }\n"
                    "    return 0;\n"
                    "}\n");
     CHECK(r.ok, "imported generic DynArray<i32> compiles, links, and executes");
-    CHECK_EQ(r.exitCode, 0, "reserve/push/get/remove/pop/len/destroy round-trip on DynArray");
+    CHECK_EQ(r.exitCode, 0, "init/push/grow/get/remove/len round-trip on DynArray");
 }
 
 // Exercises the imported generic `Result<T, E>` helpers from the standard
@@ -2855,6 +2889,28 @@ static void test_defer_in_state_before_jump() {
                                                "}\n");
     CHECK(r.ok, "void state with defer before jump compiles, links and runs");
     CHECK_EQ(r.output, "AB", "defer runs before the state jump transfer");
+}
+
+static void test_optional_null_comparison_in_loop_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "fn scan(value: ?i32): i32 {\n"
+                         "    var current = value;\n"
+                         "    for (current != null) {\n"
+                         "        return 1;\n"
+                         "    }\n"
+                         "    return 0;\n"
+                         "}\n"
+                         "fn is_none(value: ?i32): bool { return null == value; }\n"
+                         "fn main(): i32 {\n"
+                         "    if (scan(7) != 1) { return 1; }\n"
+                         "    if (scan(null) != 0) { return 2; }\n"
+                         "    if (is_none(null) != true) { return 3; }\n"
+                         "    if (is_none(7) != false) { return 4; }\n"
+                         "    return 0;\n"
+                         "}\n");
+    auto r = t.run();
+    CHECK(r.ok, "optional-versus-null loop condition compiles, links and runs");
+    CHECK_EQ(r.exitCode, 0, "optional null comparison selects the correct loop edge");
 }
 
 static void test_linked_list_acceptance_program() {
@@ -5348,6 +5404,10 @@ static void test_codegen() {
     test_ref_deref_local();
     printf("Running test_ref_deref_param\n");
     test_ref_deref_param();
+    printf("Running test_optional_lend_return_preserves_alias\n");
+    test_optional_lend_return_preserves_alias();
+    printf("Running test_must_optional_view_in_branch_condition\n");
+    test_must_optional_view_in_branch_condition();
     printf("Running test_pointer_parameter_call\n");
     test_pointer_parameter_call();
     printf("Running test_double_pointer_roundtrip\n");
@@ -5536,6 +5596,8 @@ static void test_codegen() {
     test_defer_in_if_and_loop();
     printf("Running test_defer_in_state_before_jump\n");
     test_defer_in_state_before_jump();
+    printf("Running test_optional_null_comparison_in_loop_runtime\n");
+    test_optional_null_comparison_in_loop_runtime();
     printf("Running test_linked_list_acceptance_program\n");
     test_linked_list_acceptance_program();
     printf("Running test_modern_file_pipeline_executes_program\n");

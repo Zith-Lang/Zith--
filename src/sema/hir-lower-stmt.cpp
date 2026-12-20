@@ -190,6 +190,59 @@ bool HirLowerModern::lowerStatement(frontend::StmtId id, hir::HirExprId &last_va
         hir::HirRet ret;
         if (statement.expression) {
             auto value = lowerExpr(statement.expression);
+            const auto result_type =
+                sema_.typeTable().canonical(current_fn_return_sema_type_);
+            const auto *result_optional = sema_.typeTable().optional(result_type);
+            const auto *result_borrow =
+                result_optional != nullptr
+                    ? sema_.typeTable().qualified(
+                          sema_.typeTable().canonical(result_optional->inner))
+                    : nullptr;
+            const auto value_type =
+                sema_.typeTable().canonical(semaTypeOfExpr(statement.expression));
+            const auto *value_borrow = sema_.typeTable().qualified(value_type);
+            bool value_is_for_in_alias = false;
+            if (value_borrow != nullptr && statement.expression &&
+                statement.expression.value <= current_module_->frontend->expressions().size()) {
+                const auto &value_expr =
+                    current_module_->frontend->expressions()[statement.expression.value - 1U];
+                if (value_expr.kind == frontend::ExprKind::Name) {
+                    const auto *resolved = findResolvedExpr(statement.expression);
+                    if (resolved != nullptr && resolved->local) {
+                        for (auto alias = for_in_binding_aliases_.rbegin();
+                             alias != for_in_binding_aliases_.rend(); ++alias) {
+                            if (alias->first == resolved->local) {
+                                value_is_for_in_alias = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            const auto payload_type =
+                result_borrow != nullptr
+                    ? sema_.typeTable().canonical(
+                          sema_.typeTable().stripQualifiers(result_borrow->inner))
+                    : sema::modern::kInvalidTypeId;
+            const auto value_payload_type =
+                sema_.typeTable().canonical(sema_.typeTable().stripQualifiers(value_type));
+            const bool borrowed_payload =
+                result_borrow != nullptr &&
+                (result_borrow->ownership == types::OwnershipKind::Lend ||
+                 result_borrow->ownership == types::OwnershipKind::View) &&
+                payload_type == value_payload_type &&
+                (value_borrow == nullptr ||
+                 result_borrow->ownership == value_borrow->ownership);
+            if (value != hir::kInvalidHirExpr && borrowed_payload) {
+                // An already-qualified expression evaluates to its borrow
+                // pointer, except for a for-in alias, which lowers as its value.
+                // Taking the alias address points at the current element.
+                if (value_borrow == nullptr || value_is_for_in_alias) {
+                    const auto address = lowerLValueAddr(statement.expression);
+                    if (address != hir::kInvalidHirExpr)
+                        value = address;
+                }
+            }
             // Coerce T → ?T when the current block's return statement carries an
             // expression whose sema type is not optional.  The implicit-return
             // path below performs the same coercion when the function returns

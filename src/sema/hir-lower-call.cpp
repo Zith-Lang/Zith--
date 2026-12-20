@@ -71,8 +71,8 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
     if (const auto *decl = methodDeclFromTarget(callee_id, &owner_artifact); decl != nullptr) {
         method_decl                        = decl;
         const std::string bound_trait_name = decl->traitName;
-        const bool is_trait_requirement =
-            !decl->body && !decl->traitName.empty() && decl->ownerName == decl->traitName;
+        const bool is_trait_method =
+            !decl->traitName.empty() && decl->ownerName == decl->traitName;
         // Sema records the trait requirement for `T.parse(...)`. During
         // lowering of an instantiated body the base is no longer a generic
         // parameter, so derive the concrete owner from the generic argument.
@@ -172,7 +172,7 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
         // the concrete `implement Owner as Trait` declaration. Interface bounds
         // keep their existing concrete-struct rewrite path below.
         const bool generic_bound_call =
-            is_trait_requirement && callee_expr.kind == frontend::ExprKind::Field &&
+            is_trait_method && callee_expr.kind == frontend::ExprKind::Field &&
             nominal_trait && current_instance_ != nullptr && concrete_owner != decl->traitName;
         if (generic_bound_call) {
             // `T.parse(arg)` inside a generic body lowers only after
@@ -207,15 +207,17 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
                     return provided_args >= min_fixed && provided_args <= declared_fixed;
                 });
             static_generic_bound_call = concrete != nullptr;
-            if (concrete == nullptr)
+            if (concrete == nullptr && !method_decl->body)
                 return hir::kInvalidHirExpr;
-            method_decl         = concrete;
-            bound_impl_concrete = true;
-            // A value receiver keeps the ordinary instance-call lowering so the
-            // implicit `self` pointer is still injected; only the static
-            // `T.parse(...)` form suppresses it.
-            if (!static_type_receiver)
-                static_generic_bound_call = false;
+            if (concrete != nullptr) {
+                method_decl         = concrete;
+                bound_impl_concrete = true;
+                // A value receiver keeps the ordinary instance-call lowering so
+                // the implicit `self` pointer is still injected; only the static
+                // `T.parse(...)` form suppresses it.
+                if (!static_type_receiver)
+                    static_generic_bound_call = false;
+            }
         } else if (!method_decl->body && callee_expr.kind == frontend::ExprKind::Field &&
                    !callee_expr.operands.empty()) {
             // Interface requirements are declaration-only. After monomorphization

@@ -757,8 +757,20 @@ TypeId PerModuleSema::inferLayoutIntrinsic(frontend::ExprId id) {
             return error_type;
         }
         if (expr.text == "ptrOf") {
-            const bool tied_to_local = operand_expr.kind != frontend::ExprKind::Literal ||
-                                       (slice != nullptr || array != nullptr);
+            bool tied_to_local = operand_expr.kind != frontend::ExprKind::Literal ||
+                                 (slice != nullptr || array != nullptr);
+            if (operand_expr.kind == frontend::ExprKind::SliceRange &&
+                !operand_expr.operands.empty()) {
+                const frontend::ExprId base_id = operand_expr.operands[0];
+                const TypeId base_value_type =
+                    typeOfExpr(base_id) ? typeOfExpr(base_id) : typeOfResolvedName(base_id);
+                const TypeId base_type = resolve(base_value_type);
+                if (type_table.kindOf(base_type) == TypeKind::Pointer) {
+                    const auto *base_resolved = findResolvedExpr(base_id);
+                    tied_to_local = base_resolved != nullptr && base_resolved->local &&
+                                    escapingPointerLocals_.contains(base_resolved->local.value);
+                }
+            }
             if (tied_to_local)
                 escapingPointerExprs_.insert(id.value);
             if (is_string_literal)

@@ -149,8 +149,23 @@ types::TypeId HirLowerModern::lowerType(sema::modern::TypeId type) {
     }
     case TypeKind::Optional: {
         const auto *optional = sema_.typeTable().optional(type);
-        lowered = optional != nullptr ? types_.internOptional(lowerType(optional->inner))
-                                      : types::kErrorType;
+        if (optional == nullptr) {
+            lowered = types::kErrorType;
+            break;
+        }
+        const auto *qualified =
+            sema_.typeTable().qualified(sema_.typeTable().canonical(optional->inner));
+        if (qualified != nullptr &&
+            (qualified->ownership == types::OwnershipKind::Lend ||
+             qualified->ownership == types::OwnershipKind::View)) {
+            // Borrowed optional payloads are nullable references in HIR, not
+            // copies of the referenced value.
+            const auto pointer = types_.internPtr(lowerType(qualified->inner), qualified->isMut,
+                                                  qualified->ownership);
+            lowered            = types_.internOptional(pointer);
+        } else {
+            lowered = types_.internOptional(lowerType(optional->inner));
+        }
         break;
     }
     case TypeKind::Array: {

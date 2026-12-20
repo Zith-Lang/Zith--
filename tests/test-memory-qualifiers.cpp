@@ -481,6 +481,26 @@ void addressOfEscapeIsRejected() {
     CHECK(deferred.hasErrorCode(diagnostics::err::PointerEscapesScope), "defer &x reports E4008");
 }
 
+void rawMemoryPromotionCannotEscapeLocalArrayStorage() {
+    auto external_offset = check("fn offset(base: *u8): *u8 {\n"
+                                 "    return @ptrOf(raw base[1u64..2u64]);\n"
+                                 "}\n"
+                                 "fn main(): i32 { return 0; }\n");
+    CHECK(external_offset.ok,
+          "returning an offset from an externally supplied raw pointer is accepted");
+
+    auto result = check("struct MemoryChunk { base: raw opaque, length: u64 }\n"
+                        "fn leak(): MemoryChunk {\n"
+                        "    var backing: [64]u8 = 0;\n"
+                        "    let base = @ptrOf(backing) as raw opaque;\n"
+                        "    return MemoryChunk { base: base, length: 64u64 };\n"
+                        "}\n"
+                        "fn main(): i32 { let chunk = leak(); return 0; }\n");
+    CHECK(!result.ok, "returning a raw-memory descriptor over local array storage is rejected");
+    CHECK(result.hasErrorCode(diagnostics::err::PointerEscapesScope),
+          "array-backed raw-memory promotion reports E4008 PointerEscapesScope");
+}
+
 void copyingPointerLocalIntoLiteralsIsAccepted() {
     // A pointer-storage local is a value: copying it into a struct field or an
     // array element does not itself escape. The destination binding carries the
@@ -784,6 +804,7 @@ void test_memory_qualifiers() {
     nonNullNarrowingIsInvalidatedByReassignment();
     addressOfEscapeIsRejected();
     copyingPointerLocalIntoLiteralsIsAccepted();
+    rawMemoryPromotionCannotEscapeLocalArrayStorage();
     sliceToPointerEscapeIsRejected();
     valueIntrinsicSema();
     addressOfMoveLeavesResidualConsumedSlot();

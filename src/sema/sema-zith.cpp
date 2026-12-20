@@ -531,7 +531,20 @@ bool PerModuleSema::coercesTo(TypeId target, TypeId source) const noexcept {
                 // wrapped by successively smaller targets. The reverse case
                 // (discarding an outer optional) still requires an explicit
                 // unwrap and is not accepted here.
-                result = sameType(opt->inner, source) || coercesTo(opt->inner, source);
+                const auto *target_borrow =
+                    type_table.qualified(type_table.canonical(opt->inner));
+                const auto *source_pointer = type_table.pointer(resolved_source);
+                const auto *source_borrow =
+                    source_pointer != nullptr
+                        ? type_table.qualified(type_table.canonical(source_pointer->pointee))
+                        : nullptr;
+                const bool borrowed_pointer =
+                    target_borrow != nullptr && source_borrow != nullptr &&
+                    target_borrow->ownership == source_borrow->ownership &&
+                    target_borrow->isMut == source_borrow->isMut &&
+                    sameType(target_borrow->inner, source_borrow->inner);
+                result = borrowed_pointer || sameType(opt->inner, source) ||
+                         coercesTo(opt->inner, source);
             }
         } else if (type_table.kindOf(resolved_target) == TypeKind::Opaque) {
             // Any concrete value erases into bare `opaque`. `coerceValue`
