@@ -1,0 +1,22 @@
+# module: generic-traits
+
+1. preserveApplications() -> FrontendTraitApplication
+   use: generic-traits::traitConformance, generic-traits::applicationDispatch
+
+2. traitConformance() -> ConcreteTraitIdentity
+   use: generic-traits::borrowedReceivers, generic-traits::methodBounds
+   depends_on: generic-traits::preserveApplications
+
+3. borrowedReceivers() -> BorrowedTraitDispatch
+   use: generic-traits::applicationDispatch
+   depends_on: generic-traits::traitConformance
+
+4. methodBounds() -> CompatibleMethodContracts
+   use: generic-traits::applicationDispatch
+   depends_on: generic-traits::traitConformance
+
+5. applicationDispatch() -> LinkedConcreteTraitCalls
+   depends_on: generic-traits::borrowedReceivers, generic-traits::methodBounds
+
+6. acceptanceAndDocs() -> VerifiedGenericTraitSupport
+   depends_on: generic-traits::applicationDispatch

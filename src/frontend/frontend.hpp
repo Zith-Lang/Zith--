@@ -617,6 +617,9 @@ struct ImplementRecord {
     /// named-owner path keeps this zero because `owner` is a declaration name.
     TypeExprId ownerType;
     std::string traitName;
+    /// Ordered type arguments written on a trait application, such as the
+    /// `i32` in `implement Number as Convert<i32>`.
+    std::vector<TypeExprId> traitArguments;
     /// Frontend-resolved declaration ids for the owner type and the trait. The
     /// parser binds the written names to the declarations it has already seen in
     /// this module, so consumers carry an explicit identity instead of comparing

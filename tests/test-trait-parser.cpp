@@ -126,6 +126,33 @@ static void test_implement_trait_name_checks() {
           "non-trait implemented name reports E2023 NotATrait");
 }
 
+static void test_generic_trait_application_parses() {
+    auto snapshot = frontend::parse("trait Marker<T, U> {}\n"
+                                    "struct Owner {}\n"
+                                    "implement Owner as Marker<i32, bool> {}\n");
+
+    CHECK(snapshot.diagnostics().empty(),
+          "generic trait applications parse without frontend diagnostics");
+    CHECK_EQ(snapshot.implementRecords().size(), 1u,
+             "generic trait application creates one implementation record");
+    if (snapshot.implementRecords().size() == 1U) {
+        const auto &record = snapshot.implementRecords().front();
+        CHECK_EQ(record.traitName, std::string("Marker"),
+                 "implementation record keeps the generic trait name");
+        CHECK(static_cast<bool>(record.traitDeclaration),
+              "implementation record binds the local trait declaration");
+        CHECK_EQ(record.traitArguments.size(), 2u,
+                 "implementation record keeps both trait type arguments");
+        if (record.traitArguments.size() == 2U) {
+            const auto &types = snapshot.typeExpressions();
+            CHECK_EQ(types[record.traitArguments[0].value - 1U].name, std::string("i32"),
+                     "first trait type argument remains in source order");
+            CHECK_EQ(types[record.traitArguments[1].value - 1U].name, std::string("bool"),
+                     "second trait type argument remains in source order");
+        }
+    }
+}
+
 static void test_implement_primitive_optional_slice() {
     auto snapshot =
         frontend::parse("trait Foo {}\n"
@@ -197,6 +224,7 @@ static void test_trait_parser() {
     test_interface_method_diagnostic();
     test_interface_method_default_body_rejected();
     test_implement_trait_name_checks();
+    test_generic_trait_application_parses();
     test_implement_primitive_optional_slice();
 }
 

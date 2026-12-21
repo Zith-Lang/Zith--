@@ -463,6 +463,7 @@ void AstLowerer::lowerImplementBlock(const uint32_t start, const Visibility visi
     }
 
     std::string trait_name;
+    std::vector<TypeExprId> trait_arguments;
     // Optional `as TraitName` or `for TraitName` — parsed but not enforced.
     if (index_ < token_count_ && isKeywordToken("as")) {
         ++index_;
@@ -470,6 +471,8 @@ void AstLowerer::lowerImplementBlock(const uint32_t start, const Visibility visi
                                       snapshot_.tokens_[index_].kind == TokenKind::Keyword)) {
             trait_name = std::string(text(index_));
             ++index_;
+            if (isOperatorToken("<") && scanBalancedAngles(index_))
+                parseAngleList(trait_arguments, index_, "expected '>' after trait type arguments");
         } else {
             snapshot_.diagnostics_.push_back(
                 {tokenSpan(index_), "expected a trait name after 'as'/'for'"});
@@ -496,8 +499,9 @@ void AstLowerer::lowerImplementBlock(const uint32_t start, const Visibility visi
                                               "'" + trait_name + "' is not a trait", false,
                                               diagnostics::err::NotATrait});
         }
-        snapshot_.implement_records_.push_back(ImplementRecord{
-            owner_name, owner_type, trait_name, DeclId{}, DeclId{}, range(start, index_)});
+        snapshot_.implement_records_.push_back(ImplementRecord{owner_name, owner_type, trait_name,
+                                                               std::move(trait_arguments), DeclId{},
+                                                               DeclId{}, range(start, index_)});
     }
     ++index_;
     Visibility method_visibility = visibility;
