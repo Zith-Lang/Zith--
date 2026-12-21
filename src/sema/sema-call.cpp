@@ -13,10 +13,12 @@ PerModuleSema::resolvedCallTarget(frontend::ExprId callee) const noexcept {
     return found ? found : nullptr;
 }
 void PerModuleSema::setResolvedCallTarget(frontend::ExprId callee, session::ModuleKey target_module,
-                                          frontend::DeclId decl) {
+                                          frontend::DeclId decl,
+                                          const TypeId trait_application) {
     if (!callee || !decl)
         return;
-    call_targets_[callee.value] = CallTarget{std::move(target_module), decl};
+    call_targets_[callee.value] =
+        CallTarget{std::move(target_module), decl, trait_application};
 }
 TypeId PerModuleSema::typeOfResolvedBinding(const session::ResolvedName &binding) {
     if (binding.foreignGlobal != nullptr)

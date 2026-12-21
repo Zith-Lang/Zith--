@@ -570,6 +570,9 @@ struct Declaration {
     /// trait name written after `as`/`for`. Not enforced for dispatch; kept for
     /// context and for resolving `Self` to the implemented type.
     std::string traitName;
+    /// Ordered type arguments from the enclosing `implement Type as Trait<A>`.
+    /// Kept on the method so sema can associate it with the exact application.
+    std::vector<TypeExprId> traitApplicationArguments;
     std::string name;
     ImportDecl import;
     std::vector<Parameter> parameters;

@@ -500,8 +500,8 @@ void AstLowerer::lowerImplementBlock(const uint32_t start, const Visibility visi
                                               diagnostics::err::NotATrait});
         }
         snapshot_.implement_records_.push_back(ImplementRecord{owner_name, owner_type, trait_name,
-                                                               std::move(trait_arguments), DeclId{},
-                                                               DeclId{}, range(start, index_)});
+                                                               trait_arguments, DeclId{}, DeclId{},
+                                                               range(start, index_)});
     }
     ++index_;
     Visibility method_visibility = visibility;
@@ -519,9 +519,13 @@ void AstLowerer::lowerImplementBlock(const uint32_t start, const Visibility visi
         const auto method_attributes = parseAttributes();
         if (const auto function_kind = functionKindPrefix()) {
             const auto method_start = index_;
-            lowerDeclaration(method_start, DeclKind::Function, method_visibility, owner_name,
-                             trait_name, false, *function_kind, ownerGenericParams, false, false,
-                             {}, {}, method_attributes);
+            const DeclId method_id  = lowerDeclaration(
+                method_start, DeclKind::Function, method_visibility, owner_name, trait_name, false,
+                *function_kind, ownerGenericParams, false, false, {}, {}, method_attributes);
+            if (method_id && method_id.value <= snapshot_.declarations_.size()) {
+                snapshot_.declarations_[method_id.value - 1U].traitApplicationArguments =
+                    trait_arguments;
+            }
             method_visibility = visibility;
             continue;
         }

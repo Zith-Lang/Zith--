@@ -448,7 +448,24 @@ TypeId PerModuleSema::inferMethodCall(const frontend::Expression &call,
         setExprType(callee.id, static_bound_call
                                    ? substituteSelf(fn_type, pointee, bound_traits.front())
                                    : substituted);
-        setResolvedCallTarget(callee.id, method_module, method_decl->id);
+        if (method_decl->body && method_decl->inheritsOwnerGenericParams &&
+            instantiations != nullptr) {
+            const auto *trait_application = type_table.trait(resolve(bound_traits.front()));
+            if (trait_application != nullptr && trait_application->declaration_id != 0U) {
+                comptime::GenericInstantiationPass::InstanceArgs instance_args;
+                instance_args.owner_decl = trait_application->declaration_id;
+                instance_args.owner_args.assign(trait_application->arguments.begin(),
+                                                trait_application->arguments.end());
+                if (instantiations->bindCall(module, callee.id, method_module, method_decl->id,
+                                             std::move(instance_args)) == ~size_t{0}) {
+                    report(call.span, "too many generic instantiations",
+                           diagnostics::err::GenericExplosion);
+                    return error_type;
+                }
+            }
+        }
+        setResolvedCallTarget(callee.id, method_module, method_decl->id,
+                              bound_traits.front());
         const TypeId result_type =
             static_bound_call ? substituteSelf(sub_fn->result, pointee, bound_traits.front())
                               : sub_fn->result;

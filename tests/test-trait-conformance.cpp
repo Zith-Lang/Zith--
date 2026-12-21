@@ -122,6 +122,170 @@ void test_self_substitution() {
     CHECK(r.ok, "Self-bearing defaults are accepted on a conforming owner");
 }
 
+void test_generic_trait_argument_substitutes_requirement() {
+    SessionRunner t("generic-trait-conformance");
+    auto r = t.run("trait Convert<T> {\n"
+                   "    fn convert(self): T\n"
+                   "}\n"
+                   "struct Number {}\n"
+                   "implement Number as Convert<i32> {\n"
+                   "    fn convert(self): i32 { return 42; }\n"
+                   "}\n"
+                   "fn main(): i32 {\n"
+                   "    let number = Number{};\n"
+                   "    return number.convert();\n"
+                   "}\n");
+    CHECK(r.ok, "generic trait parameter substitutes into required method signature");
+    CHECK(!r.hasErrorCode(diagnostics::err::TraitMethodSignatureMismatch),
+          "substituted generic trait requirement does not report E2022");
+}
+
+void test_distinct_generic_trait_applications() {
+    SessionRunner t("distinct-generic-traits");
+    auto r = t.run("trait Convert<T> {\n"
+                   "    fn convert(self): T\n"
+                   "}\n"
+                   "struct Number {}\n"
+                   "implement Number as Convert<i32> {\n"
+                   "    fn convert(self): i32 { return 42; }\n"
+                   "}\n"
+                   "implement Number as Convert<bool> {\n"
+                   "    fn convert(self): bool { return true; }\n"
+                   "}\n"
+                   "fn main(): i32 { return 0; }\n");
+    CHECK(r.ok, "one owner may implement distinct applications of the same generic trait");
+    CHECK(!r.hasErrorCode(diagnostics::err::DuplicateImplementation),
+          "distinct generic trait applications do not report E2027");
+    CHECK(!r.hasErrorCode(diagnostics::err::TraitMethodSignatureMismatch),
+          "each generic trait application checks its own requirement signature");
+}
+
+void test_duplicate_generic_trait_application() {
+    SessionRunner t("duplicate-generic-trait");
+    auto r = t.run("trait Marker<T> {}\n"
+                   "struct Number {}\n"
+                   "implement Number as Marker<i32> {}\n"
+                   "implement Number as Marker<i32> {}\n"
+                   "fn main(): i32 { return 0; }\n");
+    CHECK(!r.ok, "repeating the same generic trait application fails");
+    CHECK(r.hasErrorCode(diagnostics::err::DuplicateImplementation),
+          "duplicate generic trait application reports E2027");
+}
+
+void test_generic_trait_view_receiver_conformance() {
+    SessionRunner t("generic-trait-view-receiver");
+    auto r = t.run("trait Convert<T> {\n"
+                   "    fn convert(self: view Self): T\n"
+                   "}\n"
+                   "struct Number { value: i32 }\n"
+                   "implement Number as Convert<i32> {\n"
+                   "    fn convert(self: view Number): i32 { return self->value; }\n"
+                   "}\n"
+                   "fn main(): i32 { return 0; }\n");
+    CHECK(r.ok, "view Self requirement accepts a borrowed concrete implementation receiver");
+    CHECK(!r.hasErrorCode(diagnostics::err::TraitMethodSignatureMismatch),
+          "borrowed generic trait receiver does not report E2022");
+}
+
+void test_generic_trait_lend_receiver_conformance() {
+    SessionRunner t("generic-trait-lend-receiver");
+    auto r = t.run("trait Convert<T> {\n"
+                   "    fn convert(self: lend Self): T\n"
+                   "}\n"
+                   "struct Number { value: i32 }\n"
+                   "implement Number as Convert<i32> {\n"
+                   "    fn convert(self: lend Number): i32 { return self->value; }\n"
+                   "}\n"
+                   "fn main(): i32 { return 0; }\n");
+    CHECK(r.ok, "lend Self requirement accepts a borrowed concrete implementation receiver");
+    CHECK(!r.hasErrorCode(diagnostics::err::TraitMethodSignatureMismatch),
+          "lend generic trait receiver does not report E2022");
+}
+
+void test_trait_method_equal_generic_bounds_conform() {
+    SessionRunner t("trait-method-equal-bounds");
+    auto r = t.run("trait Printable {}\n"
+                   "trait Convert {\n"
+                   "    fn convert<T: Printable>(value: T): i32\n"
+                   "}\n"
+                   "struct Number {}\n"
+                   "implement Number as Convert {\n"
+                   "    fn convert<T: Printable>(value: T): i32 { return 1; }\n"
+                   "}\n"
+                   "fn main(): i32 { return 0; }\n");
+    CHECK(r.ok, "trait method with matching generic bounds conforms");
+    CHECK(!r.hasErrorCode(diagnostics::err::TraitMethodSignatureMismatch),
+          "equal method-level bounds do not report E2022");
+}
+
+void test_trait_method_weaker_generic_bounds_conform() {
+    SessionRunner t("trait-method-weaker-bounds");
+    auto r = t.run("trait Printable {}\n"
+                   "trait Hashable {}\n"
+                   "trait Convert {\n"
+                   "    fn convert<T: Printable + Hashable>(value: T): i32\n"
+                   "}\n"
+                   "struct Number {}\n"
+                   "implement Number as Convert {\n"
+                   "    fn convert<T: Printable>(value: T): i32 { return 1; }\n"
+                   "}\n"
+                   "fn main(): i32 { return 0; }\n");
+    CHECK(r.ok, "implementation may require fewer method-level bounds");
+    CHECK(!r.hasErrorCode(diagnostics::err::TraitMethodSignatureMismatch),
+          "weaker implementation bounds do not report E2022");
+}
+
+void test_trait_method_stronger_generic_bounds_fail() {
+    SessionRunner t("trait-method-stronger-bounds");
+    auto r = t.run("trait Printable {}\n"
+                   "trait Hashable {}\n"
+                   "trait Convert {\n"
+                   "    fn convert<T: Printable>(value: T): i32\n"
+                   "}\n"
+                   "struct Number {}\n"
+                   "implement Number as Convert {\n"
+                   "    fn convert<T: Printable + Hashable>(value: T): i32 { return 1; }\n"
+                   "}\n"
+                   "fn main(): i32 { return 0; }\n");
+    CHECK(!r.ok, "implementation cannot add a method-level bound absent from the trait");
+    CHECK(r.hasErrorCode(diagnostics::err::TraitMethodSignatureMismatch),
+          "stronger implementation bounds report E2022");
+}
+
+void test_trait_method_bound_substitutes_trait_argument() {
+    SessionRunner t("trait-method-bound-substitution");
+    auto r = t.run("trait Marker<T> {}\n"
+                   "trait Convert<T> {\n"
+                   "    fn convert<U: Marker<T > >(value: U): T\n"
+                   "}\n"
+                   "struct Number {}\n"
+                   "implement Number as Convert<i32> {\n"
+                   "    fn convert<U: Marker<i32 > >(value: U): i32 { return 1; }\n"
+                   "}\n"
+                   "fn main(): i32 { return 0; }\n");
+    CHECK(r.ok, "method bounds substitute the concrete generic trait argument");
+    CHECK(!r.hasErrorCode(diagnostics::err::TraitMethodSignatureMismatch),
+          "substituted method bounds do not report E2022");
+}
+
+void test_generic_trait_view_receiver_is_reusable() {
+    SessionRunner t("generic-trait-view-reuse");
+    auto r = t.run("trait Convert<T> {\n"
+                   "    fn convert(self: view Self): T\n"
+                   "}\n"
+                   "struct Number { value: i32 }\n"
+                   "implement Number as Convert<i32> {\n"
+                   "    fn convert(self: view Number): i32 { return self->value; }\n"
+                   "}\n"
+                   "fn main(): i32 {\n"
+                   "    let number = Number{ value: 42 };\n"
+                   "    return number.convert() + number.convert();\n"
+                   "}\n");
+    CHECK(r.ok, "a borrowed generic trait call leaves its receiver usable");
+    CHECK(!r.hasErrorCode(diagnostics::err::UseAfterMove),
+          "a later read after the borrowed trait call does not report E4001");
+}
+
 void test_duplicate_implementation() {
     SessionRunner t("conformance");
     auto r = t.run("trait Named {}\n"
@@ -323,6 +487,16 @@ void test_trait_conformance() {
     test_requirement_default_and_override();
     test_default_method_available();
     test_self_substitution();
+    test_generic_trait_argument_substitutes_requirement();
+    test_distinct_generic_trait_applications();
+    test_duplicate_generic_trait_application();
+    test_generic_trait_view_receiver_conformance();
+    test_generic_trait_lend_receiver_conformance();
+    test_trait_method_equal_generic_bounds_conform();
+    test_trait_method_weaker_generic_bounds_conform();
+    test_trait_method_stronger_generic_bounds_fail();
+    test_trait_method_bound_substitutes_trait_argument();
+    test_generic_trait_view_receiver_is_reusable();
     test_duplicate_implementation();
     test_missing_requirement();
     test_signature_mismatch();

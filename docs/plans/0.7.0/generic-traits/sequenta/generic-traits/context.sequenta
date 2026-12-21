@@ -12,7 +12,7 @@ tests:
 
 [2]
 task: generic-traits::traitConformance
-status: planned
+status: done
 desc: Represent concrete trait applications in sema and use trait arguments in requirement substitution and conformance identity.
 impl:
   - Add a session-level conformance regression in tests/test-trait-conformance.cpp where a required signature refers to a trait parameter.
@@ -27,7 +27,7 @@ tests:
 
 [3]
 task: generic-traits::borrowedReceivers
-status: planned
+status: done
 desc: Preserve existing view/lend receiver behavior for methods declared by and implemented for concrete generic trait applications.
 impl:
   - Add a session-level borrowed-receiver conformance case to tests/test-trait-conformance.cpp.
@@ -40,7 +40,7 @@ tests:
 
 [4]
 task: generic-traits::methodBounds
-status: planned
+status: done
 desc: Compare method-level generic bounds in implementations against the trait method contract.
 impl:
   - Add paired session-level cases in tests/test-generic-constraints.cpp or tests/test-trait-conformance.cpp.
@@ -55,7 +55,7 @@ tests:
 
 [5]
 task: generic-traits::applicationDispatch
-status: planned
+status: done
 desc: Select, instantiate, and emit the exact concrete generic trait implementation and substituted defaults.
 impl:
   - Add compile-link-run tests in tests/test-codegen.cpp for two trait applications on one owner and for a default method that uses a trait parameter.
@@ -69,7 +69,7 @@ tests:
 
 [6]
 task: generic-traits::acceptanceAndDocs
-status: planned
+status: done
 desc: Document the verified behavior and run focused plus full project acceptance checks.
 impl:
   - Update docs/Zith--.md, docs/Zith---implementation.md, and docs/impl-status.md from passing behavior only.

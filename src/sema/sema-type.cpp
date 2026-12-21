@@ -224,18 +224,20 @@ TypeId PerModuleSema::substituteSelf(TypeId type, TypeId self, TypeId trait) con
         return type_table.internNominal(nominal->name,
                                         substituteSelf(nominal->target, self, trait));
     const TypeId resolved = type_table.stripQualifiers(type);
-    // A trait requirement's implicit `self` lowers to `*Trait`. Substituting
-    // that pointer as `Self` must yield the concrete owner type itself, so a
-    // `*Self` parameter becomes `*Owner`, not `*(*Owner)` or `*Trait`.
-    if (const auto *ptr = type_table.pointer(resolved); ptr != nullptr && trait) {
-        const TypeId pointee = type_table.stripQualifiers(ptr->pointee);
-        if (resolve(pointee) == resolve(trait) ||
-            (type_table.kindOf(pointee) == TypeKind::Trait &&
-             type_table.kindOf(resolve(trait)) == TypeKind::Trait &&
-             type_table.trait(pointee)->name == type_table.trait(resolve(trait))->name)) {
-            return type_table.internPointer(self);
-        }
+    // Substitute through the pointee so a qualified `Self` receiver keeps its
+    // view/lend mode while its owner changes from the trait to the implementor.
+    if (const auto *ptr = type_table.pointer(resolved); ptr != nullptr && trait)
         return type_table.internPointer(substituteSelf(ptr->pointee, self, trait));
+    if (const auto *trait_type = type_table.trait(resolved); trait_type != nullptr && trait) {
+        const auto *substitution_trait = type_table.trait(resolve(trait));
+        if (substitution_trait != nullptr && trait_type->arguments.empty() &&
+            trait_type->declaration_id == substitution_trait->declaration_id)
+            return self;
+        std::vector<TypeId> arguments;
+        arguments.reserve(trait_type->arguments.size());
+        for (const TypeId argument : trait_type->arguments)
+            arguments.push_back(substituteSelf(argument, self, trait));
+        return type_table.internTrait(trait_type->name, trait_type->declaration_id, arguments);
     }
     if (const auto *opt = type_table.optional(resolved))
         return type_table.internOptional(substituteSelf(opt->inner, self, trait));
@@ -250,6 +252,16 @@ TypeId PerModuleSema::substituteSelf(TypeId type, TypeId self, TypeId trait) con
         return type_table.kindOf(resolved) == TypeKind::State
                    ? type_table.internStateFunction(params, substituteSelf(fn->result, self, trait))
                    : type_table.internFunction(params, substituteSelf(fn->result, self, trait));
+    }
+    if (type_table.kindOf(resolved) == TypeKind::GenericParam && trait) {
+        uint32_t declaration_id  = 0U;
+        uint32_t parameter_index = 0U;
+        type_table.genericParamOrigin(resolved, &declaration_id, &parameter_index);
+        const auto *trait_type = type_table.trait(resolve(trait));
+        if (trait_type != nullptr && declaration_id == trait_type->declaration_id &&
+            parameter_index < trait_type->arguments.size()) {
+            return trait_type->arguments[parameter_index];
+        }
     }
     if (trait && resolve(type) == resolve(trait))
         return self;
@@ -282,7 +294,7 @@ TypeId PerModuleSema::methodSelfParamType(const frontend::Parameter &param) {
     const TypeId inner        = type_table.stripQualifiers(declared);
     const TypeKind inner_kind = inner ? type_table.kindOf(resolve(inner)) : TypeKind::Error;
     if (!inner || (inner_kind != TypeKind::Struct && inner_kind != TypeKind::Enum &&
-                   inner_kind != TypeKind::Union)) {
+                   inner_kind != TypeKind::Union && inner_kind != TypeKind::Trait)) {
         return declared;
     }
     return type_table.internPointer(
@@ -532,6 +544,26 @@ TypeId PerModuleSema::instantiateTypeExpr(frontend::TextSpan span, std::string_v
         report(span, "'Self' cannot be used with generic type arguments",
                diagnostics::err::UndefinedIdent);
         return error_type;
+    }
+    const frontend::Declaration *trait_decl = findDeclNamed(name, frontend::DeclKind::Trait);
+    if (trait_decl != nullptr) {
+        if (arguments.size() != trait_decl->genericParams.size()) {
+            report(span, "wrong generic argument count for '" + std::string(name) + "'",
+                   diagnostics::err::GenericArity);
+            return error_type;
+        }
+        std::vector<TypeId> lowered_arguments;
+        lowered_arguments.reserve(arguments.size());
+        for (const auto argument : arguments) {
+            const TypeId lowered = lowerTypeExpr(argument);
+            if (!lowered) {
+                report(span, "generic argument is not a concrete type",
+                       diagnostics::err::GenericCannotInfer);
+                return error_type;
+            }
+            lowered_arguments.push_back(lowered);
+        }
+        return type_table.internTrait(trait_decl->name, trait_decl->id.value, lowered_arguments);
     }
     // The generic arguments are written in this (caller) module, so they are
     // lowered here against this module's snapshot. The template body itself is
@@ -951,6 +983,49 @@ TypeId PerModuleSema::lowerBareTypeExpr(const frontend::TypeExpression &type) {
                         return binding.type;
                 }
             }
+            if (currentDeclId_ <= snapshot.declarations().size()) {
+                const auto &decl = snapshot.declarations()[currentDeclId_ - 1U];
+                if (!decl.traitName.empty() && decl.ownerName != decl.traitName) {
+                    if (const auto *trait_decl =
+                            findDeclNamed(decl.traitName, frontend::DeclKind::Trait)) {
+                        for (size_t index = 0; index < trait_decl->genericParams.size(); ++index) {
+                            if (trait_decl->genericParams[index].name == type.name &&
+                                index < decl.traitApplicationArguments.size() &&
+                                decl.traitApplicationArguments[index]) {
+                                return lowerTypeExpr(decl.traitApplicationArguments[index]);
+                            }
+                        }
+                    }
+                }
+
+                const frontend::Declaration *owner_decl = nullptr;
+                if (!decl.ownerName.empty()) {
+                    for (const auto &candidate : snapshot.declarations()) {
+                        if (candidate.name != decl.ownerName || candidate.genericParams.empty())
+                            continue;
+                        if (candidate.kind == frontend::DeclKind::Struct ||
+                            candidate.kind == frontend::DeclKind::Enum ||
+                            candidate.kind == frontend::DeclKind::Union ||
+                            candidate.kind == frontend::DeclKind::TypeAlias ||
+                            candidate.kind == frontend::DeclKind::Trait) {
+                            owner_decl = &candidate;
+                            break;
+                        }
+                    }
+                }
+                if (owner_decl == nullptr && decl.ownerName == decl.traitName &&
+                    !decl.traitName.empty()) {
+                    owner_decl = findDeclNamed(decl.traitName, frontend::DeclKind::Trait);
+                }
+                if (owner_decl != nullptr) {
+                    for (size_t index = 0; index < owner_decl->genericParams.size(); ++index) {
+                        if (owner_decl->genericParams[index].name == type.name) {
+                            return type_table.internGenericParam(owner_decl->id.value,
+                                                                 static_cast<uint32_t>(index));
+                        }
+                    }
+                }
+            }
         }
         // A generic named type must either be instantiated explicitly here or
         // appear inside a template that supplies its arguments through
@@ -961,7 +1036,8 @@ TypeId PerModuleSema::lowerBareTypeExpr(const frontend::TypeExpression &type) {
         for (const auto &decl : snapshot.declarations()) {
             if (decl.name != type.name || decl.genericParams.empty())
                 continue;
-            if (decl.kind != frontend::DeclKind::Enum && decl.kind != frontend::DeclKind::Union)
+            if (decl.kind != frontend::DeclKind::Enum && decl.kind != frontend::DeclKind::Union &&
+                decl.kind != frontend::DeclKind::Trait)
                 continue;
             if (!inactive_template)
                 continue;

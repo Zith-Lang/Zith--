@@ -144,6 +144,8 @@ struct ModernFileCodegenTest {
                 messages.push_back(d.message);
                 std::printf("    [ModernCodegenDiag] Code: %u, Message: %s\n", d.code,
                             d.message.c_str());
+                for (const auto &suggestion : d.suggestions)
+                    std::printf("    [ModernCodegenDiagDetail] %s\n", suggestion.c_str());
             }
         }
 
@@ -1966,6 +1968,74 @@ static void test_generic_trait_bound_pointer_field_dispatch_runtime() {
     CHECK(r.ok, "pointer implementation called through a generic field compiles and links");
     CHECK_EQ(r.exitCode, 37, "the concrete pointer implementation executes");
     CHECK_EQ(r.errorCount, 0u, "generic pointer dispatch produces valid LLVM IR");
+}
+
+static void test_generic_trait_application_dispatch_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "trait Convert<T> {\n"
+                         "    fn convert(self): T\n"
+                         "}\n"
+                         "struct Number {}\n"
+                         "implement Number as Convert<i32> {\n"
+                         "    fn convert(self): i32 { return 40; }\n"
+                         "}\n"
+                         "implement Number as Convert<bool> {\n"
+                         "    fn convert(self): bool { return true; }\n"
+                         "}\n"
+                         "fn asInt<T: Convert<i32 > >(value: T): i32 { return value.convert(); }\n"
+                         "fn asBool<T: Convert<bool > >(value: T): i32 {\n"
+                         "    if (value.convert()) { return 2; }\n"
+                         "    return 0;\n"
+                         "}\n"
+                         "fn main(): i32 {\n"
+                         "    return asInt<Number>(Number{}) + asBool<Number>(Number{});\n"
+                         "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "generic trait application dispatch uses the modern codegen pipeline");
+    CHECK(r.ok, "distinct generic trait applications compile and link on the same owner");
+    CHECK_EQ(r.exitCode, 42, "each generic bound calls its matching concrete implementation");
+    CHECK_EQ(r.errorCount, 0u, "generic trait application dispatch produces valid LLVM IR");
+}
+
+static void test_generic_trait_default_uses_application_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "trait SizedByParam<T> {\n"
+                         "    fn size(self): i32 { return @sizeOf(T) as i32; }\n"
+                         "}\n"
+                         "struct Number {}\n"
+                         "implement Number as SizedByParam<i64> {}\n"
+                         "fn measured<U: SizedByParam<i64 > >(value: U): i32 {\n"
+                         "    return value.size();\n"
+                         "}\n"
+                         "fn main(): i32 { return measured<Number>(Number{}); }\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "generic trait default uses the modern codegen pipeline");
+    CHECK(r.ok, "default method using a trait parameter compiles and links");
+    CHECK_EQ(r.exitCode, 8, "default method observes the concrete i64 trait application");
+    CHECK_EQ(r.errorCount, 0u, "generic trait default produces valid LLVM IR");
+}
+
+static void test_generic_trait_borrowed_receiver_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "trait Convert<T> {\n"
+                         "    fn convert(self: view Self): T\n"
+                         "}\n"
+                         "struct Number { value: i32 }\n"
+                         "implement Number as Convert<i32> {\n"
+                         "    fn convert(self: view Number): i32 { return self->value; }\n"
+                         "}\n"
+                         "fn twice<U: Convert<i32 > >(value: U): i32 {\n"
+                         "    return value.convert() + value.convert();\n"
+                         "}\n"
+                         "fn main(): i32 { return twice<Number>(Number{ value: 21 }); }\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "borrowed generic trait dispatch uses the modern codegen pipeline");
+    CHECK(r.ok, "borrowed trait receiver called through a generic bound compiles and links");
+    CHECK_EQ(r.exitCode, 42, "the borrowed receiver remains usable for a second call");
+    CHECK_EQ(r.errorCount, 0u, "borrowed generic trait dispatch produces valid LLVM IR");
 }
 
 static void test_interface_method_bound_runtime() {
@@ -5532,6 +5602,12 @@ static void test_codegen() {
     test_generic_bound_by_value_parameter_runs_without_borrow_attrs();
     printf("Running test_generic_trait_bound_pointer_field_dispatch_runtime\n");
     test_generic_trait_bound_pointer_field_dispatch_runtime();
+    printf("Running test_generic_trait_application_dispatch_runtime\n");
+    test_generic_trait_application_dispatch_runtime();
+    printf("Running test_generic_trait_default_uses_application_runtime\n");
+    test_generic_trait_default_uses_application_runtime();
+    printf("Running test_generic_trait_borrowed_receiver_runtime\n");
+    test_generic_trait_borrowed_receiver_runtime();
     printf("Running test_interface_method_bound_runtime\n");
     test_interface_method_bound_runtime();
     printf("Running test_dyn_interface_method_dispatch_runtime\n");

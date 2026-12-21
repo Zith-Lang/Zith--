@@ -395,6 +395,36 @@ private:
         }
         return nullptr;
     }
+    template <typename Match>
+    const frontend::Declaration *findFunctionAcrossModulesWithModule(
+        const session::ModuleArtifact **module_out, Match match) const {
+        const auto firstIn = [&](const session::ModuleArtifact &module) {
+            if (module.frontend == nullptr)
+                return static_cast<const frontend::Declaration *>(nullptr);
+            for (const auto &candidate : module.frontend->declarations()) {
+                if (candidate.kind == frontend::DeclKind::Function && match(module, candidate))
+                    return &candidate;
+            }
+            return static_cast<const frontend::Declaration *>(nullptr);
+        };
+        if (current_module_ != nullptr) {
+            if (const auto *decl = firstIn(*current_module_)) {
+                if (module_out != nullptr)
+                    *module_out = current_module_;
+                return decl;
+            }
+        }
+        for (const auto &module_ptr : snapshot_.modules()) {
+            if (current_module_ != nullptr && module_ptr->key == current_module_->key)
+                continue;
+            if (const auto *decl = firstIn(*module_ptr)) {
+                if (module_out != nullptr)
+                    *module_out = module_ptr.get();
+                return decl;
+            }
+        }
+        return nullptr;
+    }
     const session::ResolvedName *findResolvedExpr(frontend::ExprId id) const noexcept;
     /// Declaration sema selected for an overloaded call at this callee, if any.
     const PerModuleSema::CallTarget *overloadTarget(frontend::ExprId callee) const noexcept;

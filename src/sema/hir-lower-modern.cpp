@@ -846,7 +846,21 @@ std::string HirLowerModern::functionQualifierPrefix(session::ModuleKey module_ke
         !trait_namespace.empty()) {
         if (trait_namespace != name_space)
             qualified += trait_namespace + ".";
-        qualified += decl.traitName + ".";
+        qualified += decl.traitName;
+        if (!decl.traitApplicationArguments.empty()) {
+            if (const auto *module = snapshot_.findModule(module_key);
+                module != nullptr && module->frontend != nullptr) {
+                qualified += "<";
+                for (size_t index = 0; index < decl.traitApplicationArguments.size(); ++index) {
+                    if (index != 0U)
+                        qualified += ",";
+                    qualified += frontend::canonicalTypeString(
+                        *module->frontend, decl.traitApplicationArguments[index]);
+                }
+                qualified += ">";
+            }
+        }
+        qualified += ".";
     }
     if (!decl.parentName.empty())
         qualified += decl.parentName + "$local.";

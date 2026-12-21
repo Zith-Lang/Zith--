@@ -98,11 +98,16 @@ void PerModuleSema::registerNamedTypes() {
             // "'dyn' target must be a trait or interface". Reuse an already
             // interned real trait so a repeated pass does not mint a second id.
             const TypeId existing = type_table.lookupNamed(decl.name);
-            const TypeId trait_id = (existing && type_table.trait(existing) != nullptr)
-                                        ? existing
-                                        : (decl.kind == frontend::DeclKind::Interface
-                                               ? type_table.internInterface(decl.name)
-                                               : type_table.internTrait(decl.name));
+            const auto *existing_trait = type_table.trait(existing);
+            const TypeId trait_id =
+                decl.kind == frontend::DeclKind::Interface
+                    ? ((existing && existing_trait != nullptr)
+                           ? existing
+                           : type_table.internInterface(decl.name))
+                    : ((existing_trait != nullptr &&
+                        existing_trait->declaration_id == decl.id.value)
+                           ? existing
+                           : type_table.internTrait(decl.name, decl.id.value, {}));
             type_table.registerNamed(decl.name, trait_id);
             type_table.setDefiningModule(trait_id, module);
             break;
@@ -167,7 +172,8 @@ void PerModuleSema::lowerDeclarationTypes() {
                     if (owner_decl.kind != frontend::DeclKind::Struct &&
                         owner_decl.kind != frontend::DeclKind::TypeAlias &&
                         owner_decl.kind != frontend::DeclKind::Enum &&
-                        owner_decl.kind != frontend::DeclKind::Union)
+                        owner_decl.kind != frontend::DeclKind::Union &&
+                        owner_decl.kind != frontend::DeclKind::Trait)
                         continue;
                     return &owner_decl;
                 }
@@ -791,60 +797,93 @@ void PerModuleSema::checkComponentMethods() {
 }
 
 void PerModuleSema::checkImplementBlocks() {
-    // Group method declarations by `(owner, trait)` so an empty implement block
+    // Group methods by owner and concrete trait application so an empty block
     // is still checked for duplicate implementation and missing requirements.
     struct ImplGroup {
         TypeId ownerType = kInvalidTypeId;
         std::string ownerName;
         const frontend::Declaration *trait = nullptr;
+        TypeId traitType                   = kInvalidTypeId;
+        std::vector<TypeId> traitArguments;
         std::vector<const frontend::Declaration *> methods;
         frontend::TextSpan span;
         std::vector<frontend::TextSpan> spans;
     };
-    memory::FlatMap<uint64_t, ImplGroup> groups;
+    std::vector<ImplGroup> groups;
+    const auto sameArguments = [&](const std::vector<TypeId> &left,
+                                   const std::vector<TypeId> &right) {
+        if (left.size() != right.size())
+            return false;
+        for (size_t index = 0; index < left.size(); ++index) {
+            if (!sameType(left[index], right[index]))
+                return false;
+        }
+        return true;
+    };
 
     for (const auto &record : snapshot.implementRecords()) {
-        const uint64_t key =
-            (static_cast<uint64_t>(std::hash<std::string_view>{}(record.owner)) << 32U) ^
-            static_cast<uint32_t>(std::hash<std::string_view>{}(record.traitName));
-        const frontend::Declaration *trait =
-            findDeclNamed(record.traitName, frontend::DeclKind::Trait, nullptr);
+        const frontend::Declaration *trait = nullptr;
+        if (record.traitDeclaration &&
+            record.traitDeclaration.value <= snapshot.declarations().size()) {
+            const auto &decl = snapshot.declarations()[record.traitDeclaration.value - 1U];
+            if (decl.name == record.traitName && decl.kind == frontend::DeclKind::Trait)
+                trait = &decl;
+        }
+        if (trait == nullptr)
+            trait = findDeclNamed(record.traitName, frontend::DeclKind::Trait, nullptr);
         if (trait == nullptr)
             trait = findDeclNamed(record.traitName, frontend::DeclKind::Interface);
-        auto &group = groups[key];
-        if (group.trait == nullptr) {
-            group.span      = record.span;
-            group.ownerName = record.owner;
-            group.ownerType = ownerTypeFromName(record.owner);
-            group.trait     = trait;
+        if (trait != nullptr && record.traitArguments.size() != trait->genericParams.size()) {
+            report(record.span,
+                   "wrong generic argument count for trait '" + record.traitName + "'",
+                   diagnostics::err::GenericArity);
+            continue;
         }
-        group.spans.push_back(record.span);
+
+        std::vector<TypeId> trait_arguments;
+        trait_arguments.reserve(record.traitArguments.size());
+        for (const auto argument : record.traitArguments)
+            trait_arguments.push_back(lowerTypeExpr(argument));
+
+        auto found = std::find_if(groups.begin(), groups.end(), [&](const ImplGroup &candidate) {
+            return candidate.ownerName == record.owner && candidate.trait == trait &&
+                   sameArguments(candidate.traitArguments, trait_arguments);
+        });
+        if (found == groups.end()) {
+            ImplGroup group;
+            group.span           = record.span;
+            group.ownerName      = record.owner;
+            group.ownerType      = ownerTypeFromName(record.owner);
+            group.trait          = trait;
+            group.traitArguments = trait_arguments;
+            if (trait != nullptr) {
+                group.traitType =
+                    type_table.internTrait(trait->name, trait->id.value, trait_arguments);
+            }
+            groups.push_back(std::move(group));
+            found = std::prev(groups.end());
+        }
+        found->spans.push_back(record.span);
     }
-    // Attach methods to the implementation group. A declaration's `traitName`
-    // is non-empty only for methods lowered from an implement block.
-    memory::FlatSet<std::string> local_implement_owners;
-    for (const auto &record : snapshot.implementRecords())
-        local_implement_owners.insert(record.owner);
+    // Attach each method to the exact application written on its implement block.
     for (const auto &decl : snapshot.declarations()) {
         if (decl.kind != frontend::DeclKind::Function || decl.traitName.empty())
             continue;
-        // Implement methods are attached to the module that declared them;
-        // imported methods are already validated by their defining module and
-        // have no local implement record to attach to.
-        if (!decl.ownerName.empty() &&
-            findDeclNamed(decl.ownerName, frontend::DeclKind::Trait) == nullptr &&
-            !local_implement_owners.contains(decl.ownerName))
-            continue;
-        const uint64_t key =
-            (static_cast<uint64_t>(std::hash<std::string_view>{}(decl.ownerName)) << 32U) ^
-            static_cast<uint32_t>(std::hash<std::string_view>{}(decl.traitName));
-        auto *found = groups.get(key);
-        if (found)
-            found->methods.push_back(&decl);
+        std::vector<TypeId> method_trait_arguments;
+        method_trait_arguments.reserve(decl.traitApplicationArguments.size());
+        for (const auto argument : decl.traitApplicationArguments)
+            method_trait_arguments.push_back(lowerTypeExpr(argument));
+        for (auto &group : groups) {
+            if (group.trait == nullptr || decl.ownerName != group.ownerName ||
+                decl.traitName != group.trait->name ||
+                !sameArguments(method_trait_arguments, group.traitArguments)) {
+                continue;
+            }
+            group.methods.push_back(&decl);
+        }
     }
 
-    for (auto entry : groups) {
-        auto &group = entry.second;
+    for (auto &group : groups) {
         // Implement blocks belong to the module that declares them. Imported
         // modules also re-list implement records through their own types; the
         // defining module already validated the signatures, so revalidating
@@ -852,6 +891,11 @@ void PerModuleSema::checkImplementBlocks() {
         // and can reject a valid primitive/slice owner.
         if (group.ownerName.empty())
             continue;
+        if (group.trait == nullptr) {
+            report(group.span, "type after 'as'/'for' is not a declared trait or interface",
+                   diagnostics::err::NotATrait);
+            continue;
+        }
         bool local_trait_decl = false;
         bool local_owner_decl = false;
         for (const auto &decl : snapshot.declarations()) {
@@ -865,11 +909,6 @@ void PerModuleSema::checkImplementBlocks() {
         }
         if (!local_trait_decl && !local_owner_decl)
             continue;
-        if (group.trait == nullptr) {
-            report(group.span, "type after 'as'/'for' is not a declared trait or interface",
-                   diagnostics::err::NotATrait);
-            continue;
-        }
         if (!group.ownerType) {
             report(group.span, "owner type '" + group.ownerName + "' is not defined",
                    diagnostics::err::UndefinedIdent);
@@ -889,7 +928,7 @@ void PerModuleSema::checkImplementBlocks() {
         }
 
         const TypeId owner_type = type_table.canonical(group.ownerType);
-        const TypeId trait_type = type_table.lookupNamed(group.trait->name);
+        const TypeId trait_type = group.traitType;
         if (!owner_type || !trait_type)
             continue;
         const auto *component =
@@ -936,8 +975,145 @@ void PerModuleSema::checkImplementBlocks() {
             if (impl_type == nullptr || req_type == nullptr)
                 continue;
 
-            bool matched = sameType(substituteSelf(impl_type->result, owner_type, trait_type),
-                                    substituteSelf(req_type->result, owner_type, trait_type));
+            const size_t impl_generic_count =
+                impl->inheritsOwnerGenericParams ? 0U : impl->genericParams.size();
+            const size_t req_generic_count =
+                requirement.inheritsOwnerGenericParams ? 0U : requirement.genericParams.size();
+            const auto same_method_type = [&](const auto &same, TypeId left,
+                                              TypeId right) -> bool {
+                const auto *left_qualified  = type_table.qualified(type_table.canonical(left));
+                const auto *right_qualified = type_table.qualified(type_table.canonical(right));
+                if (left_qualified != nullptr || right_qualified != nullptr) {
+                    return left_qualified != nullptr && right_qualified != nullptr &&
+                           left_qualified->ownership == right_qualified->ownership &&
+                           left_qualified->isMut == right_qualified->isMut &&
+                           same(same, left_qualified->inner, right_qualified->inner);
+                }
+                if (sameType(left, right))
+                    return true;
+
+                const TypeId left_resolved  = resolve(left);
+                const TypeId right_resolved = resolve(right);
+                const TypeKind left_kind    = type_table.kindOf(left_resolved);
+                const TypeKind right_kind   = type_table.kindOf(right_resolved);
+                if (left_kind != right_kind)
+                    return false;
+                if (left_kind == TypeKind::GenericParam) {
+                    uint32_t left_decl = 0U;
+                    uint32_t left_idx  = 0U;
+                    uint32_t right_decl = 0U;
+                    uint32_t right_idx  = 0U;
+                    type_table.genericParamOrigin(left_resolved, &left_decl, &left_idx);
+                    type_table.genericParamOrigin(right_resolved, &right_decl, &right_idx);
+                    if (left_decl == impl->id.value && right_decl == requirement.id.value)
+                        return left_idx == right_idx;
+                    return false;
+                }
+                if (left_kind == TypeKind::Pointer) {
+                    const auto *left_ptr  = type_table.pointer(left_resolved);
+                    const auto *right_ptr = type_table.pointer(right_resolved);
+                    return left_ptr != nullptr && right_ptr != nullptr &&
+                           same(same, left_ptr->pointee, right_ptr->pointee);
+                }
+                if (left_kind == TypeKind::Optional) {
+                    const auto *left_optional  = type_table.optional(left_resolved);
+                    const auto *right_optional = type_table.optional(right_resolved);
+                    return left_optional != nullptr && right_optional != nullptr &&
+                           same(same, left_optional->inner, right_optional->inner);
+                }
+                if (left_kind == TypeKind::Array) {
+                    const auto *left_array  = type_table.array(left_resolved);
+                    const auto *right_array = type_table.array(right_resolved);
+                    return left_array != nullptr && right_array != nullptr &&
+                           left_array->size == right_array->size &&
+                           same(same, left_array->element, right_array->element);
+                }
+                if (left_kind == TypeKind::Slice) {
+                    const auto *left_slice  = type_table.slice(left_resolved);
+                    const auto *right_slice = type_table.slice(right_resolved);
+                    return left_slice != nullptr && right_slice != nullptr &&
+                           same(same, left_slice->element, right_slice->element);
+                }
+                if (left_kind == TypeKind::Function || left_kind == TypeKind::State) {
+                    const auto *left_fn  = type_table.function(left_resolved);
+                    const auto *right_fn = type_table.function(right_resolved);
+                    if (left_fn == nullptr || right_fn == nullptr ||
+                        left_fn->params.size() != right_fn->params.size() ||
+                        !same(same, left_fn->result, right_fn->result))
+                        return false;
+                    for (size_t index = 0; index < left_fn->params.size(); ++index) {
+                        if (!same(same, left_fn->params[index], right_fn->params[index]))
+                            return false;
+                    }
+                    return true;
+                }
+                if (left_kind == TypeKind::Trait) {
+                    const auto *left_trait  = type_table.trait(left_resolved);
+                    const auto *right_trait = type_table.trait(right_resolved);
+                    if (left_trait == nullptr || right_trait == nullptr ||
+                        left_trait->declaration_id != right_trait->declaration_id ||
+                        left_trait->arguments.size() != right_trait->arguments.size())
+                        return false;
+                    for (size_t index = 0; index < left_trait->arguments.size(); ++index) {
+                        if (!same(same, left_trait->arguments[index],
+                                  right_trait->arguments[index]))
+                            return false;
+                    }
+                    return true;
+                }
+                if (left_kind == TypeKind::Struct) {
+                    const auto *left_struct  = type_table.struct_type(left_resolved);
+                    const auto *right_struct = type_table.struct_type(right_resolved);
+                    if (left_struct == nullptr || right_struct == nullptr ||
+                        baseTypeName(left_struct->name) != baseTypeName(right_struct->name) ||
+                        left_struct->args.size() != right_struct->args.size())
+                        return false;
+                    for (size_t index = 0; index < left_struct->args.size(); ++index) {
+                        if (!same(same, left_struct->args[index], right_struct->args[index]))
+                            return false;
+                    }
+                    return true;
+                }
+                return sameType(left_resolved, right_resolved);
+            };
+
+            bool matched = impl_generic_count == req_generic_count &&
+                           same_method_type(same_method_type,
+                                            substituteSelf(impl_type->result, owner_type,
+                                                           trait_type),
+                                            substituteSelf(req_type->result, owner_type,
+                                                           trait_type));
+            if (matched) {
+                const auto *impl_bindings = genericParams_.get(impl->id.value);
+                const auto *req_bindings  = genericParams_.get(requirement.id.value);
+                for (size_t index = 0; index < impl_generic_count; ++index) {
+                    const std::vector<TypeId> no_bounds;
+                    const auto &impl_bounds =
+                        impl_bindings != nullptr && index < impl_bindings->size()
+                            ? (*impl_bindings)[index].bounds
+                            : no_bounds;
+                    const auto &req_bounds =
+                        req_bindings != nullptr && index < req_bindings->size()
+                            ? (*req_bindings)[index].bounds
+                            : no_bounds;
+                    for (const TypeId impl_bound : impl_bounds) {
+                        const TypeId concrete_impl_bound =
+                            substituteSelf(impl_bound, owner_type, trait_type);
+                        const bool required = std::any_of(
+                            req_bounds.begin(), req_bounds.end(), [&](TypeId req_bound) {
+                                return same_method_type(
+                                    same_method_type, concrete_impl_bound,
+                                    substituteSelf(req_bound, owner_type, trait_type));
+                            });
+                        if (!required) {
+                            matched = false;
+                            break;
+                        }
+                    }
+                    if (!matched)
+                        break;
+                }
+            }
             if (matched) {
                 // Trait requirements declare an implicit `*Self` receiver after
                 // lowering. Implement methods may spell that receiver either as
@@ -982,7 +1158,8 @@ void PerModuleSema::checkImplementBlocks() {
                 }
                 for (; impl_index < impl_type->params.size() && req_index < req_type->params.size();
                      ++impl_index, ++req_index) {
-                    if (!sameType(
+                    if (!same_method_type(
+                            same_method_type,
                             substituteSelf(impl_type->params[impl_index], owner_type, trait_type),
                             substituteSelf(req_type->params[req_index], owner_type, trait_type))) {
                         matched = false;

@@ -967,9 +967,11 @@ public:
     struct CallTarget {
         session::ModuleKey module;
         frontend::DeclId decl;
+        TypeId traitApplication = kInvalidTypeId;
     };
     void setResolvedCallTarget(frontend::ExprId callee, session::ModuleKey module,
-                               frontend::DeclId decl);
+                               frontend::DeclId decl,
+                               TypeId trait_application = kInvalidTypeId);
     [[nodiscard]] const CallTarget *resolvedCallTarget(frontend::ExprId callee) const noexcept;
 
 private:

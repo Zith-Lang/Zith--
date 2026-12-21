@@ -634,6 +634,20 @@ bool PerModuleSema::sameType(TypeId a, TypeId b) const noexcept {
         return da != nullptr && db != nullptr && da->method_count == db->method_count &&
                sameType(da->target, db->target);
     }
+    if (ka == TypeKind::Trait) {
+        const auto *ta = type_table.trait(resolved_a);
+        const auto *tb = type_table.trait(resolved_b);
+        if (ta == nullptr || tb == nullptr || ta->name != tb->name ||
+            ta->declaration_id != tb->declaration_id ||
+            ta->arguments.size() != tb->arguments.size()) {
+            return false;
+        }
+        for (size_t index = 0; index < ta->arguments.size(); ++index) {
+            if (!sameType(ta->arguments[index], tb->arguments[index]))
+                return false;
+        }
+        return true;
+    }
     if (ka == TypeKind::Void || ka == TypeKind::Never || ka == TypeKind::Bool ||
         ka == TypeKind::Char || ka == TypeKind::String) {
         return true;

@@ -119,6 +119,8 @@ struct UnionType {
 };
 struct TraitType {
     std::string_view name;
+    uint32_t declaration_id = 0;
+    memory::DynArray<TypeId> &arguments;
 };
 struct TypeVarType {
     uint32_t id;
@@ -218,6 +220,8 @@ public:
     [[nodiscard]] TypeId internUnion(std::string_view name, memory::DynArray<TypeId> &members,
                                      bool is_tagged = true);
     [[nodiscard]] TypeId internTrait(std::string_view name);
+    [[nodiscard]] TypeId internTrait(std::string_view name, uint32_t declaration_id,
+                                     const std::vector<TypeId> &arguments);
     /// Interns an interface as a trait-shaped type. Interfaces are structural
     /// and do not exist as a separate TypeKind today; sema keeps the
     /// FrontendDeclaration to compare required fields with a concrete struct.

@@ -219,6 +219,21 @@ owner canónico `*char`. Num `implement *char`, o `self` simples é o próprio v
 (não `**char`); `self[0]` lê o primeiro carácter e `.method()`/`->method()` passam o valor do
 pointer. `?*char` não participa em coerções de slice nem em owners de implement.
 
+Uma trait pode receber parâmetros de tipo, e cada aplicação concreta é uma
+conformação distinta. O mesmo owner pode implementar `Convert<i32>` e
+`Convert<bool>`. Um bound como `T: Convert<i32>` seleciona a aplicação exata
+durante a monomorphização, sem dispatch dinâmico. Os defaults também são
+instanciados com os argumentos da aplicação, pelo que podem usar os tipos da
+trait, por exemplo em `@sizeOf(T)`.
+
+Na verificação de uma implementação, o compilador substitui os argumentos da
+trait e `Self` antes de comparar as assinaturas dos métodos. Para métodos com
+parâmetros genéricos, a implementação pode manter os mesmos bounds ou exigir
+menos bounds que a declaração da trait. Não pode acrescentar um bound mais
+forte, porque chamadas feitas através da trait só garantem os bounds declarados
+nela. Receivers `view` e `lend` continuam válidos; uma chamada genérica através
+de um receiver `view` permite reutilizar o valor depois da chamada.
+
 Quando um método com `self` simples ou `var self` é chamado, o sema invalida logicamente a ligação do receiver no chamador: leituras subsequentes reportam `E4001 UseAfterMove`, e escrita através do receiver inválido também. Atribuir diretamente ao nome da variável revive a ligação. `view`/`lend`, receivers explícitos por pointer e chamadas de funções livres ainda não marcam o valor no chamador nesta fase.
 
 Os métodos de `implement *char` são a exceção: o receiver é um valor pointer e a chamada

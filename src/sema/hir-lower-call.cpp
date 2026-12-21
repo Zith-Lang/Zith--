@@ -180,13 +180,42 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
             // requirement, but the executable target is the concrete
             // `implement Owner as Trait` method for the instantiated `T`.
             const std::string owner_name          = concrete_owner;
-            const frontend::Declaration *concrete = findFunctionAcrossModules(
-                &owner_artifact, [&](const frontend::Declaration &candidate) {
+            const auto *call_target = overloadTarget(callee_id);
+            const sema::modern::TypeId requested_trait_type =
+                call_target != nullptr ? call_target->traitApplication
+                                       : sema::modern::kInvalidTypeId;
+            const auto *requested_trait = sema_.typeTable().trait(
+                sema_.typeTable().stripQualifiers(requested_trait_type));
+            const frontend::Declaration *concrete = findFunctionAcrossModulesWithModule(
+                &owner_artifact, [&](const session::ModuleArtifact &candidate_module,
+                                     const frontend::Declaration &candidate) {
                     if (candidate.ownerName != owner_name || candidate.name != callee_expr.text ||
                         !candidate.body)
                         return false;
                     if (!bound_trait_name.empty() && candidate.traitName != bound_trait_name)
                         return false;
+                    if (requested_trait != nullptr) {
+                        if (candidate.traitApplicationArguments.size() !=
+                            requested_trait->arguments.size()) {
+                            return false;
+                        }
+                        auto *candidate_sema = sema_.findModuleSema(candidate_module.key);
+                        if (candidate_sema == nullptr)
+                            return false;
+                        for (size_t index = 0;
+                             index < candidate.traitApplicationArguments.size(); ++index) {
+                            const auto candidate_arg = substituteCurrentInstance(
+                                candidate_sema->lowerTypeExpr(
+                                    candidate.traitApplicationArguments[index]));
+                            const auto requested_arg =
+                                substituteCurrentInstance(requested_trait->arguments[index]);
+                            if (!candidate_arg || !requested_arg ||
+                                sema_.typeTable().canonical(candidate_arg) !=
+                                    sema_.typeTable().canonical(requested_arg)) {
+                                return false;
+                            }
+                        }
+                    }
                     const bool candidate_has_receiver =
                         !candidate.parameters.empty() && candidate.parameters.front().name == "self";
                     const size_t declared_fixed = candidate.parameters.size();

@@ -118,7 +118,7 @@ void test_dyn_textsink_simple_receiver() {
     CHECK(r.ok, "dyn TextSink with simple trait receivers compiles");
 }
 
-void test_qualified_trait_receiver_is_currently_blocked() {
+void test_view_self_trait_receiver_conforms() {
     SessionRunner t;
     auto r = t.run("trait TextSink {\n"
                    "    fn capacity(self: view Self): u64;\n"
@@ -130,9 +130,9 @@ void test_qualified_trait_receiver_is_currently_blocked() {
                    "    fn capacity(self: view Self): u64 { return 0; }\n"
                    "}\n"
                    "fn main(): i32 { return 0; }\n");
-    CHECK(!r.ok, "qualified trait receiver remains a recorded compiler blocker");
-    CHECK(r.hasErrorCode(diagnostics::err::TraitMethodSignatureMismatch),
-          "qualified receiver fails with E2022");
+    CHECK(r.ok, "view Self trait receiver conforms");
+    CHECK(!r.hasErrorCode(diagnostics::err::TraitMethodSignatureMismatch),
+          "matching borrowed receiver does not report E2022");
 }
 
 void test_lend_dyn_trait_receiver_compiles() {
@@ -336,7 +336,7 @@ int main() {
     g_test_passed = 0;
     g_test_failed = 0;
     test_dyn_textsink_simple_receiver();
-    test_qualified_trait_receiver_is_currently_blocked();
+    test_view_self_trait_receiver_conforms();
     test_lend_dyn_trait_receiver_compiles();
     test_variadic_dyn_formatable_uses_bridge();
     test_generic_union_result_helper();

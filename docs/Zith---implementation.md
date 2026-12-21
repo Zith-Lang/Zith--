@@ -415,7 +415,8 @@ Calls com defaults são tipados com `functionDefaultType`, que consulta o snapsh
 O parser de `implement` usa `parseType()` para aceitar owners canónicos `i32`, `?char`,
 `[]char` e `*char` além de nomes; `lowerImplementBlock` reporta `UnsupportedSyntax` para
 qualquer outro pointer (`*i32`) e para arrays fixos (`[N]T`). `ImplementRecord` guarda
-`ownerType` (a `TypeExprId`) e `owner` (a string canónica). Antes de baixar assinaturas,
+`ownerType` (a `TypeExprId`), `owner` (a string canónica), a declaração local da trait e os
+argumentos ordenados escritos em `Trait<A, ...>`. Antes de baixar assinaturas,
 `prepareImplementOwners` intera `?T`/`[]T` reais para que `self` implícito em métodos desses
 owners resolva; `checkImplementBlocks` valida requirements, defaults, duplicatas,
 interface-explicit, e regista conformação nominal com o `TypeId` do owner. `ownerNameOf`
@@ -424,6 +425,17 @@ devolve a string canónica para Integer/Float/Bool/Char/String/Optional/Slice/Po
 owner seguem o caminho de method-call em vez de field access. Num owner `*char`, `self`
 implícito baixa para o próprio `*char`, não para `**char`; `substituteSelf` conserva esse
 comportamento nas assinaturas de requirements para que `fn first(self): char` corresponda.
+
+Uma aplicação de trait é internada pela declaração da trait e pelos seus
+argumentos concretos. A identidade da conformação e a comparação de assinaturas
+usam essa aplicação, substituindo os parâmetros da trait e `Self`. Bounds de
+métodos genéricos aceitam requisitos iguais ou mais fracos na implementação e
+rejeitam requisitos mais fortes. Para chamadas através de `T: Trait<A>`, sema
+preserva `Trait<A>` no alvo resolvido. Depois da monomorphização, HIR escolhe a
+implementação correspondente ou, se não houver override, emite uma instância
+concreta do método default com os argumentos da trait. Este caminho continua
+estático. Receivers `view` e `lend` usam a adaptação de ownership existente,
+sem invalidar o receiver após uma chamada emprestada.
 
 O sema mantém `active_loop_labels_` enquanto infere `while`/`for`/`for-in`.
 Labels são aceitas nos loops e em `break`/`continue`; um label desconhecido,

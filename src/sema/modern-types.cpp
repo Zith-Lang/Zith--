@@ -206,16 +206,28 @@ TypeId TypeTable::internUnion(std::string_view name, memory::DynArray<TypeId> &m
 }
 
 TypeId TypeTable::internTrait(std::string_view name) {
+    return internTrait(name, 0U, {});
+}
+
+TypeId TypeTable::internTrait(std::string_view name, uint32_t declaration_id,
+                              const std::vector<TypeId> &arguments) {
     auto &entry         = pushEntry(EntryKind::Trait);
     entry.reported_kind = TypeKind::Trait;
-    entry.trait_ty      = arena_->make<TraitType>(TraitType{name});
+    auto &storage       = makeStorage();
+    for (const TypeId argument : arguments)
+        storage.push(argument);
+    entry.trait_ty =
+        arena_->make<TraitType>(TraitType{persistString(name), declaration_id, storage});
+    entry.storage = &storage;
     return entry.id;
 }
 
 TypeId TypeTable::internInterface(std::string_view name) {
     auto &entry         = pushEntry(EntryKind::Trait);
     entry.reported_kind = TypeKind::Trait;
-    entry.trait_ty      = arena_->make<TraitType>(TraitType{name});
+    auto &storage       = makeStorage();
+    entry.trait_ty      = arena_->make<TraitType>(TraitType{persistString(name), 0U, storage});
+    entry.storage       = &storage;
     return entry.id;
 }
 
@@ -431,8 +443,19 @@ std::string TypeTable::typeToString(TypeId id) const {
             return std::string(ut->name);
         return "union";
     case TypeKind::Trait:
-        if (const auto *tt = trait(resolved); tt != nullptr)
-            return std::string(tt->name);
+        if (const auto *tt = trait(resolved); tt != nullptr) {
+            std::string result(tt->name);
+            if (!tt->arguments.empty()) {
+                result += "<";
+                for (size_t index = 0; index < tt->arguments.size(); ++index) {
+                    if (index != 0U)
+                        result += ", ";
+                    result += typeToString(tt->arguments[index]);
+                }
+                result += ">";
+            }
+            return result;
+        }
         return "trait";
     case TypeKind::TypeVar:
         if (const auto *var = type_var(resolved); var != nullptr)
@@ -641,8 +664,13 @@ size_t TypeTable::size() const noexcept {
 void TypeTable::ConformanceTable::registerConformance(TypeId type, TypeId trait) {
     const std::string rendered_type =
         table_ != nullptr ? table_->typeToString(type) : std::string{};
-    const std::string rendered_trait =
-        table_ != nullptr ? table_->typeToString(trait) : std::string{};
+    std::string rendered_trait = table_ != nullptr ? table_->typeToString(trait) : std::string{};
+    if (table_ != nullptr) {
+        if (const auto *trait_type = table_->trait(trait);
+            trait_type != nullptr && trait_type->declaration_id != 0U) {
+            rendered_trait += "#" + std::to_string(trait_type->declaration_id);
+        }
+    }
     for (const auto &existing : conformances_) {
         if (existing.type == rendered_type && existing.trait == rendered_trait)
             return;
@@ -655,8 +683,14 @@ bool TypeTable::ConformanceTable::satisfies(TypeId type, TypeId trait_or_interfa
         return false;
     const std::string rendered_type =
         table_ != nullptr ? table_->typeToString(type) : std::string{};
-    const std::string rendered_trait =
+    std::string rendered_trait =
         table_ != nullptr ? table_->typeToString(trait_or_interface) : std::string{};
+    if (table_ != nullptr) {
+        if (const auto *trait_type = table_->trait(trait_or_interface);
+            trait_type != nullptr && trait_type->declaration_id != 0U) {
+            rendered_trait += "#" + std::to_string(trait_type->declaration_id);
+        }
+    }
     for (const auto &existing : conformances_) {
         if (existing.type == rendered_type && existing.trait == rendered_trait)
             return true;
