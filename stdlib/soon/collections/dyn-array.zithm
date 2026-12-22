@@ -27,227 +27,249 @@ pub struct DynArray<T> {
     capacity: u64 = 0u64,
 }
 
-pub fn len<T>(self: view DynArray<T>): u64 {
-    return self.length;
+pub trait DynamicArray<T> {
+    fn init(var self: lend Self, allocator: dyn Allocator,
+            initialCapacity: u64): bool;
+    fn len(self: view Self): u64;
+    fn isEmpty(self: view Self): bool;
+    fn capacity(self: view Self): u64;
+    fn push(var self: lend Self, value: T): Result<PushReceipt, PushFailure<T> >;
+    fn pushOrGrown(var self: lend Self, value: T,
+                   allocator: dyn Allocator): Result<PushReceipt, PushFailure<T> >;
+    fn pushOrExtend(var self: lend Self, value: T,
+                    allocator: dyn Allocator): Result<PushReceipt, PushFailure<T> >;
+    fn get(self: view Self, index: u64): ?view T;
+    fn getMut(var self: lend Self, index: u64): ?lend T;
+    fn remove(var self: lend Self, index: u64): ?T;
 }
 
-pub fn capacity<T>(self: view DynArray<T>): u64 {
-    return self.capacity;
-}
+implement DynArray<T> as DynamicArray<T> {
+    /// Initializes an empty array with explicit backing capacity.
+    fn init(var self: lend DynArray<T>, allocator: dyn Allocator,
+            initialCapacity: u64): bool {
+        if (not (self->data is null) or self->length != 0u64 or self->capacity != 0u64) {
+            return false;
+        }
+        if (initialCapacity == 0u64) {
+            return true;
+        }
 
-/// Initializes an empty array with explicit backing capacity.
-pub fn init<T>(var self: lend DynArray<T>, allocator: dyn Allocator,
-               initialCapacity: u64): bool {
-    if (not (self->data is null) or self->length != 0u64 or self->capacity != 0u64) {
-        return false;
-    }
-    if (initialCapacity == 0u64) {
+        let elementSize = @sizeOf(T);
+        if (elementSize == 0u64 or
+            initialCapacity > 18446744073709551615u64 / elementSize) {
+            return false;
+        }
+        let bytes = initialCapacity * elementSize;
+        let alignment = @alignOf(DynArraySlot<T>) as u64;
+        let memory = allocate(allocator, bytes, alignment);
+        if (memory is null) {
+            return false;
+        }
+
+        self->data = memory as ?*T;
+        self->capacity = initialCapacity;
         return true;
     }
 
-    let elementSize = @sizeOf(T);
-    if (elementSize == 0u64 or
-        initialCapacity > 18446744073709551615u64 / elementSize) {
-        return false;
-    }
-    let bytes = initialCapacity * elementSize;
-    let alignment = @alignOf(DynArraySlot<T>) as u64;
-    let memory = allocate(allocator, bytes, alignment);
-    if (memory is null) {
-        return false;
+    fn len(self: view DynArray<T>): u64 {
+        return self.length;
     }
 
-    self->data = memory as ?*T;
-    self->capacity = initialCapacity;
-    return true;
-}
-
-/// Appends without allocating. A full array returns ownership of `value`.
-pub fn push<T>(var self: lend DynArray<T>, value: T): Result<PushReceipt, PushFailure<T> > {
-    if (self->length == self->capacity or self->data is null) {
-        return Err<PushReceipt, PushFailure<T> >(
-            PushFailure<T> { value: value, reason: PushError.CapacityFull });
+    fn isEmpty(self: view DynArray<T>): bool {
+        return self.length == 0u64;
     }
 
-    var items: []T = raw self->data[0u64..self->capacity];
-    items[self->length] = value;
-    self->length = self->length + 1u64;
-    return Ok<PushReceipt, PushFailure<T> >(PushReceipt {});
-}
+    fn capacity(self: view DynArray<T>): u64 {
+        return self.capacity;
+    }
 
-/// Appends and grows into new storage when the current capacity is full.
-pub fn pushOrGrown<T>(var self: lend DynArray<T>, value: T,
-                      allocator: dyn Allocator): Result<PushReceipt, PushFailure<T> > {
-    if (self->length < self->capacity and not (self->data is null)) {
+    /// Appends without allocating. A full array returns ownership of `value`.
+    fn push(var self: lend DynArray<T>, value: T): Result<PushReceipt, PushFailure<T> > {
+        if (self->length == self->capacity or self->data is null) {
+            return Err<PushReceipt, PushFailure<T> >(
+                PushFailure<T> { value: value, reason: PushError.CapacityFull });
+        }
+
         var items: []T = raw self->data[0u64..self->capacity];
         items[self->length] = value;
         self->length = self->length + 1u64;
         return Ok<PushReceipt, PushFailure<T> >(PushReceipt {});
     }
-    if (self->length != self->capacity) {
-        return Err<PushReceipt, PushFailure<T> >(
-            PushFailure<T> { value: value, reason: PushError.CapacityOverflow });
-    }
 
-    let max = 18446744073709551615u64;
-    if (self->capacity == max) {
-        return Err<PushReceipt, PushFailure<T> >(
-            PushFailure<T> { value: value, reason: PushError.CapacityOverflow });
-    }
-
-    let elementSize = @sizeOf(T);
-    if (elementSize == 0u64) {
-        return Err<PushReceipt, PushFailure<T> >(
-            PushFailure<T> { value: value, reason: PushError.CapacityOverflow });
-    }
-
-    var newCapacity = 8u64;
-    if (self->capacity != 0u64) {
-        if (self->capacity > max / 2u64) {
-            newCapacity = max;
-        } else {
-            newCapacity = self->capacity * 2u64;
+    /// Appends and grows into new storage when the current capacity is full.
+    fn pushOrGrown(var self: lend DynArray<T>, value: T,
+                   allocator: dyn Allocator): Result<PushReceipt, PushFailure<T> > {
+        if (self->length < self->capacity and not (self->data is null)) {
+            var items: []T = raw self->data[0u64..self->capacity];
+            items[self->length] = value;
+            self->length = self->length + 1u64;
+            return Ok<PushReceipt, PushFailure<T> >(PushReceipt {});
         }
-    }
-    if (newCapacity <= self->length or newCapacity > max / elementSize) {
-        return Err<PushReceipt, PushFailure<T> >(
-            PushFailure<T> { value: value, reason: PushError.CapacityOverflow });
-    }
-
-    let bytes = newCapacity * elementSize;
-    let alignment = @alignOf(DynArraySlot<T>) as u64;
-    let memory = allocate(allocator, bytes, alignment);
-    if (memory is null) {
-        return Err<PushReceipt, PushFailure<T> >(
-            PushFailure<T> { value: value, reason: PushError.AllocationFailure });
-    }
-
-    let newData: ?*T = memory as ?*T;
-    if (newData is null) {
-        deallocate(allocator, memory, bytes, alignment);
-        return Err<PushReceipt, PushFailure<T> >(
-            PushFailure<T> { value: value, reason: PushError.AllocationFailure });
-    }
-
-    var newItems: []T = raw newData[0u64..newCapacity];
-    let oldData = self->data;
-    if (not (oldData is null)) {
-        var oldItems: []T = raw oldData[0u64..self->length];
-        var index = 0u64;
-        for (index < self->length) {
-            newItems[index] = raw oldItems[index];
-            index = index + 1u64;
+        if (self->length != self->capacity) {
+            return Err<PushReceipt, PushFailure<T> >(
+                PushFailure<T> { value: value, reason: PushError.CapacityOverflow });
         }
-    }
-    newItems[self->length] = value;
 
-    if (not (oldData is null)) {
+        let max = 18446744073709551615u64;
+        if (self->capacity == max) {
+            return Err<PushReceipt, PushFailure<T> >(
+                PushFailure<T> { value: value, reason: PushError.CapacityOverflow });
+        }
+
+        let elementSize = @sizeOf(T);
+        if (elementSize == 0u64) {
+            return Err<PushReceipt, PushFailure<T> >(
+                PushFailure<T> { value: value, reason: PushError.CapacityOverflow });
+        }
+
+        var newCapacity = 8u64;
+        if (self->capacity != 0u64) {
+            if (self->capacity > max / 2u64) {
+                newCapacity = max;
+            } else {
+                newCapacity = self->capacity * 2u64;
+            }
+        }
+        if (newCapacity <= self->length or newCapacity > max / elementSize) {
+            return Err<PushReceipt, PushFailure<T> >(
+                PushFailure<T> { value: value, reason: PushError.CapacityOverflow });
+        }
+
+        let bytes = newCapacity * elementSize;
+        let alignment = @alignOf(DynArraySlot<T>) as u64;
+        let memory = allocate(allocator, bytes, alignment);
+        if (memory is null) {
+            return Err<PushReceipt, PushFailure<T> >(
+                PushFailure<T> { value: value, reason: PushError.AllocationFailure });
+        }
+
+        let newData: ?*T = memory as ?*T;
+        if (newData is null) {
+            deallocate(allocator, memory, bytes, alignment);
+            return Err<PushReceipt, PushFailure<T> >(
+                PushFailure<T> { value: value, reason: PushError.AllocationFailure });
+        }
+
+        var newItems: []T = raw newData[0u64..newCapacity];
+        let oldData = self->data;
+        if (not (oldData is null)) {
+            var oldItems: []T = raw oldData[0u64..self->length];
+            var index = 0u64;
+            for (index < self->length) {
+                newItems[index] = raw oldItems[index];
+                index = index + 1u64;
+            }
+        }
+        newItems[self->length] = value;
+
+        if (not (oldData is null)) {
+            let oldBytes = self->capacity * elementSize;
+            deallocate(allocator, oldData as raw opaque, oldBytes, alignment);
+        }
+
+        self->data = newData;
+        self->capacity = newCapacity;
+        self->length = self->length + 1u64;
+        return Ok<PushReceipt, PushFailure<T> >(PushReceipt {});
+    }
+
+    /// Appends and requests same-base growth when the current capacity is full.
+    fn pushOrExtend(var self: lend DynArray<T>, value: T,
+                    allocator: dyn Allocator): Result<PushReceipt, PushFailure<T> > {
+        if (self->length < self->capacity and not (self->data is null)) {
+            var items: []T = raw self->data[0u64..self->capacity];
+            items[self->length] = value;
+            self->length = self->length + 1u64;
+            return Ok<PushReceipt, PushFailure<T> >(PushReceipt {});
+        }
+        if (self->length != self->capacity) {
+            return Err<PushReceipt, PushFailure<T> >(
+                PushFailure<T> { value: value, reason: PushError.CapacityOverflow });
+        }
+
+        let oldData = self->data;
+        if (oldData is null) {
+            return Err<PushReceipt, PushFailure<T> >(
+                PushFailure<T> { value: value, reason: PushError.InPlaceGrowthUnavailable });
+        }
+
+        let max = 18446744073709551615u64;
+        let elementSize = @sizeOf(T);
+        if (self->capacity == max or elementSize == 0u64) {
+            return Err<PushReceipt, PushFailure<T> >(
+                PushFailure<T> { value: value, reason: PushError.CapacityOverflow });
+        }
+
+        var newCapacity = 8u64;
+        if (self->capacity != 0u64) {
+            if (self->capacity > max / 2u64) {
+                newCapacity = max;
+            } else {
+                newCapacity = self->capacity * 2u64;
+            }
+        }
+        if (newCapacity <= self->length or newCapacity > max / elementSize) {
+            return Err<PushReceipt, PushFailure<T> >(
+                PushFailure<T> { value: value, reason: PushError.CapacityOverflow });
+        }
+
         let oldBytes = self->capacity * elementSize;
-        deallocate(allocator, oldData as raw opaque, oldBytes, alignment);
-    }
+        let newBytes = newCapacity * elementSize;
+        let alignment = @alignOf(DynArraySlot<T>) as u64;
+        let oldPointer = raw oldData;
+        if (not tryExpand(allocator, oldPointer as raw opaque, oldBytes, alignment, newBytes)) {
+            return Err<PushReceipt, PushFailure<T> >(
+                PushFailure<T> { value: value, reason: PushError.InPlaceGrowthUnavailable });
+        }
 
-    self->data = newData;
-    self->capacity = newCapacity;
-    self->length = self->length + 1u64;
-    return Ok<PushReceipt, PushFailure<T> >(PushReceipt {});
-}
-
-/// Appends and requests same-base growth when the current capacity is full.
-pub fn pushOrExtend<T>(var self: lend DynArray<T>, value: T,
-                       allocator: dyn Allocator): Result<PushReceipt, PushFailure<T> > {
-    if (self->length < self->capacity and not (self->data is null)) {
-        var items: []T = raw self->data[0u64..self->capacity];
+        var items: []T = raw oldPointer[0u64..newCapacity];
         items[self->length] = value;
+        self->capacity = newCapacity;
         self->length = self->length + 1u64;
         return Ok<PushReceipt, PushFailure<T> >(PushReceipt {});
     }
-    if (self->length != self->capacity) {
-        return Err<PushReceipt, PushFailure<T> >(
-            PushFailure<T> { value: value, reason: PushError.CapacityOverflow });
-    }
 
-    let oldData = self->data;
-    if (oldData is null) {
-        return Err<PushReceipt, PushFailure<T> >(
-            PushFailure<T> { value: value, reason: PushError.InPlaceGrowthUnavailable });
-    }
-
-    let max = 18446744073709551615u64;
-    let elementSize = @sizeOf(T);
-    if (self->capacity == max or elementSize == 0u64) {
-        return Err<PushReceipt, PushFailure<T> >(
-            PushFailure<T> { value: value, reason: PushError.CapacityOverflow });
-    }
-
-    var newCapacity = 8u64;
-    if (self->capacity != 0u64) {
-        if (self->capacity > max / 2u64) {
-            newCapacity = max;
-        } else {
-            newCapacity = self->capacity * 2u64;
+    /// Returns a read-only view of the indexed element, or null when out of range.
+    fn get(self: view DynArray<T>, index: u64): ?view T {
+        if (index >= self.length or self.data is null) {
+            return null;
         }
-    }
-    if (newCapacity <= self->length or newCapacity > max / elementSize) {
-        return Err<PushReceipt, PushFailure<T> >(
-            PushFailure<T> { value: value, reason: PushError.CapacityOverflow });
+        var items: []T = raw self.data[0u64..self.length];
+        return raw items[index];
     }
 
-    let oldBytes = self->capacity * elementSize;
-    let newBytes = newCapacity * elementSize;
-    let alignment = @alignOf(DynArraySlot<T>) as u64;
-    let oldPointer = raw oldData;
-    if (not tryExpand(allocator, oldPointer as raw opaque, oldBytes, alignment, newBytes)) {
-        return Err<PushReceipt, PushFailure<T> >(
-            PushFailure<T> { value: value, reason: PushError.InPlaceGrowthUnavailable });
-    }
-
-    var items: []T = raw oldPointer[0u64..newCapacity];
-    items[self->length] = value;
-    self->capacity = newCapacity;
-    self->length = self->length + 1u64;
-    return Ok<PushReceipt, PushFailure<T> >(PushReceipt {});
-}
-
-/// Returns a read-only view of the indexed element, or null when out of range.
-pub fn get<T>(self: view DynArray<T>, index: u64): ?view T {
-    if (index >= self.length or self.data is null) {
-        return null;
-    }
-    var items: []T = raw self.data[0u64..self.length];
-    return raw items[index];
-}
-
-/// Returns mutable access to the indexed element, or null when out of range.
-pub fn getMut<T>(var self: lend DynArray<T>, index: u64): ?lend T {
-    if (index >= self->length or self->data is null) {
-        return null;
-    }
-    var items: []T = raw self->data[0u64..self->length];
-    var current = 0u64;
-    for (item in lend items) {
-        if (current == index) {
-            return item;
+    /// Returns mutable access to the indexed element, or null when out of range.
+    fn getMut(var self: lend DynArray<T>, index: u64): ?lend T {
+        if (index >= self->length or self->data is null) {
+            return null;
         }
-        current = current + 1u64;
-    }
-    return null;
-}
-
-/// Removes and transfers an element, shifting later elements to preserve order.
-pub fn remove<T>(var self: lend DynArray<T>, index: u64): ?T {
-    if (index >= self->length or self->data is null) {
+        var items: []T = raw self->data[0u64..self->length];
+        var current = 0u64;
+        for (item in lend items) {
+            if (current == index) {
+                return item;
+            }
+            current = current + 1u64;
+        }
         return null;
     }
 
-    var items: []T = raw self->data[0u64..self->length];
-    let removed = items[index];
-    var next = index + 1u64;
-    for (next < self->length) {
-        items[next - 1u64] = raw items[next];
-        next = next + 1u64;
+    /// Removes and transfers an element, shifting later elements to preserve order.
+    fn remove(var self: lend DynArray<T>, index: u64): ?T {
+        if (index >= self->length or self->data is null) {
+            return null;
+        }
+
+        var items: []T = raw self->data[0u64..self->length];
+        let removed = items[index];
+        var next = index + 1u64;
+        for (next < self->length) {
+            items[next - 1u64] = raw items[next];
+            next = next + 1u64;
+        }
+        self->length = self->length - 1u64;
+        return removed;
     }
-    self->length = self->length - 1u64;
-    return removed;
 }
 
 /// Cleans live elements and clears logical length without releasing storage.

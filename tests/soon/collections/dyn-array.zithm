@@ -72,19 +72,38 @@ fn full_push_returns_value_without_implicit_growth() {
     let allocator = CountingAllocator { counts: counts };
     var values: da.DynArray<i32> = da.DynArray<i32> {};
 
-    @assert(da.init<i32>(lend values, allocator, 1u64));
-    let inserted = da.push<i32>(lend values, 17);
+    @assert(values.init(allocator, 1u64));
+    let inserted = values.push(17);
     @assert(isOk(inserted));
 
-    let rejected = da.push<i32>(lend values, 29);
+    let rejected = values.push(29);
     @assert(isErr(rejected));
     let failure = unwrapErr(rejected);
     @assert(failure.value == 29);
     @assert(failure.reason == da.PushError.CapacityFull);
-    @assert(da.len<i32>(view values) == 1u64);
-    @assert(da.capacity<i32>(view values) == 1u64);
+    @assert(values.len() == 1u64);
+    @assert(values.capacity() == 1u64);
     @assert((*counts.allocs) == 1u64);
     @assert((*counts.frees) == 0u64);
+}
+
+#[test]
+fn is_empty_is_a_borrowed_trait_method() {
+    let counts = AllocationCounts {
+        allocs: newCounter(), frees: newCounter(), failNext: newCounter(),
+        expands: newCounter(), allowExpand: newCounter()
+    };
+    let allocator = CountingAllocator { counts: counts };
+    var values: da.DynArray<i32> = da.DynArray<i32> {};
+
+    @assert(values.isEmpty());
+    @assert(values.init(allocator, 1u64));
+    @assert(isOk(values.push(17)));
+    @assert(not values.isEmpty());
+
+    let removed = values.remove(0u64);
+    @assert(not (removed is null));
+    @assert(values.isEmpty());
 }
 
 #[test]
@@ -96,14 +115,14 @@ fn get_returns_an_optional_read_only_view() {
     let allocator = CountingAllocator { counts: counts };
     var values: da.DynArray<i32> = da.DynArray<i32> {};
 
-    @assert(da.init<i32>(lend values, allocator, 1u64));
-    let inserted = da.push<i32>(lend values, 17);
+    @assert(values.init(allocator, 1u64));
+    let inserted = values.push(17);
     @assert(isOk(inserted));
 
-    let first: ?view i32 = da.get<i32>(view values, 0u64);
+    let first: ?view i32 = values.get(0u64);
     @assert(not (first is null));
     @assert(raw first == 17);
-    @assert(da.get<i32>(view values, 1u64) is null);
+    @assert(values.get(1u64) is null);
 }
 
 #[test]
@@ -115,16 +134,16 @@ fn get_mut_returns_a_writable_alias() {
     let allocator = CountingAllocator { counts: counts };
     var values: da.DynArray<i32> = da.DynArray<i32> {};
 
-    @assert(da.init<i32>(lend values, allocator, 1u64));
-    @assert(isOk(da.push<i32>(lend values, 17)));
+    @assert(values.init(allocator, 1u64));
+    @assert(isOk(values.push(17)));
 
-    let writable: ?lend i32 = da.getMut<i32>(lend values, 0u64);
+    let writable: ?lend i32 = values.getMut(0u64);
     @assert(not (writable is null));
     raw writable = 23;
-    let changed = da.get<i32>(view values, 0u64);
+    let changed = values.get(0u64);
     @assert(not (changed is null));
     @assert(raw changed == 23);
-    @assert(da.getMut<i32>(lend values, 1u64) is null);
+    @assert(values.getMut(1u64) is null);
 }
 
 #[test]
@@ -136,15 +155,15 @@ fn push_or_grown_moves_live_values_into_new_capacity() {
     let allocator = CountingAllocator { counts: counts };
     var values: da.DynArray<i32> = da.DynArray<i32> {};
 
-    @assert(da.init<i32>(lend values, allocator, 1u64));
-    @assert(isOk(da.push<i32>(lend values, 17)));
+    @assert(values.init(allocator, 1u64));
+    @assert(isOk(values.push(17)));
 
-    let grown = da.pushOrGrown<i32>(lend values, 29, allocator);
+    let grown = values.pushOrGrown(29, allocator);
     @assert(isOk(grown));
-    @assert(da.len<i32>(view values) == 2u64);
-    @assert(da.capacity<i32>(view values) > 1u64);
-    let first = da.get<i32>(view values, 0u64);
-    let second = da.get<i32>(view values, 1u64);
+    @assert(values.len() == 2u64);
+    @assert(values.capacity() > 1u64);
+    let first = values.get(0u64);
+    let second = values.get(1u64);
     @assert(not (first is null));
     @assert(not (second is null));
     @assert(raw first == 17);
@@ -162,18 +181,18 @@ fn push_or_grown_allocation_failure_preserves_live_values() {
     let allocator = CountingAllocator { counts: counts };
     var values: da.DynArray<i32> = da.DynArray<i32> {};
 
-    @assert(da.init<i32>(lend values, allocator, 1u64));
-    @assert(isOk(da.push<i32>(lend values, 17)));
+    @assert(values.init(allocator, 1u64));
+    @assert(isOk(values.push(17)));
     (*counts.failNext) = 1u64;
 
-    let grown = da.pushOrGrown<i32>(lend values, 29, allocator);
+    let grown = values.pushOrGrown(29, allocator);
     @assert(isErr(grown));
     let failure = unwrapErr(grown);
     @assert(failure.value == 29);
     @assert(failure.reason == da.PushError.AllocationFailure);
-    @assert(da.len<i32>(view values) == 1u64);
-    @assert(da.capacity<i32>(view values) == 1u64);
-    let first = da.get<i32>(view values, 0u64);
+    @assert(values.len() == 1u64);
+    @assert(values.capacity() == 1u64);
+    let first = values.get(0u64);
     @assert(not (first is null));
     @assert(raw first == 17);
     @assert((*counts.allocs) == 2u64);
@@ -190,9 +209,8 @@ fn failed_push_results_transfer_in_place_values_to_caller() {
     let capacityFailureCalls = newCounter();
     var empty: da.DynArray<CleanProbe> = da.DynArray<CleanProbe> {};
 
-    @assert(da.init<CleanProbe>(lend empty, allocator, 0u64));
-    let capacityFailure = da.push<CleanProbe>(
-        lend empty, CleanProbe { cleanCalls: capacityFailureCalls });
+    @assert(empty.init(allocator, 0u64));
+    let capacityFailure = empty.push(CleanProbe { cleanCalls: capacityFailureCalls });
     @assert(isErr(capacityFailure));
     let capacityOwner = unwrapErr(capacityFailure);
     @assert(capacityOwner.reason == da.PushError.CapacityFull);
@@ -205,13 +223,11 @@ fn failed_push_results_transfer_in_place_values_to_caller() {
     let storedValueCalls = newCounter();
     let allocationFailureCalls = newCounter();
     var values: da.DynArray<CleanProbe> = da.DynArray<CleanProbe> {};
-    @assert(da.init<CleanProbe>(lend values, allocator, 1u64));
-    @assert(isOk(da.push<CleanProbe>(
-        lend values, CleanProbe { cleanCalls: storedValueCalls })));
+    @assert(values.init(allocator, 1u64));
+    @assert(isOk(values.push(CleanProbe { cleanCalls: storedValueCalls })));
     (*counts.failNext) = 1u64;
 
-    let allocationFailure = da.pushOrGrown<CleanProbe>(
-        lend values, CleanProbe { cleanCalls: allocationFailureCalls }, allocator);
+    let allocationFailure = values.pushOrGrown(CleanProbe { cleanCalls: allocationFailureCalls }, allocator);
     @assert(isErr(allocationFailure));
     let allocationOwner = unwrapErr(allocationFailure);
     @assert(allocationOwner.reason == da.PushError.AllocationFailure);
@@ -236,15 +252,15 @@ fn push_or_extend_keeps_existing_storage_when_allocator_expands() {
     let allocator = CountingAllocator { counts: counts };
     var values: da.DynArray<i32> = da.DynArray<i32> {};
 
-    @assert(da.init<i32>(lend values, allocator, 1u64));
-    @assert(isOk(da.push<i32>(lend values, 17)));
+    @assert(values.init(allocator, 1u64));
+    @assert(isOk(values.push(17)));
 
-    let extended = da.pushOrExtend<i32>(lend values, 29, allocator);
+    let extended = values.pushOrExtend(29, allocator);
     @assert(isOk(extended));
-    @assert(da.len<i32>(view values) == 2u64);
-    @assert(da.capacity<i32>(view values) > 1u64);
-    let first = da.get<i32>(view values, 0u64);
-    let second = da.get<i32>(view values, 1u64);
+    @assert(values.len() == 2u64);
+    @assert(values.capacity() > 1u64);
+    let first = values.get(0u64);
+    let second = values.get(1u64);
     @assert(not (first is null));
     @assert(not (second is null));
     @assert(raw first == 17);
@@ -263,17 +279,17 @@ fn push_or_extend_failure_preserves_values_and_capacity() {
     let allocator = CountingAllocator { counts: counts };
     var values: da.DynArray<i32> = da.DynArray<i32> {};
 
-    @assert(da.init<i32>(lend values, allocator, 1u64));
-    @assert(isOk(da.push<i32>(lend values, 17)));
+    @assert(values.init(allocator, 1u64));
+    @assert(isOk(values.push(17)));
 
-    let extended = da.pushOrExtend<i32>(lend values, 29, allocator);
+    let extended = values.pushOrExtend(29, allocator);
     @assert(isErr(extended));
     let failure = unwrapErr(extended);
     @assert(failure.value == 29);
     @assert(failure.reason == da.PushError.InPlaceGrowthUnavailable);
-    @assert(da.len<i32>(view values) == 1u64);
-    @assert(da.capacity<i32>(view values) == 1u64);
-    let first = da.get<i32>(view values, 0u64);
+    @assert(values.len() == 1u64);
+    @assert(values.capacity() == 1u64);
+    let first = values.get(0u64);
     @assert(not (first is null));
     @assert(raw first == 17);
     @assert((*counts.allocs) == 1u64);
@@ -291,27 +307,24 @@ fn remove_transfers_and_deinit_cleans_only_live_values() {
     let cleanCalls = newCounter();
     var values: da.DynArray<CleanProbe> = da.DynArray<CleanProbe> {};
 
-    @assert(da.init<CleanProbe>(lend values, allocator, 2u64));
-    @assert(isOk(da.push<CleanProbe>(
-        lend values, CleanProbe { cleanCalls: cleanCalls })));
-    @assert(isOk(da.push<CleanProbe>(
-        lend values, CleanProbe { cleanCalls: cleanCalls })));
+    @assert(values.init(allocator, 2u64));
+    @assert(isOk(values.push(CleanProbe { cleanCalls: cleanCalls })));
+    @assert(isOk(values.push(CleanProbe { cleanCalls: cleanCalls })));
 
-    let removed = da.remove<CleanProbe>(lend values, 0u64);
+    let removed = values.remove(0u64);
     @assert(not (removed is null));
-    @assert(da.len<CleanProbe>(view values) == 1u64);
+    @assert(values.len() == 1u64);
     var transferred: CleanProbe = raw removed;
     transferred.clean();
     @assert((*cleanCalls) == 1u64);
 
     da.deinit<CleanProbe>(lend values);
     @assert((*cleanCalls) == 2u64);
-    @assert(da.len<CleanProbe>(view values) == 0u64);
-    @assert(da.capacity<CleanProbe>(view values) == 2u64);
+    @assert(values.len() == 0u64);
+    @assert(values.capacity() == 2u64);
     @assert((*counts.frees) == 0u64);
 
-    @assert(isOk(da.push<CleanProbe>(
-        lend values, CleanProbe { cleanCalls: cleanCalls })));
+    @assert(isOk(values.push(CleanProbe { cleanCalls: cleanCalls })));
     da.deinit<CleanProbe>(lend values);
     @assert((*cleanCalls) == 3u64);
     @assert((*counts.allocs) == 1u64);

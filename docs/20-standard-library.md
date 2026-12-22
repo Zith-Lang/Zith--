@@ -276,29 +276,48 @@ segment.
 #### `soon/collections/dyn_array` (DynArray)
 
 ```zith
-pub fn init<T>(var self: lend DynArray<T>, allocator: dyn Allocator,
-               initialCapacity: u64): bool;
-pub fn push<T>(var self: lend DynArray<T>, value: T): Result<PushReceipt, PushFailure<T>>;
-pub fn pushOrGrown<T>(var self: lend DynArray<T>, value: T,
-                      allocator: dyn Allocator): Result<PushReceipt, PushFailure<T>>;
-pub fn pushOrExtend<T>(var self: lend DynArray<T>, value: T,
-                       allocator: dyn Allocator): Result<PushReceipt, PushFailure<T>>;
-pub fn get<T>(self: view DynArray<T>, index: u64): ?view T;
-pub fn getMut<T>(var self: lend DynArray<T>, index: u64): ?lend T;
-pub fn remove<T>(var self: lend DynArray<T>, index: u64): ?T;
+pub trait DynamicArray<T> {
+    fn init(var self: lend Self, allocator: dyn Allocator, initialCapacity: u64): bool;
+    fn len(self: view Self): u64;
+    fn isEmpty(self: view Self): bool;
+    fn capacity(self: view Self): u64;
+    fn push(var self: lend Self, value: T): Result<PushReceipt, PushFailure<T>>;
+    fn pushOrGrown(var self: lend Self, value: T,
+                   allocator: dyn Allocator): Result<PushReceipt, PushFailure<T>>;
+    fn pushOrExtend(var self: lend Self, value: T,
+                    allocator: dyn Allocator): Result<PushReceipt, PushFailure<T>>;
+    fn get(self: view Self, index: u64): ?view T;
+    fn getMut(var self: lend Self, index: u64): ?lend T;
+    fn remove(var self: lend Self, index: u64): ?T;
+}
+
 pub fn deinit<T: InPlace>(var self: lend DynArray<T>);
 ```
 
+`DynArray<T>` implements `DynamicArray<T>`, so its operations use receiver
+syntax:
+
+```zith
+values.init(allocator, 4u64);
+values.isEmpty();
+values.push(value);
+values.get(0u64);
+```
+
 The generic `DynArray<T>` stores no allocator. `init` receives an allocator
-and explicit initial capacity. `push` does not allocate and returns the value
-when capacity is full. `pushOrGrown(allocator)` allocates new storage and moves
-the live elements. `pushOrExtend(allocator)` requests in-place growth.
-`get` returns a read-only view, `getMut` returns mutable access, and `remove`
-transfers the removed value. `deinit` cleans live values and clears the
-logical length without releasing backing storage. The allocator remains
-responsible for releasing that storage. The API is covered by
-`tests/soon/collections/` and the registered `test-soon-modules` harness.
-`examples/dyn-array.zithm` and `test-codegen` cover imported generic use.
+and explicit initial capacity. The trait exposes receiver methods for length,
+emptiness, capacity, insertion, growth, access, and removal. The emptiness
+query is named `isEmpty()` and returns true when the logical length is zero;
+there is deliberately no `empty()` alias. `push` does not allocate and returns
+the value when capacity is full. `pushOrGrown(allocator)` allocates new storage
+and moves the live elements. `pushOrExtend(allocator)` requests in-place
+growth. `get` returns a read-only view, `getMut` returns mutable access, and
+`remove` transfers the removed value. The constrained `deinit<T: InPlace>` free
+function cleans live values and clears the logical length without releasing
+backing storage. The allocator remains responsible for releasing that storage.
+The API is covered by `tests/soon/collections/` and the registered
+`test-soon-modules` harness. `examples/dyn-array.zithm` and `test-codegen`
+cover imported generic use.
 
 #### `soon/collections/hash_map_u64` (concrete)
 

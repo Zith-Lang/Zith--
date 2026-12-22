@@ -1430,11 +1430,10 @@ static void test_imported_generic_hashmap_runtime() {
     CHECK_EQ(r.exitCode, 0, "explicit init/put/grow/contains/get/len round-trip on HashMap");
 }
 
-// Exercises the imported generic `DynArray<T>` from the standard library
+// Exercises the imported generic `DynArray<T>` and its trait methods
 // end-to-end. `DynArray` shares the ADR 0020 path with `HashMap`, so this
-// guards the second imported-generic consumer against regressions: growth via
-// `reserve`/`push`, element access through `get`, removal through `remove`/
-// `pop`, and `destroy` returning the array to an empty state.
+// guards the second imported-generic consumer against regressions in
+// initialization, growth, access, and transfer-removal.
 static void test_imported_generic_dynarray_runtime() {
     CodegenTest t;
     auto r = t.run("codegen-generic-dynarray.zithm",
@@ -1444,22 +1443,23 @@ static void test_imported_generic_dynarray_runtime() {
                    "fn main(): i32 {\n"
                    "    let heap = HeapAllocator {};\n"
                    "    var values: da.DynArray<i32> = da.DynArray<i32> {};\n"
-                   "    if not (da.init<i32>(lend values, heap, 2u64)) { return 1; }\n"
-                   "    if not (isOk(da.push<i32>(lend values, 10))) { return 2; }\n"
-                   "    if not (isOk(da.push<i32>(lend values, 20))) { return 3; }\n"
-                   "    if (isOk(da.push<i32>(lend values, 30))) { return 4; }\n"
-                   "    if not (isOk(da.pushOrGrown<i32>(lend values, 30, heap))) { return 5; }\n"
-                   "    let middle = da.get<i32>(view values, 1u64);\n"
+                   "    if not (values.init(heap, 2u64)) { return 1; }\n"
+                   "    if not values.isEmpty() { return 10; }\n"
+                   "    if not (isOk(values.push(10))) { return 2; }\n"
+                   "    if not (isOk(values.push(20))) { return 3; }\n"
+                   "    if (isOk(values.push(30))) { return 4; }\n"
+                   "    if not (isOk(values.pushOrGrown(30, heap))) { return 5; }\n"
+                   "    let middle = values.get(1u64);\n"
                    "    if (middle is null or raw middle != 20) { return 6; }\n"
-                   "    let removed = da.remove<i32>(lend values, 1u64);\n"
+                   "    let removed = values.remove(1u64);\n"
                    "    if (removed is null or raw removed != 20) { return 7; }\n"
-                   "    let shifted = da.get<i32>(view values, 1u64);\n"
+                   "    let shifted = values.get(1u64);\n"
                    "    if (shifted is null or raw shifted != 30) { return 8; }\n"
-                   "    if (da.len<i32>(view values) != 2u64) { return 9; }\n"
+                   "    if (values.len() != 2u64) { return 9; }\n"
                    "    return 0;\n"
                    "}\n");
     CHECK(r.ok, "imported generic DynArray<i32> compiles, links, and executes");
-    CHECK_EQ(r.exitCode, 0, "init/push/grow/get/remove/len round-trip on DynArray");
+    CHECK_EQ(r.exitCode, 0, "trait-based init/push/grow/get/remove/len round-trip on DynArray");
 }
 
 // Exercises the imported generic `Result<T, E>` helpers from the standard

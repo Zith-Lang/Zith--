@@ -33,39 +33,42 @@ fn main(): i32 {
     var allocator = unwrap(created);
     var values: da.DynArray<i32> = da.DynArray<i32> {};
 
-    if (not da.init<i32>(lend values, allocator, 2u64)) {
+    if (not values.init(allocator, 2u64)) {
         return 2;
     }
-    if (not isOk(da.push<i32>(lend values, 10))) {
+    if (not isOk(values.push(10))) {
         return 3;
     }
-    if (not isOk(da.push<i32>(lend values, 20))) {
+    if (not isOk(values.push(20))) {
         return 4;
     }
-    if (not isOk(da.pushOrGrown<i32>(lend values, 30, allocator))) {
+    if (not isOk(values.pushOrGrown(30, allocator))) {
         return 5;
     }
 
-    let middle: ?view i32 = da.get<i32>(view values, 1u64);
+    let middle: ?view i32 = values.get(1u64);
     if (middle is null or raw middle != 20) {
         return 6;
     }
-    let removed = da.remove<i32>(lend values, 1u64);
+    let removed = values.remove(1u64);
     if (removed is null or raw removed != 20) {
         return 7;
     }
-    let shifted: ?view i32 = da.get<i32>(view values, 1u64);
+    let shifted: ?view i32 = values.get(1u64);
     if (shifted is null or raw shifted != 30) {
         return 8;
     }
-    let last = da.remove<i32>(lend values, 1u64);
+    let last = values.remove(1u64);
     if (last is null or raw last != 30) {
         return 9;
     }
-    if (da.len<i32>(view values) != 1u64) {
+    if (values.len() != 1u64) {
         return 10;
     }
 
+    if (values.isEmpty()) {
+        return 11;
+    }
     da.deinit<i32>(lend values);
     if (not arenaApi.delete(lend allocator)) {
         return 11;

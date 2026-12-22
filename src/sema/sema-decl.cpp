@@ -820,6 +820,18 @@ void PerModuleSema::checkImplementBlocks() {
         }
         return true;
     };
+    const auto lowerTraitArguments = [&](const std::vector<frontend::TypeExprId> &arguments,
+                                         uint32_t owner_decl_id) {
+        std::vector<TypeId> lowered;
+        lowered.reserve(arguments.size());
+        const uint32_t previous_decl_id = currentDeclId_;
+        if (owner_decl_id != 0U && owner_decl_id <= snapshot.declarations().size())
+            currentDeclId_ = owner_decl_id;
+        for (const auto argument : arguments)
+            lowered.push_back(lowerTypeExpr(argument));
+        currentDeclId_ = previous_decl_id;
+        return lowered;
+    };
 
     for (const auto &record : snapshot.implementRecords()) {
         const frontend::Declaration *trait = nullptr;
@@ -840,10 +852,11 @@ void PerModuleSema::checkImplementBlocks() {
             continue;
         }
 
-        std::vector<TypeId> trait_arguments;
-        trait_arguments.reserve(record.traitArguments.size());
-        for (const auto argument : record.traitArguments)
-            trait_arguments.push_back(lowerTypeExpr(argument));
+        // A forwarded trait argument such as `Owner<T> as Trait<T>` must
+        // resolve T in the owner's generic scope, not whichever declaration
+        // happened to be lowered immediately before implementation checks.
+        const std::vector<TypeId> trait_arguments =
+            lowerTraitArguments(record.traitArguments, record.ownerDeclaration.value);
 
         auto found = std::find_if(groups.begin(), groups.end(), [&](const ImplGroup &candidate) {
             return candidate.ownerName == record.owner && candidate.trait == trait &&
@@ -869,10 +882,19 @@ void PerModuleSema::checkImplementBlocks() {
     for (const auto &decl : snapshot.declarations()) {
         if (decl.kind != frontend::DeclKind::Function || decl.traitName.empty())
             continue;
-        std::vector<TypeId> method_trait_arguments;
-        method_trait_arguments.reserve(decl.traitApplicationArguments.size());
-        for (const auto argument : decl.traitApplicationArguments)
-            method_trait_arguments.push_back(lowerTypeExpr(argument));
+        uint32_t owner_decl_id = 0U;
+        for (const auto &candidate : snapshot.declarations()) {
+            if (candidate.name == decl.ownerName && !candidate.genericParams.empty() &&
+                (candidate.kind == frontend::DeclKind::Struct ||
+                 candidate.kind == frontend::DeclKind::Enum ||
+                 candidate.kind == frontend::DeclKind::Union ||
+                 candidate.kind == frontend::DeclKind::TypeAlias)) {
+                owner_decl_id = candidate.id.value;
+                break;
+            }
+        }
+        const std::vector<TypeId> method_trait_arguments =
+            lowerTraitArguments(decl.traitApplicationArguments, owner_decl_id);
         for (auto &group : groups) {
             if (group.trait == nullptr || decl.ownerName != group.ownerName ||
                 decl.traitName != group.trait->name ||

@@ -140,6 +140,21 @@ void test_generic_trait_argument_substitutes_requirement() {
           "substituted generic trait requirement does not report E2022");
 }
 
+void test_generic_trait_argument_forwarded_from_owner() {
+    SessionRunner t("generic-trait-forwarded-argument");
+    auto r = t.run("trait Accepts<T> {\n"
+                   "    fn accepts(self: view Self, value: T): bool\n"
+                   "}\n"
+                   "struct Box<T> { value: T }\n"
+                   "implement Box<T> as Accepts<T> {\n"
+                   "    fn accepts(self: view Box<T>, value: T): bool { return true; }\n"
+                   "}\n"
+                   "fn main(): i32 { return 0; }\n");
+    CHECK(r.ok, "a generic owner can forward its parameter to a generic trait");
+    CHECK(!r.hasErrorCode(diagnostics::err::TraitMethodSignatureMismatch),
+          "forwarded generic trait parameters match implementation signatures");
+}
+
 void test_distinct_generic_trait_applications() {
     SessionRunner t("distinct-generic-traits");
     auto r = t.run("trait Convert<T> {\n"
@@ -488,6 +503,7 @@ void test_trait_conformance() {
     test_default_method_available();
     test_self_substitution();
     test_generic_trait_argument_substitutes_requirement();
+    test_generic_trait_argument_forwarded_from_owner();
     test_distinct_generic_trait_applications();
     test_duplicate_generic_trait_application();
     test_generic_trait_view_receiver_conformance();

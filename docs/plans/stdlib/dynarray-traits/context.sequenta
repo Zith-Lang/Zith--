@@ -1,0 +1,38 @@
+[1]
+task: dynarray-traits::api
+status: done
+desc: Replace DynArray's operational free functions with borrowed static trait methods, including the explicitly named isEmpty query.
+impl:
+  - Add the regression first and prove that repeated values.isEmpty() calls use the same borrowed concrete receiver before and after mutation.
+  - Define DynamicArray<T> with init, len, isEmpty, capacity, push, pushOrGrown, pushOrExtend, get, getMut, and remove.
+  - Implement the trait for DynArray<T> using the existing view/lend receivers and move existing bodies without changing storage or ownership semantics.
+  - Resolve trait application arguments such as DynArray<T> as DynamicArray<T> in the generic owner's declaration context.
+  - Add a C++ conformance regression for forwarding an owner's type parameter to a generic trait.
+  - Delete legacy operational free functions and migrate all test/example callers to receiver syntax.
+  - Keep deinit<T: InPlace> as a free lifecycle operation; do not impose InPlace on ordinary DynArray operations.
+  - Keep the public test seam at tests/soon/collections/dyn-array.zithm and the runnable example at examples/dyn-array.zithm.
+tests:
+  | id | dado | quando | então |
+  | DYN-API-01 | a fresh DynArray, a successful push, and removal of its only value | call isEmpty repeatedly on the same receiver | results are true, false, true and the receiver remains usable |
+  | DYN-API-02 | existing capacity, allocation, and in-place growth cases | call operations through DynamicArray methods | all existing failure payload, capacity, value, and allocation-counter assertions remain true |
+  | DYN-API-03 | a generic owner implementing a generic trait with its own T | run test-trait-conformance | forwarded trait arguments match the implementation signature |
+  | DYN-API-04 | an imported DynArray<i32> in the example and test-codegen fixture | initialize, mutate, inspect, remove, and deinitialize | receiver calls compile and the example exits zero |
+
+[2]
+task: dynarray-traits::verification
+status: done
+desc: Verify the trait-based DynArray interface through focused and registered corpus runs and review the scoped diff.
+impl:
+  - Run the collections::dyn-array:: filter with --include stdlib and --no-cache.
+  - Build and run test-trait-conformance and test-codegen in the existing build/ directory with at most four jobs.
+  - Build test-soon-modules incrementally in the existing build/ directory with at most four jobs.
+  - Run examples/dyn-array.zithm through zithc with the repository stdlib.
+  - Run CTest test-soon-modules and git diff --check.
+  - Preserve the pre-existing docs/research/amortized-resource-model.md and leave unrelated files unchanged.
+tests:
+  | id | dado | quando | então |
+  | DYN-VERIFY-01 | the DynArray API migration is complete | run the filtered DynArray corpus | all focused cases pass |
+  | DYN-VERIFY-02 | generic trait argument resolution changed | run test-trait-conformance | all conformance regressions pass |
+  | DYN-VERIFY-03 | imported trait method lowering changed | run test-codegen | imported DynArray fixture compiles, links, and exits zero |
+  | DYN-VERIFY-04 | the focused corpus passes | build and run test-soon-modules | registered soon-module verification passes |
+  | DYN-VERIFY-05 | verification commands finish | inspect status and diff check | only intended DynArray API, compiler, tests, docs, and Sequenta files are present |
