@@ -1,0 +1,3 @@
+# module: generic-instantiation-limit
+
+1. assert_boundary() -> verified_test

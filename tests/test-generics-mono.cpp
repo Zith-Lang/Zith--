@@ -199,20 +199,38 @@ void test_generic_optional_coercion_conflict_and_unexposed() {
           "the unexposed generic reports E3011");
 }
 
+std::string genericInstantiationSource(const size_t markerCount) {
+    std::string source;
+    source.reserve(markerCount * 64U);
+    for (size_t index = 0; index < markerCount; ++index) {
+        source += "struct Marker";
+        source += std::to_string(index);
+        source += " { value: i32 }\n";
+    }
+    source += "fn instantiate<T>() {}\n"
+              "fn main(): i32 {\n";
+    for (size_t index = 0; index < markerCount; ++index) {
+        source += "    instantiate<Marker";
+        source += std::to_string(index);
+        source += ">();\n";
+    }
+    source += "    return 0;\n"
+              "}\n";
+    return source;
+}
+
 void test_generic_explosion_limit() {
-    MonoTest t;
-    const std::string recursive = "struct Box<T> { value: T }\n"
-                                  "fn nest<T>(x: T): Box<T> { return Box<T>{ value: x }; }\n"
-                                  "fn main(): i32 {\n"
-                                  "    var x: i32 = 0;\n";
-    std::string body            = "    x = nest(x).value;\n";
-    for (size_t index = 0; index < 8U; ++index)
-        body += "    x = nest(x).value;\n";
-    body += "    return x;\n"
-            "}\n";
-    auto r = t.run(recursive + body);
-    CHECK(r.hasErrorCode(diagnostics::err::GenericExplosion) || r.ok,
-          "recursive generic instantiation either lowers or reports the explosion limit");
+    MonoTest belowLimit;
+    auto below_result = belowLimit.run(genericInstantiationSource(1024U));
+    CHECK(below_result.ok, "1024 distinct generic instances lower successfully");
+    CHECK(!below_result.hasErrorCode(diagnostics::err::GenericExplosion),
+          "the 1024th distinct generic instance stays within the limit");
+
+    MonoTest aboveLimit;
+    auto above_result = aboveLimit.run(genericInstantiationSource(1025U));
+    CHECK(!above_result.ok, "the 1025th distinct generic instance is rejected");
+    CHECK(above_result.hasErrorCode(diagnostics::err::GenericExplosion),
+          "the 1025th distinct generic instance reports E3012");
 }
 
 void test_imported_generic_struct_returned_by_value() {

@@ -1,0 +1,13 @@
+[1]
+task: generic-instantiation-limit::assert_boundary
+status: done
+desc: Exercise the distinct generic-instantiation capacity at 1024 and 1025 instances.
+impl:
+  - Replace the repeated recursive request with generated nominal marker types and explicit generic calls.
+  - Run independent compilations with 1024 and 1025 distinct type arguments.
+  - Require the 1024-instance compilation to succeed and the 1025-instance compilation to report GenericExplosion.
+  - Do not change the production limit or generic-instantiation implementation.
+tests:
+  | id | dado | quando | então |
+  | LIMIT-1 | 1024 unique marker types and one generic function | compile in test-generics-mono | succeeds without GenericExplosion |
+  | LIMIT-2 | 1025 unique marker types and one generic function | compile in a separate test-generics-mono session | terminates with GenericExplosion E3012 |
