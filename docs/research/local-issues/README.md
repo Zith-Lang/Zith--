@@ -1,0 +1,50 @@
+# Local Issue Specs: Generics, Traits, And Beta
+
+Date: 2026-12-24
+
+These files are local issue specifications derived from the focused
+generics-and-traits audit. They have not been published to an issue tracker.
+The beta roadmap is used to classify priority, not to claim that a release
+gate has passed.
+
+## Implemented Locally, Unpublished
+
+- [Assert the missing-bound diagnostic](missing-bound-diagnostic.md): Step 2
+  evidence, commit `f22f3331`.
+- [Test the generic-instantiation limit](generic-instantiation-limit.md):
+  Step 2 evidence, commit `31674489`.
+- [Verify stable `std/memory` allocation](stable-std-memory-make-release.md):
+  Step 4 runtime evidence, commit `5fbfc888`.
+
+These commits add focused local regression coverage. They do not complete the
+beta roadmap's Step 2 discrepancy review, Step 4 maturity gate, or Step 6
+release gate. No issue or label was published.
+
+## Needs Triage
+
+- [Resolve alias-qualified generic trait bounds](alias-qualified-trait-bounds.md):
+  Step 2 contract and candidate-scope decision.
+- [Document expected-result generic inference](expected-result-generic-inference.md):
+  Step 2 documentation reconciliation.
+- [Decide optional and slice blanket owners](optional-slice-blanket-owners.md):
+  Step 2 contract decision.
+- [Reconcile plain named-block exits](named-block-break-contract.md):
+  Step 2 public-claim decision.
+- [Confirm deferred named blocks remain post-beta](deferred-named-blocks-beta-scope.md):
+  Step 2 beta-scope decision.
+- [Decide observing pack-spread scope](observing-pack-spread.md):
+  Step 2 contract and beta-scope decision.
+- [Define dynamic trait requirement visibility](trait-dynamic-requirement-visibility.md):
+  Step 2 visibility decision.
+
+## Experiment Boundary
+
+[`stdlib/experiment`](stdlib-experiment-boundary.md) is intentionally separate
+from every issue above. Its sources, behavior fixtures, CMake registration,
+and Sequenta cards remain prototype work. They are not part of the stable
+`std/` API, the `soon/` promotion path, or the beta issue acceptance criteria.
+
+The original evidence and draft wording remain in
+[`generics-traits-beta-queries.md`](../generics-traits-beta-queries.md).
+These specs are an issue-oriented view of that research, not a replacement
+for its probes or audit findings.
