@@ -1,0 +1,11 @@
+[1]
+task: missing-bound::assert_primary
+status: done
+desc: Require the existing generic method visibility test to report E2006 first.
+impl:
+  - Keep the positive explicitly bounded generic method case unchanged.
+  - Assert that the unbounded method-use case reports diagnostics::err::NoMember as its first error.
+  - Do not alter compiler diagnostics or cascade behavior.
+tests:
+  | id | dado | quando | então |
+  | BOUND-1 | generic method call without a declared trait bound | run test-generic-constraints | first error is E2006 and the bounded positive case remains accepted |

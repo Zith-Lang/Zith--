@@ -146,6 +146,10 @@ void test_method_only_visible_with_bound() {
                    "    return log<Point>(p);\n"
                    "}\n");
     CHECK(!r.ok, "trait method is not visible without the bound");
+    CHECK(r.hasErrorCode(diagnostics::err::NoMember),
+          "missing trait bound reports E2006 for the unavailable method");
+    CHECK(!r.diags.empty() && r.diags.front().code == diagnostics::err::NoMember,
+          "E2006 remains the primary diagnostic for the unbounded method call");
 }
 
 void test_trait_and_interface_bound_declarations_type_check() {
