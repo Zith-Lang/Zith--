@@ -1615,6 +1615,31 @@ static void test_imported_memory_make_release_runtime() {
     CHECK_EQ(r.exitCode, 42, "make writes through the in-place constructor and release frees the block");
 }
 
+static void test_imported_stable_memory_make_release_runtime() {
+    CodegenTest t;
+    auto r = t.run("codegen-std-memory-make.zithm",
+                   "from std/memory\n"
+                   "struct Box { value: i32 = 0 }\n"
+                   "implement Box as InPlace {\n"
+                   "    fn inplace(var self, args: opaque): bool {\n"
+                   "        self->value = raw args as i32;\n"
+                   "        return true;\n"
+                   "    }\n"
+                   "    fn clean(var self) { self->value = 0; }\n"
+                   "}\n"
+                   "fn main(): i32 {\n"
+                   "    let b: ?*Box = make(HeapAllocator{}, 42 as opaque);\n"
+                   "    if (b is null) { return 1; }\n"
+                   "    let q = raw b;\n"
+                   "    let got = q->value;\n"
+                   "    release(HeapAllocator{}, q);\n"
+                   "    return got;\n"
+                   "}\n");
+    CHECK(r.ok, "stable std/memory make/release allocate, construct, clean, and free");
+    CHECK_EQ(r.exitCode, 42,
+             "stable std/memory make initializes the value before release frees the block");
+}
+
 // A tagged-union `is Member` test whose target is a qualified type from an
 // imported module (`lib.End`). The HIR lowerer must resolve the qualified name
 // through the import binding; a raw TypeTable lookup cannot, which previously
@@ -5564,6 +5589,8 @@ static void test_codegen() {
     test_imported_memory_new_delete_runtime();
     printf("Running test_imported_memory_make_release_runtime\n");
     test_imported_memory_make_release_runtime();
+    printf("Running test_imported_stable_memory_make_release_runtime\n");
+    test_imported_stable_memory_make_release_runtime();
     printf("Running test_imported_tagged_union_is_member_runtime\n");
     test_imported_tagged_union_is_member_runtime();
     printf("Running test_optional_aggregate_narrowing_runtime\n");

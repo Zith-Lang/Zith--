@@ -1,0 +1,12 @@
+[1]
+task: stable-memory-runtime::execute_stable_pair
+status: done
+desc: Verify free-function make and release at runtime through the stable std/memory facade.
+impl:
+  - Add a code-generation runtime test that imports std/memory and uses its documented make/release pair.
+  - Assert that the allocated Box contains the constructor-provided value and that release completes.
+  - Keep the existing soon/memory runtime test separate and unchanged.
+  - Do not read from or modify stdlib/experiment.
+tests:
+  | id | dado | quando | então |
+  | MEMORY-1 | Box implements InPlace and std/memory is imported | run test-codegen | make initializes the value, release runs, and the process exits with the expected value |
