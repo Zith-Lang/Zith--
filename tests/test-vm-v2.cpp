@@ -1492,6 +1492,16 @@ void test_vm_v2_slot_size_limit_for_memory_struct() {
     CHECK(!rejected.ok, "struct with a rounded size of 65536 bytes is rejected by VM lowering");
     CHECK(rejected.message == "unsupported slot size in v2 lowering",
           "oversized memory slot reports the slot size status message");
+
+    // A zero-sized memory slot is rejected by the same rule. The empty struct
+    // above still gets a non-zero rounded size, so only [0]char reaches it.
+    vm::LowerResult zeroSized;
+    vm::RunResult zeroRun;
+    CHECK(lowerSlotSource(0, zeroSized, zeroRun),
+          "struct with a zero-sized array reaches the VM lowering stage");
+    CHECK(!zeroSized.ok, "zero-sized memory slot is rejected by VM lowering");
+    CHECK(zeroSized.message == "unsupported slot size in v2 lowering",
+          "zero-sized memory slot reports the slot size status message");
 }
 
 void test_vm_v2_extern_putchar() {
