@@ -1,6 +1,10 @@
 # `soon` Containers, Allocators, and UTF-8 String
 
-Status: proposed
+Status: superseded by [ADR 0075](0075-soon-containers-and-utf8-string.md) and
+[ADR 0076](0076-stdlib-allocators-chunks-and-collections.md). This record
+duplicates their memory and collection decisions and is kept only so earlier
+citations of the number still resolve. Read ADR 0075 for the ownership
+boundary and ADR 0076 for the allocator and chunk contract.
 
 This proposal records the ownership boundary between typed collections,
 block-managing allocators, and raw-region sources in `soon/`. Collection

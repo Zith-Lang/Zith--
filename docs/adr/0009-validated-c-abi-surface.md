@@ -4,6 +4,12 @@ Only C declarations whose ABI is verified by the Zith C binder are imported; eve
 
 Status: proposed
 
+Implementation note: the validated slice described above is implemented for
+simple by-value records on 64-bit x86-64 and AArch64 Linux. `docs/impl-status.md`
+(C header imports) and `tests/test-cinterop.cpp` cover it. Acceptance of this
+ADR is still an owner decision. The text is unchanged, and the status stays
+`proposed` until that decision is recorded.
+
 Considered Options:
 
 - Import broad C syntax and let users discover ABI bugs at runtime. This maximizes convenience but contradicts compiler reliability goals.

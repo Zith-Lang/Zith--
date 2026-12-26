@@ -2,7 +2,7 @@
 
 The older execution IR contract from
 `docs/adr/0018-execution-ir-interpreter-contract.md` was superseded by the
-typed VM v2 contract in `docs/adr/0020-vm-v2-typed-execution-ir.md` and
+typed VM v2 contract in `docs/adr/0078-vm-v2-typed-execution-ir.md` and
 `docs/adr/0021-vm-v2-portable-execution.md`.
 
 The v1 implementation (`src/ir/exec-ir.hpp`, `src/ir/hir-to-ir.*`, and
