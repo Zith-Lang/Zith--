@@ -1,6 +1,7 @@
 # Reconcile `break` From Plain Named Blocks
 
-Status: needs-triage
+Status: resolved. Decision: post-beta. The contract, the status row and ADR-0074
+now say so. The compiler keeps rejecting `break name;` with `E2010`.
 
 ## Problem Statement
 

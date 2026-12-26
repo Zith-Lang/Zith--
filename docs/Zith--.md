@@ -863,9 +863,11 @@ fn main() {
 }
 ```
 
-O nome também identifica o bloco para controlo de fluxo. `break setup;` sai do
-bloco nomeado. Os labels de loops mantêm a sintaxe existente, como
-`break outer;` e `continue outer;`.
+O nome descreve o bloco e não é alvo de `break` nem de `continue`. Na beta,
+`break setup;` é rejeitado com `E2010`, porque `break` só existe dentro de um
+loop. Este comportamento é pós-beta: a forma está definida no desenho (ver
+ADR-0074), mas não é contrato da beta. Os labels de loops mantêm a sintaxe
+existente, como `break outer;` e `continue outer;`.
 
 Um bloco nomeado com apóstrofo declara um corpo adiado. A declaração não executa
 esse corpo. Cada uso de `'name` em posição de expressão executa-o uma vez,

@@ -10,6 +10,10 @@ This partially supersedes the named-block control-flow and placement decisions
 in [ADR-0064](0064-zith-minusminus-named-blocks-and-scope-marker.md). The
 `#[scope]` marker behavior in ADR-0064 remains unchanged.
 
+Beta scope note: the `break name;` exit for plain named blocks is post-beta.
+The compiler rejects it with `E2010` until a later release implements it. This
+note changes the beta scope only. The control-flow decision above is unchanged.
+
 ## Decision
 
 - A plain named block, `name: { ... }`, executes when control reaches it. Its

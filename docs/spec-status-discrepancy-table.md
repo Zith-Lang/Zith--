@@ -155,6 +155,7 @@ source of truth: `docs/impl-status.md` remains the status authority and
 | `dock` | `Zith--.md` "Controlo de Fluxo" | Working | `tests/test-codegen.cpp::test_state_value_dock_runtime` | none | keep |
 | `defer expr;` scope guards | `Zith--.md` "Controlo de Fluxo" | Working | `tests/test-codegen.cpp::test_defer_reverse_order_before_return`, `::test_defer_in_state_before_jump` | none | keep |
 | named blocks and scope markers | `Zith--.md` "Blocos Nomeados e Marcadores de Scope" | Working | `tests/test-frontend-modern-pipeline.cpp::test_named_block_marker_accepts_each_place_kind`, `tests/test-codegen.cpp::test_named_block_scope_marker_cleans_up_on_early_return` | none | keep |
+| `break name;` on a plain named block | `Zith--.md` "Blocos Nomeados e Marcadores de Scope" | Spec only (post-beta) | `tests/test-frontend-modern-pipeline.cpp::test_break_to_named_block_is_rejected` (asserts `E2010`); `zithc check` on `break setup;` reports `E2010` | none: the contract now says post-beta and the compiler rejects it, as ADR-0074 does not yet cover beta | fixed (contract and status reconciled; compiler unchanged) |
 | `drop` cleanup hooks | `Zith--.md` "Fora do Escopo Atual de Zith--" | Rejected for Zith-- | `zithc check` on `drop x;` reports `E2001 unknown identifier 'drop'` | none | keep |
 
 ## Language Features: Words, Contexts, Macros
