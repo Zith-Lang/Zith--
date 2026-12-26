@@ -194,8 +194,8 @@ constexpr ParityCase kCases[] = {
      "    _ = println(heap, \"hello parity\");\n"
      "    return 0;\n"
      "}\n",
-     "excluded: console output and dyn Allocator layout depend on external FFI "
-     "and allocator behavior"},
+     "scope: console output through a dyn Allocator (ADR-0042 excludes allocator "
+     "contracts). Passes on both paths; kept as a scope note"},
     {"console_print_no_newline",
      "from std/io/console\n"
      "from soon/memory\n"
@@ -206,8 +206,8 @@ constexpr ParityCase kCases[] = {
      "    print(heap, \"b\");\n"
      "    return 0;\n"
      "}\n",
-     "excluded: console output and dyn Allocator layout depend on external FFI "
-     "and allocator behavior"},
+     "scope: console output through a dyn Allocator (ADR-0042 excludes allocator "
+     "contracts). Passes on both paths; kept as a scope note"},
     {"console_println_two_literals",
      "from std/io/console\n"
      "from soon/memory\n"
@@ -217,8 +217,8 @@ constexpr ParityCase kCases[] = {
      "    _ = println(heap, \"a\", \"b\");\n"
      "    return 0;\n"
      "}\n",
-     "excluded: console output and dyn Allocator layout depend on external FFI "
-     "and allocator behavior"},
+     "scope: console output through a dyn Allocator (ADR-0042 excludes allocator "
+     "contracts). Passes on both paths; kept as a scope note"},
     {"console_println_format_int",
      "from std/io/console\n"
      "from soon/memory\n"
@@ -228,8 +228,8 @@ constexpr ParityCase kCases[] = {
      "    _ = println(heap, \"bucket=#\", 73);\n"
      "    return 0;\n"
      "}\n",
-     "excluded: console allocator and variadic Formatable behavior are outside "
-     "this parity slice"},
+     "excluded: VM lowering rejects variadic print formatting (not in the v2 "
+     "lowering subset); ADR-0042 excludes allocator contracts"},
 
     // These stdlib cases are excluded from acceptance and remain diagnostic.
     {"hash_map_u64_put_get",
@@ -255,8 +255,8 @@ constexpr ParityCase kCases[] = {
      "    hm.HashMap.destroy(lend map);\n"
      "    return 0;\n"
      "}\n",
-     "excluded: stdlib hash-map behavior depends on allocator and external FFI "
-     "contracts"},
+     "excluded: VM lowering rejects the external call 'memset' (not in the v2 "
+     "validated extern list); ADR-0042 excludes allocator contracts"},
     {"allocator_heap_dyn_dispatch",
      "from soon/memory\n"
      "\n"
@@ -269,7 +269,8 @@ constexpr ParityCase kCases[] = {
      "    deallocate(h, mem, 64u64, 1u64);\n"
      "    return 42;\n"
      "}\n",
-     "excluded: dyn Allocator behavior is outside this parity slice"},
+     "scope: dyn Allocator behavior (ADR-0042 excludes allocator contracts). "
+     "Passes on both paths; kept as a scope note"},
     {"inplace_opaque_contract",
      "from soon/memory\n"
      "\n"
@@ -291,7 +292,8 @@ constexpr ParityCase kCases[] = {
      "    }\n"
      "    return 42;\n"
      "}\n",
-     "excluded: allocator and InPlace contracts are outside this parity slice"},
+     "scope: allocator and InPlace contracts (ADR-0042 excludes them). Passes on "
+     "both paths; kept as a scope note"},
     {"slice_return_by_value",
      "fn head(a: *char, n: u64): []char {\n"
      "    raw a[0u64..n]\n"
