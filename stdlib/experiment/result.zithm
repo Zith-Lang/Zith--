@@ -1,0 +1,36 @@
+pub union Result<T, E> {
+    T,
+    E,
+}
+
+pub fn Ok<T, E>(value: T): Result<T, E> {
+    var result: Result<T, E> = Result<T, E>{ value };
+    return result;
+}
+
+pub fn Err<T, E>(value: E): Result<T, E> {
+    var result: Result<T, E> = Result<T, E>{ value };
+    return result;
+}
+
+pub fn isOk<T, E>(result: Result<T, E>): bool {
+    return result is T;
+}
+
+pub fn isErr<T, E>(result: Result<T, E>): bool {
+    return result is E;
+}
+
+pub fn tryUnwrap<T, E>(result: Result<T, E>): ?T {
+    if (result is T) {
+        return result;
+    }
+    return null;
+}
+
+pub fn tryUnwrapErr<T, E>(result: Result<T, E>): ?E {
+    if (result is E) {
+        return result;
+    }
+    return null;
+}

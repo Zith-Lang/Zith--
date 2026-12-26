@@ -56,8 +56,30 @@ The beta roadmap's latest recorded update before this review was commit
 standard-library recheck. The 2026-11-24 repository snapshot and progress
 records below remain historical evidence. Re-capture all four repository
 revisions and worktree states before the next implementation or release
-candidate pass. This review did not inspect the current LSP, extension, or
-website worktrees, so their 2026-11 findings remain unverified.
+candidate pass. The 2026-11 findings below remain historical evidence.
+
+### Execution Recheck, 2026-12-22
+
+- Compiler `/home/diogo/Zith--`: `main` at `251e4d3d`, equal to `origin/main`;
+  the worktree remains dirty with the experimental stdlib tranche and
+  documentation reconciliation. It is not a release candidate.
+- LSP `/home/diogo/zith-lsp`: `main` at `3221ccc`, equal to `origin/main`,
+  clean. Its build required correcting the build-tree-only
+  `ZITHC_SOURCE_DIR` override from the empty `/home/diogo/Zith` directory to
+  `/home/diogo/Zith--`. The build passed and `test_lsp.py` passed 86 tests.
+- Extension `/home/diogo/zith-extension`: `main` at `b6af551`, one commit ahead
+  of `origin/main` (`afc4a7e`), clean after `npm test` passed.
+- Website `/home/diogo/Website`: `gh-pages` at `913a75a`, equal to
+  `origin/gh-pages`; the modified index and 19 untracked posts are user drafts
+  excluded from this baseline and remain untouched. The clean archive built 17
+  HTML pages. The integration now takes Zith-- contract/status pages from
+  `/home/diogo/Zith--/docs` while retaining Zith reference pages from the Zith
+  checkout. Routing passed 7/7 and editor preview 4/4 using a temporary Zith
+  source checkout and the local Zith-- docs. CI itself has not run; no commit or
+  publication was made.
+- The experimental stdlib CTest target passed on the compiler working tree;
+  this does not make those prototypes part of public `std/` or a release
+  candidate.
 
 The ABI design is no longer awaiting an ADR. ADR-0066 is accepted and records
 implementation evidence for Linux x86-64. The beta publication gate remains
@@ -92,7 +114,9 @@ Approved beta-surface decisions:
   end-to-end first-use path pass on that target.
 - `c/` is a thin, simple portability layer over C, not a safe wrapper.
   `std` contains only modules needed by verified examples and first-use tasks.
-  `soon/` remains experimental and is not part of the stable beta surface.
+  `soon/` remains experimental. `experiment/` is a repository-only prototype
+  area, outside public `std/` and never eligible for promotion. Neither is part
+  of the stable beta surface.
 - The five first-use tasks and user profile below define the beta acceptance
   experience. They do not imply support for a platform until that platform
   passes the native evidence gate.
@@ -102,9 +126,51 @@ language. Assume the reader can use a terminal and build tools and understands
 basic types, functions, imports, and explicit resource management. Do not
 assume prior knowledge of Zith--, this repository, or compiler implementation.
 
+### Initial Candidate Platform And Artifact Matrix
+
+This freezes Linux x86-64 with the GNU runtime as the only beta-supported
+candidate. The evidence status is taken from the website's support matrix,
+release workflows, and extension selector reviewed on 2026-12-22. `Built` means
+a workflow defines the named artifact; it does not prove that a particular
+release contains it. `Mocked` means the extension's unit test checks the
+platform-to-name mapping; it does not fetch that release asset.
+
+| Target | Compiler asset and install route | LSP release asset and selection source | Evidence: built / mocked / native / end-to-end | Disposition |
+|---|---|---|---|---|
+| Linux x86-64 GNU | `zithc-linux-amd64`; `scripts/install.sh` | `zith-lsp-linux-amd64`; release source `GalaxyHaze/Zith-Lang`, selected by the installer or extension downloader | yes / yes / yes / yes, previously recorded in the website matrix; revalidate against the selected candidate | Only supported beta target |
+| Linux AArch64 GNU | `zithc-linux-arm64`; `scripts/install.sh` | `zith-lsp-linux-arm64`; release source `GalaxyHaze/Zith-Lang` | yes / yes / no / no | Candidate, unverified |
+| Windows x86-64 | `zithc-windows-amd64.exe`; `scripts/install.ps1` | `zith-lsp-windows-amd64.exe`; release source `GalaxyHaze/Zith-Lang` | yes / yes / no / no | Candidate, unverified |
+| Windows AArch64 | `zithc-windows-arm64.exe`; `scripts/install.ps1` | `zith-lsp-windows-arm64.exe`; release source `GalaxyHaze/Zith-Lang` | yes / yes / no / no | Candidate, unverified |
+| macOS x86-64 / AArch64 | `zithc-macos-amd64` / `zithc-macos-arm64`; installer scripts | Extension selector requests `zith-lsp-macos-universal`; the checked-in LSP workflow defines only `zith-lsp-macos-arm64` | compiler build yes / selector mocked yes / no / no; asset mapping does not match the built LSP name | Outside beta scope; do not advertise |
+| Linux musl x86-64 / AArch64 | `zithc-linux-amd64-musl` / `zithc-linux-arm64-musl`; `scripts/install.sh --musl` | Musl LSP assets are defined, but `scripts/install.sh --musl --lsp` is rejected and the extension selector does not distinguish musl | compiler/LSP build yes / no musl-aware selection / no / no | Outside beta scope; do not advertise |
+
+The extension itself has no verified Marketplace listing. Build
+`zith-language-0.4.0.vsix` from the reviewed source with
+`npx @vscode/vsce package`, install it with `code --install-extension`, and
+record the SHA-256 of its packaged LSP binary. The current review confirmed the
+source mappings and asset names, but did not verify that each named asset is
+present in a published release. The public artifact/install details are in
+`/home/diogo/Website/docs/pages/getting-started/beta-support.md` and
+`editor-setup.md`.
+
+### Five-Task First-Use Acceptance Script
+
+Run the complete script in a clean VS Code profile against the exact reviewed
+compiler, LSP, and VSIX. The expected results are frozen here; the current
+baseline results below are component evidence, not a substitute for that
+end-to-end run.
+
+| # | Task and procedure | Pass condition | Current baseline result |
+|---|---|---|---|
+| 1 | Install the Linux x86-64 GNU compiler and LSP using the documented installer route; install the locally built VSIX into a clean VS Code profile | Extension activates for `.zithm`, the status bar reports the LSP running, and no development binary path is required | Pending: release install and clean-profile journey not run at this baseline |
+| 2 | Run `zithc create hello-zith`, then open the project and `src/main.zithm` in VS Code | The scaffold contains `src/main.zithm`, the workspace is recognized, and the LSP attaches to the project | Partial: `zithc create` generated the project on 2026-12-22; opening it in the clean profile is pending |
+| 3 | Enter `import / from path{...}` and `if (true) 42;`, then correct both forms | The editor shows actionable `E1013` and `E1012` diagnostics at the relevant spans; after correction both clear without stale duplicates | Pending: extension HEAD `b6af551` adds these editor-host assertions; that host was not run in this baseline check |
+| 4 | In `main.zithm`, type `pri` in a function body and request completion | Completion offers `println`; accepting it produces a valid edit/import, and a repeat request does not offer the already imported symbol | Partial: LSP suite passed 86 tests; the complete clean-profile task is pending |
+| 5 | Run `zithc check examples/loops-simple.zithm` | The command exits 0 and prints `[ok] check passed` | Pass: run against the current compiler worktree on 2026-12-22; installed-release execution remains part of candidate acceptance |
+
 At execution start, capture the state of all four repositories. Do not rely on
 older commit counts, branch names, or dirty-file lists as the current baseline.
-Review existing changes in `zith-lsp`, `zith-extension`, and `Zith-website`,
+Review existing changes in `zith-lsp`, `zith-extension`, and `Website` (`/home/diogo/Website`),
 confirm which changes are intended, run their focused tests, and commit the
 reviewed baseline changes separately before starting new work. Never discard,
 reset, overwrite, or silently include existing work.
@@ -205,7 +271,8 @@ The beta is ready only when every gate below passes:
 4. **Library:** the beta's shipped module list is explicit. Every module
    described as supported passes isolated type checking and has runtime
    coverage for each behavior promised in its documentation. `soon/` remains
-   experimental and `c/` remains the raw C binding layer.
+   experimental; `experiment/` is repository-only and never enters public
+   `std`; `c/` remains the raw C binding layer.
 5. **Diagnostics:** representative invalid source produces a precise,
    understandable diagnostic that identifies the problem and offers a
    correction grounded in the language contract. Use respectful language and
@@ -258,7 +325,7 @@ new cross-repository work begins.
 
 1. Record `git status --short --branch` and `git rev-parse HEAD` in
    `/home/diogo/Zith--`, `/home/diogo/zith-lsp`,
-   `/home/diogo/zith-extension`, and `/home/diogo/Zith-website`.
+   `/home/diogo/zith-extension`, and `/home/diogo/Website`.
 2. Review tracked and untracked changes in each related repository without
    discarding, overwriting, or staging any existing work. Record which changes
    are intended. If intent is unknown, mark that repository blocked and do not
@@ -291,8 +358,10 @@ new cross-repository work begins.
    architecture changes outside the ABI and identity track, and a standalone
    IDE out of scope. Treat `c/` as a thin, simple portability layer rather
    than a safe wrapper. Limit stable `std` modules to verified examples and
-   first-use tasks, and keep `soon/` experimental. The ABI and identity track
-   is the explicit compiler-work exception and is mandatory for publication.
+   first-use tasks. Keep `soon/` experimental and `experiment/` as a
+   repository-only prototype area, never eligible for public `std/`. The ABI
+   and identity track is the explicit compiler-work exception and is mandatory
+   for publication.
 
 **Commands:**
 
@@ -307,16 +376,16 @@ agent-run -t 30 -c 0 -- git -C /home/diogo/zith-extension diff --check
 agent-run -t 30 -c 0 -- git -C /home/diogo/zith-extension diff --cached --check
 agent-run -t 30 -c 0 -- git -C /home/diogo/zith-extension status --short --branch
 agent-run -t 30 -c 0 -- git -C /home/diogo/zith-extension rev-parse HEAD
-agent-run -t 30 -c 0 -- git -C /home/diogo/Zith-website diff --check
-agent-run -t 30 -c 0 -- git -C /home/diogo/Zith-website diff --cached --check
-agent-run -t 30 -c 0 -- git -C /home/diogo/Zith-website status --short --branch
-agent-run -t 30 -c 0 -- git -C /home/diogo/Zith-website rev-parse HEAD
+agent-run -t 30 -c 0 -- git -C /home/diogo/Website diff --check
+agent-run -t 30 -c 0 -- git -C /home/diogo/Website diff --cached --check
+agent-run -t 30 -c 0 -- git -C /home/diogo/Website status --short --branch
+agent-run -t 30 -c 0 -- git -C /home/diogo/Website rev-parse HEAD
 agent-run -t 900 -c 0 -- cmake --build /home/diogo/zith-lsp/build -j4
 agent-run -t 900 -c 0 -- bash -lc 'cd /home/diogo/zith-lsp && python3 -m unittest discover -s tests -p "test_lsp.py"'
 agent-run -t 300 -c 0 -- bash -lc 'cd /home/diogo/zith-extension/vs-code && npm test'
-agent-run -t 900 -c 0 -- make -C /home/diogo/Zith-website build
-agent-run -t 30 -c 0 -- node /home/diogo/Zith-website/tests/docs-routing.test.js
-agent-run -t 30 -c 0 -- node /home/diogo/Zith-website/tests/docs-editor.test.js
+agent-run -t 900 -c 0 -- make -C /home/diogo/Website build
+agent-run -t 30 -c 0 -- node /home/diogo/Website/tests/docs-routing.test.js
+agent-run -t 30 -c 0 -- node /home/diogo/Website/tests/docs-editor.test.js
 ```
 
 **Checks and evidence:**
@@ -629,9 +698,9 @@ behavior are clear to beta users.
 1. Compare the proposed beta module list with
    `docs/20-standard-library.md`, `docs/impl-status.md`, the release stdlib
    archive, and the files under `stdlib/`.
-2. Classify every listed module as `std` stable, `soon` experimental, or `c`
-   raw C binding. Publish no module as stable solely because it exists or
-   type-checks.
+2. Classify every listed module as `std` stable, `soon` or `experiment`
+   experimental, or `c` raw C binding. Publish no module as stable solely
+   because it exists or type-checks.
 3. Keep the initial beta surface to modules already needed by the verified
    examples and first-use tasks. Do not make `soon/json` or another stub part
    of the advertised beta API.
@@ -674,7 +743,7 @@ instructions.
 
 **Actions:**
 
-1. Reconcile the Zith-- pages in `/home/diogo/Zith-website` with the approved
+1. Reconcile the Zith-- pages in `/home/diogo/Website` with the approved
    discrepancy table from Step 2. Preserve unrelated website changes.
 2. Make the first-use path explicit: install, open a project, run `check`,
    understand a diagnostic, and run the verified example.
@@ -709,9 +778,9 @@ instructions.
 **Commands:**
 
 ```bash
-agent-run -t 900 -c 0 -- make -C /home/diogo/Zith-website build
-agent-run -t 30 -c 50 -- node /home/diogo/Zith-website/tests/docs-routing.test.js
-agent-run -t 30 -c 50 -- node /home/diogo/Zith-website/tests/docs-editor.test.js
+agent-run -t 900 -c 0 -- make -C /home/diogo/Website build
+agent-run -t 30 -c 50 -- node /home/diogo/Website/tests/docs-routing.test.js
+agent-run -t 30 -c 50 -- node /home/diogo/Website/tests/docs-editor.test.js
 ```
 
 **Expected output:** the website build and both tests exit `0`. All linked
@@ -779,9 +848,9 @@ extension, website, and stdlib evidence all refers to the same reviewed state.
 agent-run -t 900 -c 0 -- cmake --build /home/diogo/Zith--/build -j4
 agent-run -t 900 -c 0 -- ctest --test-dir /home/diogo/Zith--/build --output-on-failure
 agent-run -t 30 -c 50 -- /home/diogo/Zith--/build/zithc check /home/diogo/Zith--/examples/loops-simple.zithm
-agent-run -t 900 -c 0 -- make -C /home/diogo/Zith-website build
-agent-run -t 30 -c 50 -- node /home/diogo/Zith-website/tests/docs-routing.test.js
-agent-run -t 30 -c 50 -- node /home/diogo/Zith-website/tests/docs-editor.test.js
+agent-run -t 900 -c 0 -- make -C /home/diogo/Website build
+agent-run -t 30 -c 50 -- node /home/diogo/Website/tests/docs-routing.test.js
+agent-run -t 30 -c 50 -- node /home/diogo/Website/tests/docs-editor.test.js
 ```
 
 Also repeat the LSP and extension commands in Step 3 and the stdlib command in
@@ -858,6 +927,28 @@ candidate selection.
 | `/home/diogo/zith-lsp` | 2026-11-24: `e55bfb78f794b6854fed580653f7c4faefd4d65f`; branch `main`, 11 commits ahead, modified and untracked files | 2026-11-24: `b40575f58b0b4c9040650f539ce8b8b666b23842` | Record after review |
 | `/home/diogo/zith-extension` | 2026-11-24: `05b1696ea5153679478dcfafbbb173d7fad2a35e`; branch `main`, 6 commits ahead, modified and untracked files | 2026-11-24: `c4c62a61c3fd4b288811e8bcbd1a0145bebdd930` | Record after review |
 | `/home/diogo/Zith-website` | 2026-11-24: `8946b5670795cded6c944c7c7944c02657ea45bd`; branch `gh-pages`, 1 commit ahead, modified and untracked files | 2026-11-24: `3d6d61f58b3531923fe232ca8f090d632c7cbba2` | Record after review |
+
+### Execution Recheck, 2026-12-22
+
+| Repository | Current HEAD and branch | Current worktree | Focused validation |
+|---|---|---|---|
+| `/home/diogo/Zith--` | `251e4d3d9cbb6ccb1dd83b2209493765d7e34eaa`, `main`, equal to `origin/main` | Modified: `CMakeLists.txt`, `docs/20-standard-library.md`, `docs/adr/0068-soon-string-contract.md`, `docs/beta-module-list.md`, `docs/plans/stdlib/soon-promotion.md`, `docs/plans/zith-minusminus-beta-roadmap.md`, `memory/README.md`. Untracked: `docs/plans/stdlib/experiment-stdlib/`, `memory/stdlib-experiment-corpus.md`, `stdlib/experiment/`, `tests/experiment/`, `tests/test-experiment-stdlib.cpp`. | `test-experiment-stdlib` passed 1/1; docs consistency check passed. Not a release candidate. |
+| `/home/diogo/zith-lsp` | `3221ccc348302ce108c5b9182ce39de5e0224cf1`, `main`, equal to `origin/main` | Clean | Build passed; `test_lsp.py` passed 86 tests. |
+| `/home/diogo/zith-extension` | `b6af551d14ec2c34f7df03bf08e20861fd358cf8`, `main`, one commit ahead of `origin/main` at `afc4a7e1ef9ed57540a2be395baeba020276e929` | Clean after tests | `npm test` passed. |
+| `/home/diogo/Website` | `913a75ad0b7e6b92c12917102f62c13ca330e78b`, `gh-pages`, equal to `origin/gh-pages` | Modified: `about/posts/index.json`. Untracked: 19 dated HTML drafts under `about/posts/`, excluded from baseline and preserved. | Clean-HEAD archive: `make build` passed (17 HTML pages); routing 6/7 and editor 3/4, both blocked by missing `/home/diogo/Zith/docs`. No commit or publication. |
+
+The compiler's exact dirty-file list is captured above. The website's 19 untracked
+files are `2026-12-05-abi-and-runtime-identity.html`, `2026-12-06-module-abi-track-lands.html`,
+`2026-12-06-tombstones-regions-and-blocking.html`, `2026-12-07-component-identity-across-the-cache.html`,
+`2026-12-08-duplication-down-a-contract-signed.html`, `2026-12-09-the-stale-copy-loses.html`,
+`2026-12-10-the-union-arrives-untagged.html`, `2026-12-11-the-union-runs-the-suite.html`,
+`2026-12-12-the-suite-goes-green.html`, `2026-12-13-the-iterator-lands-a-rename-trips.html`,
+`2026-12-14-branches-join-the-pipeline.html`, `2026-12-15-the-pointer-key-finds-its-hash.html`,
+`2026-12-16-the-sandbox-signs-its-contract.html`, `2026-12-17-the-hot-loop-dispatches-itself.html`,
+`2026-12-18-the-sandbox-calls-time.html`, `2026-12-19-the-glossary-learns-the-low-level.html`,
+`2026-12-20-hand-written-assembly-leaves-the-language.html`,
+`2026-12-21-the-standard-library-gets-its-allocators.html`, and
+`2026-12-22-generic-traits-and-a-dynamic-array-with-traits.html`.
 
 Execution-start `git status --short --branch` was captured for all four
 repositories on 2026-11-24. The compiler worktree was clean. The LSP,
@@ -990,11 +1081,51 @@ Baseline review and commit, 2026-11-24 (later in the session):
   `.zithm` (and keep `.zith` only if intended for the flagship language) so a
   clean profile can activate on Zith-- files.
 
-Step 1 is complete: the baseline revisions and intended existing changes are
-recorded and committed, the website routing failure is resolved, and the
-support scope (Zith-- only; macOS and Linux musl excluded) is unchanged.
-Step 3 work on the extension/compiler extension mismatch is the next bounded
-task.
+Step 1 was initially completed with the baseline revisions and intended
+existing changes recorded and committed, the website routing failure resolved,
+and the support scope (Zith-- only; macOS and Linux musl excluded) frozen. The
+2026-12-22 supplement below revalidates the current baseline and completes the
+platform matrix and five-task acceptance deliverables; it does not replace the
+recorded commits or authorize publication.
+
+Step 1 revalidation and acceptance deliverables, 2026-12-22:
+
+- Frozen the candidate matrix in `Initial Candidate Platform And Artifact
+  Matrix` and in the public beta-support page. Linux x86-64 GNU is the only
+  supported beta target; Linux AArch64 GNU and Windows x86-64/ARM64 remain
+  candidates. macOS and Linux musl remain outside scope. The matrix separates
+  workflow artifact definitions, mocked selection, native smoke evidence, and
+  end-to-end evidence; release asset presence remains unverified.
+- Recorded all five first-use acceptance tasks with expected results and current
+  evidence. Tasks 1 and 3 remain pending end-to-end; tasks 2 and 4 have only
+  partial/component evidence; task 5's compiler-worktree check passed. These
+  are acceptance definitions for later steps, not a claim that the complete
+  clean-profile journey has passed.
+- Repository baseline rechecked: Zith-- `main` at `251e4d3d9cbb6ccb1dd83b2209493765d7e34eaa`,
+  with intentional local `experiment/` prototype and documentation changes;
+  `zith-lsp` `main` at `3221ccc348302ce108c5b9182ce39de5e0224cf1`, clean;
+  `zith-extension` `main` at `b6af551d14ec2c34f7df03bf08e20861fd358cf8`,
+  clean and one commit ahead of `origin/main`; Website `gh-pages` at
+  `913a75ad0b7e6b92c12917102f62c13ca330e78b`, with intended separate-source
+  documentation changes. The Website's 19 dated posts and `about/posts/index.json`
+  change are drafts, preserved and excluded from the baseline and publication.
+- Focused evidence: LSP build and 86 tests passed; extension `npm test` passed
+  (9 unit, 5 project, and 5 integration cases as recorded in the prior baseline);
+  Website routing tests passed 7/7 and editor tests 4/4 using distinct sources:
+  `ZITH_SPEC_DOCS=/tmp/opencode/zith-website-zith-source/docs` and
+  `ZITH_MINUSMINUS_DOCS=/home/diogo/Zith--/docs`. The compiler `test-experiment-stdlib`
+  pass is recorded in the module-list evidence; it was not rerun here. The
+  generated project smoke check and compiler check outcomes are in the task
+  table above.
+- Repository review found the Website functional source-separation edits and
+  Zith-- experiment-area additions consistent with the user's recorded scope.
+  No files were staged, committed, pushed, or published in this revalidation;
+  the temporary `zithc create` scaffold was removed. Existing local changes
+  remain intact.
+- Step 1 deliverables are complete: scope, baseline status, candidate matrix,
+  user profile, module boundary, and acceptance script are recorded. The clean
+  VS Code end-to-end tasks, release-asset existence, and GitHub workflow run
+  remain later acceptance evidence, not blockers to defining Step 1.
 
 Extension source-extension fix, 2026-11-24:
 

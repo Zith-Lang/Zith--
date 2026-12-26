@@ -1,0 +1,6 @@
+trait SliceMarker {}
+implement []T as SliceMarker {}
+
+fn main(): i32 {
+    return 0;
+}

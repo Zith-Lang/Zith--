@@ -1,0 +1,63 @@
+// These helpers compare opaque byte values; they do not decode or validate UTF-8.
+pub fn equal(left: []u8, right: []u8): bool {
+    let leftLength = @lengthOf(left);
+    if (leftLength != @lengthOf(right)) {
+        return false;
+    }
+
+    var index: u64 = 0;
+    for (index < leftLength) {
+        if (raw left[index] != raw right[index]) {
+            return false;
+        }
+        index = index + 1u64;
+    }
+    return true;
+}
+
+pub fn startsWith(value: []u8, prefixBytes: []u8): bool {
+    let valueLength = @lengthOf(value);
+    let prefixLength = @lengthOf(prefixBytes);
+    if (prefixLength > valueLength) {
+        return false;
+    }
+
+    var index: u64 = 0;
+    for (index < prefixLength) {
+        if (raw value[index] != raw prefixBytes[index]) {
+            return false;
+        }
+        index = index + 1u64;
+    }
+    return true;
+}
+
+pub fn endsWith(value: []u8, suffixBytes: []u8): bool {
+    let valueLength = @lengthOf(value);
+    let suffixLength = @lengthOf(suffixBytes);
+    if (suffixLength > valueLength) {
+        return false;
+    }
+
+    let start = valueLength - suffixLength;
+    var index: u64 = 0;
+    for (index < suffixLength) {
+        if (raw value[start + index] != raw suffixBytes[index]) {
+            return false;
+        }
+        index = index + 1u64;
+    }
+    return true;
+}
+
+pub fn indexOf(values: []u8, needle: u8): ?u64 {
+    var index: u64 = 0;
+    let length = @lengthOf(values);
+    for (index < length) {
+        if (raw values[index] == needle) {
+            return index;
+        }
+        index = index + 1u64;
+    }
+    return null;
+}

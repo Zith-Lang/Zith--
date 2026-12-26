@@ -1,0 +1,33 @@
+# module: experiment-stdlib
+
+1. consoleStream() -> ConsoleStream
+   use: experiment-stdlib::consoleStream
+
+2. printHelpers(stream: ConsoleStream, text: []char) -> IoError
+   use: experiment-stdlib::consoleStream
+   depends_on: experiment-stdlib::consoleStream
+
+3. resultApi() -> Result<T, E>
+   use: experiment-stdlib::resultApi
+
+4. errorContract() -> Error
+   use: experiment-stdlib::errorContract
+
+5. comparisonTrait() -> Ordered
+   use: experiment-stdlib::comparisonTrait
+
+6. sliceAlgorithms(values: []i32, needle: i32) -> ?u64
+   use: experiment-stdlib::sliceAlgorithms
+
+7. byteSliceUtilities(left: []u8, right: []u8) -> bool
+   use: experiment-stdlib::byteSliceUtilities
+
+8. scalarMath(value: i32, lower: i32, upper: i32) -> ?i32
+   use: experiment-stdlib::comparisonTrait
+   depends_on: experiment-stdlib::comparisonTrait
+
+# Acceptance: every .zithm under stdlib/experiment type-checks via test-stdlib-modules.
+# Acceptance: a dedicated tests/experiment corpus exercises every public behavior through zithc test.
+# Acceptance: the corpus runs through CTest without editing existing tests.
+# Acceptance: io/print has no allocator, global stream, or hidden stdout overload.
+# Acceptance: only io/print depends on console-stream, and scalar-math depends on cmp.

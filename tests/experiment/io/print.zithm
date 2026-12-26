@@ -1,0 +1,74 @@
+from experiment/io/console-stream
+from experiment/io/print
+
+struct CountingStream {
+    maxChunk: u64,
+    bytesWritten: u64 = 0,
+    lastByte: char = 0 as char,
+}
+
+implement CountingStream as ConsoleStream {
+    fn write(self: lend CountingStream, bytes: []char): WriteResult {
+        let length = @lengthOf(bytes);
+        if (length == 0 or self.maxChunk == 0) {
+            return writeSuccess(0u64);
+        }
+        var count = length;
+        if (count > self.maxChunk) {
+            count = self.maxChunk;
+        }
+        self.bytesWritten = self.bytesWritten + count;
+        self.lastByte = raw bytes[count - 1];
+        return writeSuccess(count);
+    }
+}
+
+struct InvalidCountStream {}
+
+implement InvalidCountStream as ConsoleStream {
+    fn write(self: lend InvalidCountStream, bytes: []char): WriteResult {
+        return writeSuccess(@lengthOf(bytes) + 1u64);
+    }
+}
+
+#[test]
+fn printWritesAllBytesToExplicitStream() {
+    var stream = CountingStream { maxChunk: 8u64 };
+    let status = print(stream, "abc");
+    @assert(status == IoError.Ok);
+    @assert(stream.bytesWritten == 3u64);
+    @assert(stream.lastByte == 'c');
+}
+
+#[test]
+fn writeAllAdvancesAfterPartialWrites() {
+    var stream = CountingStream { maxChunk: 1u64 };
+    let status = writeAll(stream, "abc");
+    @assert(status == IoError.Ok);
+    @assert(stream.bytesWritten == 3u64);
+    @assert(stream.lastByte == 'c');
+}
+
+#[test]
+fn writeAllStopsWhenStreamMakesNoProgress() {
+    var stream = CountingStream { maxChunk: 0u64 };
+    let status = writeAll(stream, "abc");
+    @assert(status == IoError.fNoProgress);
+    @assert(stream.bytesWritten == 0u64);
+}
+
+#[test]
+fn writeAllRejectsImpossibleWriteCounts() {
+    var stream = InvalidCountStream {};
+    let status = writeAll(stream, "abc");
+    @assert(status == IoError.fInvalidCount);
+}
+
+#[test]
+fn printlnWritesMessageAndNewlineToTheSameStream() {
+    var stream = CountingStream { maxChunk: 8u64 };
+    let status = println(stream, "abc");
+    @assert(status == IoError.Ok);
+    @assert(stream.bytesWritten == 4u64);
+    @assert(stream.lastByte == '\n');
+}

@@ -1,0 +1,9 @@
+import lib as cv
+
+fn apply<T: cv.Convert<i32> >(value: cv.Number): i32 {
+    return value.convert();
+}
+
+fn main(): i32 {
+    return apply<cv.Number>(cv.Number{}) - 42;
+}

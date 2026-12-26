@@ -124,6 +124,9 @@ contracts, decisions, and gotchas that are not discoverable from the source alon
   `soon/algorithms/slice` experiments, the
   `test-stdlib-modules` guard that type-checks every `stdlib/**.zithm`, and the
   `return expr;` / narrowing gotchas that broke `soon/string.zithm`.
+- [stdlib-experiment-corpus.md](stdlib-experiment-corpus.md): the native
+  `test-experiment-stdlib` corpus and the temporary project manifest required
+  when invoking `zithc test` on staged fixtures.
 - [iteration-api.md](iteration-api.md): `for-in` ownership modes and
   `enumerate()` test/lowering constraints.
 - [stdlib-imported-generics.md](stdlib-imported-generics.md): imported generic

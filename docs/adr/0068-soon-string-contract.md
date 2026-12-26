@@ -61,6 +61,7 @@ obligation, because this is a `soon/` contract, not a stable ABI.
 ## Conforming Work
 
 The conforming seam is one `#[test]` per promise id under `tests/soon/string/`,
-run on native and VM v2, as fixed in the plan's test layout. The harness that
-registers `tests/soon/` is a separate, code-side step. Until those tests exist
-and pass, the promises are signed but not yet conformed.
+run on native and VM v2, as fixed in the plan's test layout. The plan now records
+all 18 string corpus cases passing on native and VM v2, with the
+`test-soon-modules` harness passing 31/31. This records the conformance status
+reported by `docs/plans/stdlib/soon-string.md`; it was not rerun in this review.

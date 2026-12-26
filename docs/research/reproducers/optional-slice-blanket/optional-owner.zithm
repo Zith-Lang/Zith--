@@ -1,0 +1,6 @@
+trait OptionalMarker {}
+implement ?T as OptionalMarker {}
+
+fn main(): i32 {
+    return 0;
+}

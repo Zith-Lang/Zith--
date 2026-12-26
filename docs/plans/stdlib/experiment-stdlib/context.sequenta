@@ -1,0 +1,124 @@
+[1]
+task: experiment-stdlib::consoleStream
+status: done
+desc: Define um contrato de escrita explícito e um adaptador de stdout sem singleton.
+impl:
+  - Create stdlib/experiment/io/console-stream.zithm.
+  - Define IoError, WriteResult, and the ConsoleStream trait with a mutable dyn receiver.
+  - Implement a stateless StdoutConsoleStream using c/io.putchar and a stdoutStream constructor.
+  - Return partial byte counts and report write failure without hiding the stream handle.
+tests:
+  | id | dado | quando | então |
+  | CS-1 | stream de stdout construído pelo chamador | escrever uma sequência vazia | retorna Ok e zero bytes |
+  | CS-2 | falha de putchar | escrita parcial | retorna quantidade escrita e erro |
+  | CS-3 | estado global não configurado | importar o módulo | nenhuma inicialização implícita é necessária |
+
+[2]
+task: experiment-stdlib::printHelpers
+status: done
+desc: Fornecer writeAll, print e println que recebem ConsoleStream explicitamente.
+impl:
+  - Create stdlib/experiment/io/print.zithm importing experiment/io/console-stream.
+  - Implement writeAll as a loop that advances on partial writes.
+  - Return NoProgress for a successful zero-byte write and InvalidCount for an impossible count.
+  - Implement print and println only as wrappers over writeAll; println writes one trailing newline.
+tests:
+  | id | dado | quando | então |
+  | PR-1 | stream que aceita escrita completa | chamar print | os bytes são escritos uma vez e o status é Ok |
+  | PR-2 | stream que aceita escritas parciais | chamar writeAll | todos os bytes são escritos sem repetição |
+  | PR-3 | stream sem progresso | chamar writeAll | retorna NoProgress sem loop infinito |
+  | PR-4 | stream explícito | chamar println | mensagem e newline chegam ao mesmo stream |
+
+[3]
+task: experiment-stdlib::resultApi
+status: done
+desc: Implementar Result<T, E> autocontido com construção, teste de variante e extração verificável.
+impl:
+  - Create stdlib/experiment/result.zithm without importing soon/result.
+  - Use the supported positional generic union representation.
+  - Expose Ok, Err, isOk, isErr, tryUnwrap, and tryUnwrapErr.
+  - Use distinct success and error types in tests because identical union member types are ambiguous.
+tests:
+  | id | dado | quando | então |
+  | RE-1 | Result<i32, bool> de sucesso | testar e extrair | isOk e tryUnwrap preservam o valor |
+  | RE-2 | Result<i32, bool> de erro | testar e extrair | isErr e tryUnwrapErr preservam o erro |
+  | RE-3 | extração do membro oposto | chamar tryUnwrap | retorna null |
+
+[4]
+task: experiment-stdlib::errorContract
+status: done
+desc: Definir um contrato Error pequeno, composável e sem alocação implícita.
+impl:
+  - Create stdlib/experiment/error.zithm.
+  - Define Error with code and message accessors.
+  - Add generic free helpers for message access and same-kind classification over Error values.
+  - Pass error values by value: generic method calls through view or dyn Error currently miscompile.
+  - Keep cause ownership out of scope; do not allocate or use global registries.
+tests:
+  | id | dado | quando | então |
+  | ER-1 | dois erros com o mesmo código | chamar sameKind | retorna true |
+  | ER-2 | erros com códigos diferentes | chamar sameKind | retorna false |
+  | ER-3 | erro implementado pelo consumidor | chamar message | retorna a mensagem definida pelo tipo |
+
+[5]
+task: experiment-stdlib::comparisonTrait
+status: done
+desc: Implementar comparações genéricas via trait em vez de operadores sobre T irrestrito.
+impl:
+  - Create stdlib/experiment/cmp.zithm.
+  - Define Ordered with less(self: view *Self, other: view Self).
+  - Implement Ordered for i32 and i64.
+  - Implement generic min and max using the trait bound.
+tests:
+  | id | dado | quando | então |
+  | CP-1 | Ordered<i32> crescente | chamar min e max | retorna os extremos esperados |
+  | CP-2 | Ordered<i64> decrescente | chamar min e max | retorna os extremos esperados |
+  | CP-3 | operandos iguais | chamar min e max | retorna o mesmo valor |
+
+[6]
+task: experiment-stdlib::sliceAlgorithms
+status: done
+desc: Entregar busca e contagem úteis para slices mantendo os tipos concretos suportados.
+impl:
+  - Create stdlib/experiment/slices.zithm.
+  - Implement indexOfI32, containsI32, and countI32 over []i32.
+  - Keep indexOfI32 nullable for the absent case.
+  - Do not add generic equality until the compiler supports the relevant generic call path.
+tests:
+  | id | dado | quando | então |
+  | SL-1 | slice com needle no meio | chamar indexOfI32 | retorna o primeiro índice |
+  | SL-2 | slice sem needle | chamar containsI32 | retorna false |
+  | SL-3 | slice com duplicatas | chamar countI32 | conta todas as ocorrências |
+  | SL-4 | slice vazia | chamar indexOfI32 e countI32 | retorna null e zero |
+
+[7]
+task: experiment-stdlib::byteSliceUtilities
+status: done
+desc: Implementar utilitários sem alocação para sequências []u8, sem semântica Unicode.
+impl:
+  - Create stdlib/experiment/bytes.zithm.
+  - Implement equal, startsWith, endsWith, and indexOf over []u8.
+  - Compare explicit lengths and never read beyond either slice.
+  - Document that the API treats bytes as opaque values rather than UTF-8 text.
+tests:
+  | id | dado | quando | então |
+  | BY-1 | slices []u8 iguais | chamar equal | retorna true |
+  | BY-2 | prefixo menor | chamar startsWith | retorna true somente quando todos os bytes coincidem |
+  | BY-3 | sufixo menor | chamar endsWith | retorna true somente quando todos os bytes coincidem |
+  | BY-4 | byte ausente/presente | chamar indexOf | retorna null/primeiro índice |
+
+[8]
+task: experiment-stdlib::scalarMath
+status: done
+desc: Implementar matemática escalar previsível, reutilizando Ordered sem estado global.
+impl:
+  - Create stdlib/experiment/math/scalar.zithm importing experiment/cmp.
+  - Implement generic clamp for Ordered values and checked absI32 returning ?i32.
+  - Return null for the minimum i32 value whose positive magnitude cannot be represented.
+  - Keep every operation allocation-free.
+tests:
+  | id | dado | quando | então |
+  | MA-1 | valor abaixo/acima do intervalo | chamar clamp | retorna o limite mais próximo |
+  | MA-2 | limites invertidos | chamar clamp | trata o intervalo como ordenado |
+  | MA-3 | i32 negativo representável | chamar absI32 | retorna magnitude positiva |
+  | MA-4 | mínimo i32 | chamar absI32 | retorna null sem overflow |

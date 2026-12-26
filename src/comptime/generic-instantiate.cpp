@@ -654,12 +654,14 @@ GenericInstantiationPass::resolveTypes(const size_t degree, const uint32_t decl_
         return GenericResolveStatus::CannotInfer;
 
     // Contextual inference: when the call's result type is used in a position
-    // with a known expected type (a binding annotation, a declared return
-    // type, or a typed argument), unify the declared result shape against that
-    // expectation so result-only parameters such as `fn Ok<T,E>(): Result<T,E>`
-    // or `fn new<T>(): ?*T` bind from the context instead of requiring explicit
-    // type arguments. Arguments that already bound a parameter keep priority:
-    // the unify below only fills parameters still unbound or checks agreement.
+    // with a known expected type (a binding annotation or a declared return
+    // type), unify the declared result shape against that expectation so
+    // result-only parameters such as `fn Ok<T,E>(): Result<T,E>` or
+    // `fn new<T>(): ?*T` bind from the context instead of requiring explicit
+    // type arguments. Call arguments bind against parameter types above; they
+    // do not supply this expected result type. Existing argument bindings keep
+    // priority: this unify only fills parameters still unbound or checks
+    // agreement.
     if (declared_result && expected_result)
         unify(unify, declared_result, expected_result, false);
     if (strict && failed)

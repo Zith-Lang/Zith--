@@ -1,0 +1,32 @@
+pub fn indexOfI32(values: []i32, needle: i32): ?u64 {
+    var index: u64 = 0;
+    let length = @lengthOf(values);
+    for (index < length) {
+        if (raw values[index] == needle) {
+            return index;
+        }
+        index = index + 1u64;
+    }
+    return null;
+}
+
+pub fn containsI32(values: []i32, needle: i32): bool {
+    let index = indexOfI32(values, needle);
+    if (index is null) {
+        return false;
+    }
+    return true;
+}
+
+pub fn countI32(values: []i32, needle: i32): u64 {
+    var index: u64 = 0;
+    var count: u64 = 0;
+    let length = @lengthOf(values);
+    for (index < length) {
+        if (raw values[index] == needle) {
+            count = count + 1u64;
+        }
+        index = index + 1u64;
+    }
+    return count;
+}

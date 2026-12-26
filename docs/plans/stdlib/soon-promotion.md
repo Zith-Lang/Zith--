@@ -2,11 +2,13 @@
 
 Status: drawing
 
-New standard-library modules start under `soon/` and move to `std/` only after
-they clear a stability gate. The repository documents `soon` as experimental in
-`docs/20-standard-library.md` and `CONTEXT.md`, but it has no written rule for
-the gate itself. Without one, a module can drift between the two roots, and a
-provisional API can be treated as stable by accident.
+Experimental modules intended for possible public use start under `soon/` and
+move to `std/` only after they clear a stability gate. The repository documents
+`soon` as experimental in `docs/20-standard-library.md` and `CONTEXT.md`, but it
+has no written rule for the gate itself. The repository-only `stdlib/experiment/`
+prototypes are not public `std/` modules and are never candidates for this
+promotion path. Without this boundary, a provisional API can be treated as
+stable by accident.
 
 This drawing fixes the promotion policy and inventories the current `soon/`
 surface. It is the framing plan for the per-module drawings that follow. The

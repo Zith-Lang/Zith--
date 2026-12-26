@@ -1,0 +1,42 @@
+struct OrderedPair<T> {
+    left: T,
+    right: T,
+}
+
+pub trait Ordered {
+    fn less(self: view *Self, other: view Self): bool;
+}
+
+implement i32 as Ordered {
+    fn less(self: view *i32, other: view i32): bool {
+        return *self < *other;
+    }
+}
+
+implement i64 as Ordered {
+    fn less(self: view *i64, other: view i64): bool {
+        return *self < *other;
+    }
+}
+
+pub fn min<T: Ordered>(left: T, right: T): T {
+    let pair: OrderedPair<T> = OrderedPair<T> {
+        left: left,
+        right: right,
+    };
+    if (pair.left.less(view pair.right)) {
+        return pair.left;
+    }
+    return pair.right;
+}
+
+pub fn max<T: Ordered>(left: T, right: T): T {
+    let pair: OrderedPair<T> = OrderedPair<T> {
+        left: left,
+        right: right,
+    };
+    if (pair.right.less(view pair.left)) {
+        return pair.left;
+    }
+    return pair.right;
+}

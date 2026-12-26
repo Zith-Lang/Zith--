@@ -1,0 +1,66 @@
+from c/io
+
+pub enum IoError {
+    Ok = 0,
+    fWrite = 1,
+    fNoProgress = 2,
+    fInvalidCount = 3,
+}
+
+pub struct WriteResult {
+    bytesWritten: u64,
+    status: IoError,
+
+    fn bytesWritten(self: view WriteResult): u64 {
+        return self.bytesWritten;
+    }
+
+    fn status(self: view WriteResult): IoError {
+        return self.status;
+    }
+}
+
+pub fn writeSuccess(bytesWritten: u64): WriteResult {
+    return WriteResult {
+        bytesWritten: bytesWritten,
+        status: IoError.Ok,
+    };
+}
+
+pub fn writeFailure(bytesWritten: u64): WriteResult {
+    return WriteResult {
+        bytesWritten: bytesWritten,
+        status: IoError.fWrite,
+    };
+}
+
+pub trait ConsoleStream {
+    fn write(self: lend Self, bytes: []char): WriteResult;
+}
+
+pub struct StdoutConsoleStream {}
+
+pub fn stdoutStream(): StdoutConsoleStream {
+    return StdoutConsoleStream {};
+}
+
+implement StdoutConsoleStream as ConsoleStream {
+    fn write(self: lend StdoutConsoleStream, bytes: []char): WriteResult {
+        var written: u64 = 0;
+        let length = @lengthOf(bytes);
+        for (written < length) {
+            let result = putchar((raw bytes[written]) as i32);
+            if (result < 0) {
+                return WriteResult {
+                    bytesWritten: written,
+                    status: IoError.fWrite,
+                };
+            }
+            written = written + 1;
+        }
+        return WriteResult {
+            bytesWritten: written,
+            status: IoError.Ok,
+        };
+    }
+}

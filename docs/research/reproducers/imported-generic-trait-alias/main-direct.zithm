@@ -1,0 +1,9 @@
+from lib
+
+fn apply<T: Convert<i32> >(value: T): i32 {
+    return value.convert();
+}
+
+fn main(): i32 {
+    return apply<Number>(Number{}) - 42;
+}

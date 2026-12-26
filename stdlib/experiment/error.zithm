@@ -1,0 +1,14 @@
+pub trait Error {
+    fn code(self: view Self): u32;
+    fn message(self: view Self): []char;
+}
+
+pub fn message<T: Error>(error: T): []char {
+    return error.message();
+}
+
+pub fn sameKind<Left: Error, Right: Error>(left: Left, right: Right): bool {
+    let leftCode: u32 = left.code();
+    let rightCode: u32 = right.code();
+    return leftCode == rightCode;
+}

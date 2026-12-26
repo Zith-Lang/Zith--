@@ -1,0 +1,25 @@
+from experiment/result
+
+#[test]
+fn resultSuccessKeepsItsValue() {
+    let result: Result<i32, bool> = Ok<i32, bool>(7);
+    @assert(isOk(result));
+    @assert(not isErr(result));
+
+    let value = tryUnwrap(result);
+    @assert(not (value is null));
+    @assert((must value) == 7);
+    @assert(tryUnwrapErr(result) is null);
+}
+
+#[test]
+fn resultErrorKeepsItsValue() {
+    let result: Result<i32, bool> = Err<i32, bool>(true);
+    @assert(not isOk(result));
+    @assert(isErr(result));
+
+    let error = tryUnwrapErr(result);
+    @assert(not (error is null));
+    @assert(must error);
+    @assert(tryUnwrap(result) is null);
+}

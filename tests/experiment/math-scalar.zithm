@@ -1,0 +1,34 @@
+from experiment/math/scalar
+
+#[test]
+fn clampUsesNearestBounds() {
+    @assert(clamp(-5, 0, 10) == 0);
+    @assert(clamp(15, 0, 10) == 10);
+    @assert(clamp(5, 0, 10) == 5);
+}
+
+#[test]
+fn clampOrdersReversedBounds() {
+    @assert(clamp(-5, 10, 0) == 0);
+    @assert(clamp(15, 10, 0) == 10);
+    @assert(clamp(5, 10, 0) == 5);
+}
+
+#[test]
+fn clampSupportsEveryOrderedIntegerType() {
+    @assert(clamp(15i64, 0i64, 10i64) == 10i64);
+}
+
+#[test]
+fn absI32ReturnsRepresentableMagnitude() {
+    let magnitude = absI32(-42);
+    @assert(not (magnitude is null));
+    @assert((must magnitude) == 42);
+    @assert((must absI32(42)) == 42);
+}
+
+#[test]
+fn absI32RejectsMinimumValue() {
+    let minimum: i32 = -2147483647 - 1;
+    @assert(absI32(minimum) is null);
+}

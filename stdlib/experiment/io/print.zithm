@@ -1,0 +1,34 @@
+from experiment/io/console-stream
+
+pub fn writeAll(stream: dyn ConsoleStream, bytes: []char): IoError {
+    var offset: u64 = 0;
+    let length = @lengthOf(bytes);
+    for (offset < length) {
+        let remaining: []char = must bytes[offset..length];
+        let result = stream.write(remaining);
+        let count = result.bytesWritten();
+        if (count > length - offset) {
+            return IoError.fInvalidCount;
+        }
+        offset = offset + count;
+        if (result.status() != IoError.Ok) {
+            return result.status();
+        }
+        if (count == 0) {
+            return IoError.fNoProgress;
+        }
+    }
+    return IoError.Ok;
+}
+
+pub fn print(stream: dyn ConsoleStream, bytes: []char): IoError {
+    return writeAll(stream, bytes);
+}
+
+pub fn println(stream: dyn ConsoleStream, bytes: []char): IoError {
+    let status = writeAll(stream, bytes);
+    if (status != IoError.Ok) {
+        return status;
+    }
+    return writeAll(stream, "\n");
+}

@@ -1,0 +1,55 @@
+from experiment/error
+
+struct DiskError {
+    kind: u32,
+    text: []char,
+}
+
+struct NetworkError {
+    kind: u32,
+    text: []char,
+}
+
+implement DiskError as Error {
+    fn code(self: view DiskError): u32 {
+        return self.kind;
+    }
+
+    fn message(self: view DiskError): []char {
+        return self.text;
+    }
+}
+
+implement NetworkError as Error {
+    fn code(self: view NetworkError): u32 {
+        return self.kind;
+    }
+
+    fn message(self: view NetworkError): []char {
+        return self.text;
+    }
+}
+
+#[test]
+fn errorsWithTheSameCodeHaveTheSameKind() {
+    let left = DiskError { kind: 7u32, text: "disk" };
+    let right = NetworkError { kind: 7u32, text: "network" };
+    @assert(left.code() == right.code());
+    @assert(sameKind(left, right));
+}
+
+#[test]
+fn errorsWithDifferentCodesHaveDifferentKinds() {
+    let left = DiskError { kind: 7u32, text: "disk" };
+    let right = NetworkError { kind: 8u32, text: "network" };
+    @assert(not sameKind(left, right));
+}
+
+#[test]
+fn errorMessageComesFromItsImplementation() {
+    let error = DiskError { kind: 7u32, text: "disk" };
+    let text = message(error);
+    @assert(@lengthOf(text) == 4u64);
+    @assert(raw text[0] == 'd');
+    @assert(raw text[3] == 'k');
+}

@@ -1,0 +1,29 @@
+from experiment/slices
+
+#[test]
+fn indexOfI32FindsFirstMatch() {
+    let values: [5]i32 = [2, 4, 9, 4, 6];
+    let index = indexOfI32(raw values[0..5], 9);
+    @assert(not (index is null));
+    @assert((must index) == 2u64);
+}
+
+#[test]
+fn containsI32ReportsMissingValues() {
+    let values: [3]i32 = [2, 4, 6];
+    @assert(not containsI32(raw values[0..3], 5));
+}
+
+#[test]
+fn countI32CountsEveryDuplicate() {
+    let values: [5]i32 = [2, 4, 2, 2, 6];
+    @assert(countI32(raw values[0..5], 2) == 3u64);
+}
+
+#[test]
+fn emptySliceHasNoIndexAndZeroCount() {
+    let values: [1]i32 = [0];
+    let empty: []i32 = raw values[0..0];
+    @assert(indexOfI32(empty, 0) is null);
+    @assert(countI32(empty, 0) == 0u64);
+}

@@ -1,0 +1,59 @@
+from experiment/bytes
+
+#[test]
+fn byteEqualityChecksLengthAndContent() {
+    let left: [4]u8 = [0u8, 255u8, 65u8, 0u8];
+    let same: [4]u8 = [0u8, 255u8, 65u8, 0u8];
+    let different: [3]u8 = [0u8, 255u8, 65u8];
+    @assert(equal(raw left[0..4], raw same[0..4]));
+    @assert(not equal(raw left[0..4], raw different[0..3]));
+}
+
+#[test]
+fn emptyByteSlicesMatchEmptyValues() {
+    let value: [1]u8 = [0u8];
+    let empty: []u8 = raw value[0..0];
+    @assert(equal(empty, empty));
+    @assert(startsWith(empty, empty));
+    @assert(endsWith(empty, empty));
+}
+
+#[test]
+fn emptyPrefixAndSuffixMatchAnyByteSlice() {
+    let value: [2]u8 = [0u8, 255u8];
+    let empty: []u8 = raw value[0..0];
+    @assert(startsWith(raw value[0..2], empty));
+    @assert(endsWith(raw value[0..2], empty));
+}
+
+#[test]
+fn bytePrefixRequiresEveryPrefixByteToMatch() {
+    let value: [4]u8 = [240u8, 159u8, 146u8, 169u8];
+    let prefixBytes: [2]u8 = [240u8, 159u8];
+    let mismatchBytes: [2]u8 = [159u8, 240u8];
+    let tooLongPrefix: [5]u8 = [240u8, 159u8, 146u8, 169u8, 0u8];
+    @assert(startsWith(raw value[0..4], raw prefixBytes[0..2]));
+    @assert(not startsWith(raw value[0..4], raw mismatchBytes[0..2]));
+    @assert(not startsWith(raw value[0..4], raw tooLongPrefix[0..5]));
+}
+
+#[test]
+fn byteSuffixRequiresEverySuffixByteToMatch() {
+    let value: [4]u8 = [240u8, 159u8, 146u8, 169u8];
+    let suffixBytes: [2]u8 = [146u8, 169u8];
+    let mismatchBytes: [2]u8 = [169u8, 146u8];
+    let tooLongSuffix: [5]u8 = [0u8, 240u8, 159u8, 146u8, 169u8];
+    @assert(endsWith(raw value[0..4], raw suffixBytes[0..2]));
+    @assert(not endsWith(raw value[0..4], raw mismatchBytes[0..2]));
+    @assert(not endsWith(raw value[0..4], raw tooLongSuffix[0..5]));
+}
+
+#[test]
+fn byteIndexOfReturnsFirstMatchOrNull() {
+    let value: [4]u8 = [0u8, 255u8, 0u8, 255u8];
+    let found = indexOf(raw value[0..4], 255u8);
+    @assert(not (found is null));
+    @assert((must found) == 1u64);
+    @assert(indexOf(raw value[0..4], 17u8) is null);
+    @assert(indexOf(raw value[0..0], 0u8) is null);
+}

@@ -16,8 +16,12 @@
 > `soon/collections/hash_map` (`HashMap<K, V>`) and `soon/collections/dyn_array`
 > (`DynArray<T>`), the canonical positional `soon/result` (`Result<T, E>` with
 > `Ok`/`Err`/`isOk`/`isErr`/`unwrap`/`unwrapErr` helpers), `soon/panic`, and the
-> alloc/new/math/counter/string/json helpers. `soon/` is experimental and is not part of the
-> stable beta surface.
+> alloc/new/math/counter/string/json helpers. Early prototypes are stored in the
+> repository under `stdlib/experiment/`, including explicit console streams,
+> byte-slice operations, scalar math, and foundational traits and result/error
+> contracts. This is an experimental work area, not part of the public `std/`
+> library and not a promotion source. `soon/` is experimental and is not part of
+> the stable beta surface.
 
 The common C bindings used by those modules live under `c/` rather than importing host headers
 directly.
@@ -25,12 +29,13 @@ The documented convention uses resource types with `init`/`destroy`, read-only m
 `view`, and mutating methods with `lend`. `defer` runs `destroy(self: lend Self)` on resource
 cleanup. `drop` remains outside the current Zith-- contract.
 
-### 20.1 Three-Part Structure
+### 20.1 Namespace Roles
 
 | Namespace | Stability | Use when |
 |---|---|---|
 | `std` | Stable, backward-compatible | You need a guaranteed API |
-| `soon` | Experimental, may change | You're prototyping and don't mind breakage |
+| `soon` | Experimental, may change | You're prototyping with a module not yet promoted to `std` |
+| `experiment` | Repository-only experiments; not public `std/` API | You're exploring an incomplete contract that is not a promotion candidate |
 | `c` | Supported C/runtime surface | You need common low-level or system APIs |
 
 ```zith

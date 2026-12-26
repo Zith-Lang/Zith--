@@ -1,15 +1,15 @@
 # Zith-- Beta Module List
 
-Date: 2026-12-20
-Compiler: `Zith` HEAD `219c4076`; snapshot includes working-tree changes, build tree `build/`.
+Date: 2026-12-22
+Compiler: `Zith` HEAD `251e4d3d`; snapshot includes working-tree changes, build tree `build/`.
 
 This is the Step 4 deliverable "module purpose, import path, maturity,
 ownership/resource cleanup expectations, and one compiling example for every
 module in the beta list". It classifies every module shipped under `stdlib/`
-as `std` stable, `soon` experimental, or `c` raw C binding, and it keeps the
-advertised beta surface to the modules the verified examples and first-use
-tasks need. `docs/impl-status.md` remains the status authority and
-`docs/20-standard-library.md` remains the library reference.
+as `std` stable, `soon` or `experiment` experimental, or `c` raw C binding,
+and it keeps the advertised beta surface to the modules the verified examples
+and first-use tasks need. `docs/impl-status.md` remains the status authority
+and `docs/20-standard-library.md` remains the library reference.
 
 ## Classification Rule
 
@@ -20,15 +20,18 @@ tasks need. `docs/impl-status.md` remains the status authority and
   safe wrapper.
 - `soon` experimental: a module that exists and type-checks but is not part of
   the advertised beta surface. `soon/` is not on the default include path.
+- `experiment` repository-only: an early prototype, not a module in the public
+  `std/` library, not part of the advertised beta surface, and never eligible for
+  promotion through the `soon/` stability gate.
 
 The `soon`-first promotion gate lives in
 `docs/plans/stdlib/soon-promotion.md`. A module moves from `soon/` to `std/`
 only after it clears that gate. Do not promote a module to enlarge the beta
 feature list.
 
-## `std` / `soon` / `c` Boundary
+## `std` / `soon` / `experiment` / `c` Boundary
 
-The three roots are disjoint on disk and in the default include path:
+The four roots are disjoint on disk and in the default include path:
 
 - `stdlib/std/**` is the stable beta surface. It is `std/io/console`,
   `std/io/format`, `std/scope`, `std/test`, and the `std/memory` facade. These
@@ -40,6 +43,9 @@ The three roots are disjoint on disk and in the default include path:
 - `stdlib/soon/**` is experimental and is not part of the advertised beta API.
   A module ships here because it exists and type-checks, not because it is
   stable.
+- `stdlib/experiment/**` is a repository-only prototype area. Its contents are
+  not part of the public `std/` library or the beta API, and are never promoted
+  through the `soon/` stability gate.
 
 The `std/` re-export facades for `result`, `panic`, `alloc`, `new`, `counter`,
 `math`, and `collections/*` were deliberately deleted in commit `51bc0487`
@@ -195,11 +201,31 @@ coverage, but they do not clear the `soon`-promotion gate.
 | File system stub | `soon/fs/fs` | Placeholder owning-file wrapper | Stub; the safe wrapper is deferred behind `c/fs` |
 | JSON | `soon/json` | `parse`/`stringify`/`isValid` | Stub; explicitly excluded from the beta API |
 
+## Experimental `experiment` Surface
+
+These prototypes are not part of the advertised beta API. The source tree
+contains the isolated type-check target and `test-experiment-stdlib` behavior
+harness; current pass status for both was not verified in this review.
+
+| Module | Import path | Purpose | Notes |
+|---|---|---|---|
+| Console stream | `experiment/io/console-stream` | Explicit `ConsoleStream`, write results, and stateless stdout adapter | Native corpus covers empty writes and partial failures |
+| Print helpers | `experiment/io/print` | `writeAll`, `print`, and `println` over a caller-supplied stream | Native corpus covers partial writes, no progress, invalid counts, and newline routing |
+| Result | `experiment/result` | Positional `Result<T, E>` construction, variant checks, and nullable extraction | Native corpus covers both variants and mismatched extraction |
+| Error | `experiment/error` | Consumer-implemented `Error` contract with code and message helpers | Native corpus covers same-kind checks and messages |
+| Comparison | `experiment/cmp` | `Ordered`, `min`, and `max` for `i32` and `i64` | Native corpus covers order, descending inputs, and equality |
+| Slice algorithms | `experiment/slices` | `indexOfI32`, `containsI32`, and `countI32` over `[]i32` | Native corpus covers found, missing, duplicate, and empty cases |
+| Byte utilities | `experiment/bytes` | `equal`, `startsWith`, `endsWith`, and `indexOf` over opaque `[]u8` | Does not decode or validate UTF-8; native corpus covers empty slices and non-text bytes |
+| Scalar math | `experiment/math/scalar` | `clamp` for `Ordered` values and checked `absI32` | Native corpus covers reversed bounds and the unrepresentable magnitude of minimum `i32` |
+
 ## Evidence Base
 
 - `cmake --build build -j4`: exit 0.
 - `ctest --test-dir build -R 'test-stdlib-modules|test-stdlib-io|test-stdlib-parity|test-examples'`:
   4 of 4 passed on 2026-11-24.
+- `test-experiment-stdlib`: CTest target passed on 2026-12-22 at compiler HEAD
+  `251e4d3d` using the native LLVM build. No VM v2 result is claimed for this
+  experimental corpus.
 - `test-stdlib-modules` type-checks every `stdlib/**.zithm` in isolation.
 - `zithc --include stdlib check` passes on every snippet above.
 

@@ -38,7 +38,9 @@ argument that mismatches the expected result is still rejected (`E3011`).
 - Only a **direct call** benefits: `inferExprExpected` sets the expected type
   for the call it wraps. Nested sub-expressions do not currently forward it.
 - Call **arguments** are not yet used as expected-result hints for typed
-  parameter positions (only binding annotations and `return` feed the hint).
+  parameter positions. Their types still bind generic parameters by matching
+  actual arguments against declared parameter types. Only binding annotations
+  and `return` feed the call's expected-result hint.
 - `resolveStruct` passes `{}` weak args.
 
 ## Tests

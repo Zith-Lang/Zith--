@@ -1,0 +1,19 @@
+from experiment/cmp
+
+pub fn clamp<T: Ordered>(value: T, lower: T, upper: T): T {
+    let low = min(lower, upper);
+    let high = max(lower, upper);
+    let atLeastLow = max(value, low);
+    return min(atLeastLow, high);
+}
+
+pub fn absI32(value: i32): ?i32 {
+    let minimum: i32 = -2147483647 - 1;
+    if (value == minimum) {
+        return null;
+    }
+    if (value < 0) {
+        return -value;
+    }
+    return value;
+}

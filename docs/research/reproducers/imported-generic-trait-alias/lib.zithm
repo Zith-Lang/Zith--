@@ -1,0 +1,9 @@
+pub trait Convert<T> {
+    fn convert(self): T;
+}
+
+pub struct Number {}
+
+implement Number as Convert<i32> {
+    fn convert(self): i32 { return 42; }
+}

@@ -509,6 +509,7 @@ if(ZITH_HAS_LLVM AND NOT ZITH_IS_WASM)
         "${ZITH_NATIVE_DISPATCH_DIR}/cache/native-vm-dispatch.zithm.o")
     set(ZITH_NATIVE_DISPATCH_OBJECT "${ZITH_NATIVE_DISPATCH_DIR}/native-vm-dispatch.o")
     file(MAKE_DIRECTORY "${ZITH_NATIVE_DISPATCH_DIR}")
+    file(WRITE "${ZITH_NATIVE_DISPATCH_DIR}/ZithProject.toml" "[paths]\n")
     configure_file(src/vm/native-vm-dispatch.zithm "${ZITH_NATIVE_DISPATCH_SOURCE}" COPYONLY)
     # Match the generated state object's optimizer mode to the C++ build:
     # Debug -> debug; Release -> release; all other configurations (including
@@ -537,6 +538,7 @@ if(ZITH_HAS_LLVM AND NOT ZITH_IS_WASM)
         "${ZITH_DIRECT_STATE_DIR}/cache/state-opcode-stream.zithm.o")
     set(ZITH_DIRECT_STATE_OBJECT "${ZITH_DIRECT_STATE_DIR}/state-opcode-stream.o")
     file(MAKE_DIRECTORY "${ZITH_DIRECT_STATE_DIR}")
+    file(WRITE "${ZITH_DIRECT_STATE_DIR}/ZithProject.toml" "[paths]\n")
     configure_file(examples/state-opcode-stream.zithm "${ZITH_DIRECT_STATE_SOURCE}" COPYONLY)
     add_custom_command(
         OUTPUT "${ZITH_DIRECT_STATE_OBJECT}"
@@ -757,6 +759,15 @@ if(BUILD_TESTING AND NOT ZITH_IS_WASM)
                 ZITH_SOON_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/soon"
                 ZITH_STDLIB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/stdlib")
             add_dependencies(test-soon-modules zithc)
+
+            # Experimental stdlib behavior tests run through the real CLI.
+            add_zith_test(test-experiment-stdlib tests/test-experiment-stdlib.cpp)
+            target_compile_definitions(test-experiment-stdlib PRIVATE
+                ZITHC_BINARY="$<TARGET_FILE:zithc>"
+                ZITH_EXPERIMENT_CORPUS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/experiment"
+                ZITH_STDLIB_DIR="${CMAKE_CURRENT_SOURCE_DIR}/stdlib")
+            add_dependencies(test-experiment-stdlib zithc)
+            set_tests_properties(test-experiment-stdlib PROPERTIES TIMEOUT 180)
         endif()
     endif()
 

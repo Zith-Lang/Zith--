@@ -1,0 +1,25 @@
+from experiment/io/console-stream
+
+struct PartialFailureStream {}
+
+implement PartialFailureStream as ConsoleStream {
+    fn write(self: lend PartialFailureStream, bytes: []char): WriteResult {
+        return writeFailure(1u64);
+    }
+}
+
+#[test]
+fn stdoutWriteEmptyBytes() {
+    var stream = stdoutStream();
+    let result = stream.write("");
+    @assert(result.bytesWritten() == 0u64);
+    @assert(result.status() == IoError.Ok);
+}
+
+#[test]
+fn customStreamReportsPartialFailure() {
+    var stream = PartialFailureStream {};
+    let result = stream.write("abc");
+    @assert(result.bytesWritten() == 1u64);
+    @assert(result.status() == IoError.fWrite);
+}
