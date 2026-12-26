@@ -1432,6 +1432,68 @@ void test_vm_v2_functions_with_stdlib() {
 }
 #endif // ZITH_ENABLE_C_INTEROP
 
+// VM v2 memory-backed slots must fit the 16-bit slot size rule in
+// hir-to-vm.cpp. The rule applies after the struct size is rounded to 8-byte
+// alignment: a struct whose rounded size reaches 0x10000 is rejected with
+// status 5, and one just under the limit lowers and runs like native.
+void test_vm_v2_slot_size_limit_for_memory_struct() {
+    const auto root = std::filesystem::temp_directory_path() / "zith-vm-v2-slot-size";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+
+    const auto writeSource = [&](const std::filesystem::path &path, int arrayLen) {
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        output << "struct Huge {\n"
+                  "    a: ["
+               << arrayLen
+               << "]char,\n"
+                  "}\n"
+                  "fn main(): i32 {\n"
+                  "    var h: Huge;\n"
+                  "    return 3;\n"
+                  "}\n";
+    };
+
+    const auto lowerSlotSource = [&](int arrayLen, vm::LowerResult &lowered,
+                                     vm::RunResult &run) -> bool {
+        const auto source = root / ("slot-" + std::to_string(arrayLen) + ".zithm");
+        writeSource(source, arrayLen);
+        memory::Arena arena;
+        Options options(arena);
+        options.includeDirs.push(ZITH_STDLIB_DIR);
+        options.targetStage = session::Stage::HirLowered;
+        session::CompilationSession session(options, source.string());
+        session.setBuffered(true);
+        if (!session.runTo(session::Stage::HirLowered))
+            return false;
+        memory::Arena vmArena;
+        vm::Module module(vmArena);
+        lowered = vm::lowerModule(session.hirModule(), session.interner(), session.types(), vmArena,
+                                  module);
+        if (!lowered.ok)
+            return true;
+        vm::Vm machine;
+        run = machine.runMain(module);
+        return true;
+    };
+
+    vm::LowerResult accepted;
+    vm::RunResult acceptedRun;
+    CHECK(lowerSlotSource(65528, accepted, acceptedRun),
+          "struct with a rounded size of 65528 bytes reaches the VM lowering stage");
+    CHECK(accepted.ok, "struct with a rounded size of 65528 bytes lowers into VM v2");
+    CHECK(acceptedRun.status == vm::RunStatus::Ok && acceptedRun.exitCode == 3,
+          "struct with a rounded size of 65528 bytes runs with the native exit code");
+
+    vm::LowerResult rejected;
+    vm::RunResult rejectedRun;
+    CHECK(lowerSlotSource(65529, rejected, rejectedRun),
+          "struct with a rounded size of 65536 bytes reaches the VM lowering stage");
+    CHECK(!rejected.ok, "struct with a rounded size of 65536 bytes is rejected by VM lowering");
+    CHECK(rejected.message == "unsupported slot size in v2 lowering",
+          "oversized memory slot reports the slot size status message");
+}
+
 void test_vm_v2_extern_putchar() {
     const auto root = std::filesystem::temp_directory_path() / "zith-vm-v2-tests";
     std::filesystem::remove_all(root);
@@ -2515,6 +2577,7 @@ void test_vm_v2() {
     test_vm_v2_hello_virtual_stdlib();
     test_vm_v2_functions_with_stdlib();
 #endif // ZITH_ENABLE_C_INTEROP
+    test_vm_v2_slot_size_limit_for_memory_struct();
     test_vm_v2_extern_putchar();
     test_vm_v2_extern_snprintf_subset();
     test_vm_v2_call_range_multi_args();
