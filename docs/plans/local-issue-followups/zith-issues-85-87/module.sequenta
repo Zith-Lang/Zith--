@@ -1,0 +1,7 @@
+# module: zith-issues-85-87
+
+1. record_named_block_break_post_beta() -> beta_named_break_docs_checked
+2. align_adr_status_and_numbering() -> adr_drift_docs_checked
+3. diagnose_vm_v2_status5_cases() -> vm_v2_status5_causes_recorded
+4. correct_vm_v2_parity_exclusions() -> parity_docs_match_causes
+5. cover_vm_slot_size_rule() -> vm_v2_slot_rule_test_passes

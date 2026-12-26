@@ -1,0 +1,61 @@
+[1]
+task: zith-issues-85-87::record_named_block_break_post_beta
+status: done
+desc: Record that break to a plain named block is post-beta (issue #85).
+impl:
+  - Contract, status row, ADR-0074, discrepancy table and research item say post-beta.
+  - Add the beta roadmap Step 2 disposition and the future-implementation checklist.
+  - Compiler behaviour unchanged: E2010 stays.
+tests:
+  | id | dado | quando | então |
+  | NB-1 | break to a named block | run test-frontend-modern-pipeline | E2010 is reported |
+  | NB-2 | documentation consistency | run docs checks | all pass |
+
+[2]
+task: zith-issues-85-87::align_adr_status_and_numbering
+status: done
+desc: Make ADR status, numbering and superseded citations consistent (issue #86).
+impl:
+  - ADR-0009 status moves to accepted for the validated slice; text unchanged.
+  - Stale notes (ADR-0075 and stdlib plans) updated to point at survivors.
+  - Dated audits are not rewritten.
+tests:
+  | id | dado | quando | então |
+  | ADR-1 | live docs | grep retired numbers and superseded proposal | no live citation of the retired pointer |
+  | ADR-2 | docs checks | run docs-consistency, concepts-consistency, deltas-consistency, test-docs | all pass |
+
+[3]
+task: zith-issues-85-87::diagnose_vm_v2_status5_cases
+status: done
+desc: Record the verified cause for each of the six status-5 parity cases (issue #87).
+impl:
+  - Run test-stdlib-parity and the zithc --virtual-machine probe per case.
+  - Record each observed cause in docs/vm-v2-stdlib-parity.md.
+tests:
+  | id | dado | quando | então |
+  | DIAG-1 | six parity cases | run test-stdlib-parity | cause per case matches the document |
+
+[4]
+task: zith-issues-85-87::correct_vm_v2_parity_exclusions
+status: done
+desc: Correct exclusion reasons and promote cases that now pass (issue #87).
+impl:
+  - The four passing console and allocator cases stay in the table as scope notes; the harness compares every non-excluded row on both paths, so no new rows were needed.
+  - Keep console_println_format_int and hash_map_u64_put_get excluded with corrected causes.
+  - Update docs/vm-v2-stdlib-parity.md and implementation-debt item 9.
+tests:
+  | id | dado | quando | então |
+  | PAR-1 | promoted cases | run test-stdlib-parity | passes with no allow-list entry |
+  | PAR-2 | excluded cases | run test-stdlib-parity | ALLOW with corrected reason |
+
+[5]
+task: zith-issues-85-87::cover_vm_slot_size_rule
+status: done
+desc: Focused test for the VM v2 slot size contract (zero and oversized slots).
+impl:
+  - Add a test-vm-v2 case for the size rule. Assert accepted and rejected status, not registers.
+  - Only if the test needs a new seam, propose it first.
+tests:
+  | id | dado | quando | então |
+  | SLOT-1 | slot of size 0 or above 0xFFFF | lower to VM | status 5 with the unsupported slot size message |
+  | SLOT-2 | slot within the rule | lower and run | status ok |
