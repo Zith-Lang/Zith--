@@ -221,7 +221,7 @@ acima e só os itens ainda abertos permanecem neste inventário:
    do VM. Os casos excluídos de console, allocator e hash map permanecem
    classificados em
    [vm-v2-stdlib-parity.md](/home/diogo/Zith/docs/vm-v2-stdlib-parity.md).
-   Quatro deles já passam nos dois caminhos. Dois reportam status 5 durante
+   Cinco deles já passam nos dois caminhos. Dois reportam status 5 durante
    VM lowering por motivos verificados: `console_println_format_int` (formatação
    variádica fora do subset de lowering da v2) e `hash_map_u64_put_get`
    (`memset` fora de `kValidatedExterns`). Nenhum é causado pela regra de slot

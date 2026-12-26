@@ -40,7 +40,7 @@ task: zith-issues-85-87::correct_vm_v2_parity_exclusions
 status: done
 desc: Correct exclusion reasons and promote cases that now pass (issue #87).
 impl:
-  - The four passing console and allocator cases stay excluded as scope notes. ADR-0042 keeps allocator contracts out of the VM parity slice, and issue #87 forbids widening that scope. Promoting them is an owner decision.
+  - The five passing console, allocator and InPlace cases stay excluded as scope notes. ADR-0042 keeps allocator contracts out of the VM parity slice, and issue #87 forbids widening that scope. Promoting them is an owner decision.
   - Keep console_println_format_int and hash_map_u64_put_get excluded with corrected causes.
   - Update docs/vm-v2-stdlib-parity.md and implementation-debt item 9.
 tests:
