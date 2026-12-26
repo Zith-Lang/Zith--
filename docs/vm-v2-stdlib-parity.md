@@ -50,24 +50,30 @@ The VM and the native path agree on stdout and exit code for these programs.
 ## Excluded or conditional cases
 
 These cases are diagnostic only because their behavior depends on external
-FFI, allocator, or `InPlace` contracts excluded from this parity slice.
-Six currently report status 5 during VM lowering with the detail
-`unsupported slot size in v2 lowering`. This is the observed blocker, not a
-claim that the exclusion category caused that diagnostic.
+FFI, allocator, or `InPlace` contracts excluded from this parity slice. The
+exclusion categories are scope notes. The observation column records the
+diagnostic measured on the current tree.
 
 | Program | Exclusion category | Current observation |
-| --- | --- |
-| `console_println_literal` | console output and `dyn Allocator` layout | status 5, VM lowering |
-| `console_print_no_newline` | console output and `dyn Allocator` layout | status 5, VM lowering |
-| `console_println_two_literals` | console output and `dyn Allocator` layout | status 5, VM lowering |
-| `console_println_format_int` | console output, allocator, and variadic formatting | status 5, VM lowering |
-| `hash_map_u64_put_get` | stdlib hash-map allocator and external FFI contracts | status 5, VM lowering |
-| `allocator_heap_dyn_dispatch` | allocator and `dyn Allocator` contracts | status 5, VM lowering |
-| `inplace_opaque_contract` | allocator and `InPlace` contracts | currently passes on both paths |
+| --- | --- | --- |
+| `console_println_literal` | console output and `dyn Allocator` layout | passes on both paths |
+| `console_print_no_newline` | console output and `dyn Allocator` layout | passes on both paths |
+| `console_println_two_literals` | console output and `dyn Allocator` layout | passes on both paths |
+| `console_println_format_int` | console output, allocator, and variadic formatting | status 5, VM lowering: `variadic print formatting is not in the v2 lowering subset` (`hir-to-vm.cpp`) |
+| `hash_map_u64_put_get` | stdlib hash-map allocator and external FFI contracts | status 5, VM lowering: `unsupported resolved call target 'memset'`; `memset` is not in `kValidatedExterns` (`src/vm/vm-v2.cpp`) |
+| `allocator_heap_dyn_dispatch` | allocator and `dyn Allocator` contracts | passes on both paths |
+| `inplace_opaque_contract` | allocator and `InPlace` contracts | passes on both paths |
+
+The slot-size rule (`unsupported slot size in v2 lowering`) is not the blocker
+for any of these cases. It applies to memory-backed slots whose rounded size is
+0 or above `0xFFFF`. It is covered by `test_vm_v2_slot_size_limit_for_memory_struct`
+in `tests/test-vm-v2.cpp`.
 
 The allow-list accepts only unsupported status 5 for these excluded cases.
 Remove an allowance only when a case is in scope and has passing parity
-evidence. Keep excluded cases classified even if they currently pass.
+evidence. Keep excluded cases classified even if they currently pass. A passing
+case that diverges in output or exit code still fails the harness, even when it
+carries an allow reason.
 
 ## Guarding against silent divergence
 

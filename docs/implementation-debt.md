@@ -221,10 +221,12 @@ acima e só os itens ainda abertos permanecem neste inventário:
    do VM. Os casos excluídos de console, allocator e hash map permanecem
    classificados em
    [vm-v2-stdlib-parity.md](/home/diogo/Zith/docs/vm-v2-stdlib-parity.md).
-   Seis deles reportam atualmente status 5 durante VM lowering com
-   `unsupported slot size in v2 lowering`. O harness só permite esse status
-   com uma categoria de exclusão explícita. Trap, OOM e divergências de
-   comportamento continuam a falhar.
+   Quatro deles já passam nos dois caminhos. Dois reportam status 5 durante
+   VM lowering por motivos verificados: `console_println_format_int` (formatação
+   variádica fora do subset de lowering da v2) e `hash_map_u64_put_get`
+   (`memset` fora de `kValidatedExterns`). Nenhum é causado pela regra de slot
+   size. O harness só permite status 5 com uma categoria de exclusão explícita.
+   Trap, OOM e divergências de comportamento continuam a falhar.
 ### 4. Bare `opaque` mantém tags estáveis através de imports e cache
 
 - Estado atual: o typeId canónico é derivado do namespace do módulo, ordem
