@@ -1345,6 +1345,21 @@ Step 2 discrepancy table and website source-file recheck, 2026-11-24:
   tree, not the `test-examples` manifest), `zithc create` wrote
   `src/main.zithm`, and `git diff --check` passed in both repositories.
 
+Step 2 named-block break disposition, 2026-12-26 (issue #85):
+
+- Decision: `break <name>;` on a plain named block (`name: { ... }`) is
+  post-beta. The compiler keeps rejecting it with `E2010`
+  (`test_break_to_named_block_is_rejected`). Loop labels (`break outer;`,
+  `continue outer;`) are unchanged.
+- Recorded in `docs/Zith--.md`, the `docs/impl-status.md` row (`Spec only
+  (post-beta)`), ADR-0074, `docs/spec-status-discrepancy-table.md`, and the
+  `docs/research/local-issues/named-block-break-contract.md` item (resolved).
+- Post-beta implementation needs: target resolution for `break <name>;` in
+  sema, the HIR exit for a plain named block, and diagnostics for unknown or
+  ambiguous labels. Deferred named blocks (`'name: { ... }`) keep their own
+  scope under ADR-0074.
+- Not a public promise. Nothing here is published as a beta feature.
+
 Step 4 beta module list and `std`/`soon` drift, 2026-11-24:
 
 - Action 1 recheck found a real drift. Commit `51bc0487` ("refactor(stdlib):
