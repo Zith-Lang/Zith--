@@ -77,6 +77,8 @@ DiscoveryResult discoverCSources(const std::vector<std::string> &roots);
 CCompileResult compileCSource(const CCompileRequest &request);
 LinkResult linkNative(const LinkRequest &request);
 bool isValidLibraryName(std::string_view name);
+/// Whether an explicit target triple matches the host's architecture and ABI.
+bool isHostCompatibleTriple(std::string_view targetTriple);
 std::string displayCommand(const std::vector<std::string> &arguments);
 
 /// Run `arguments` as a child process, capturing merged stdout/stderr into

@@ -50,6 +50,20 @@ LLD_HAS_DRIVER(macho)
 
 namespace zith::cc {
 
+bool isHostCompatibleTriple(const std::string_view targetTriple) {
+    if (targetTriple.empty())
+        return true;
+#ifdef ZITH_HAS_LLVM
+    const llvm::Triple target{std::string(targetTriple)};
+    const llvm::Triple host(llvm::sys::getDefaultTargetTriple());
+    return target.getArch() == host.getArch() && target.getSubArch() == host.getSubArch() &&
+           target.getOS() == host.getOS() && target.getObjectFormat() == host.getObjectFormat() &&
+           target.getEnvironmentName() == host.getEnvironmentName();
+#else
+    return false;
+#endif
+}
+
 namespace {
 
 const char *compilerDriverPath() {
@@ -151,19 +165,6 @@ int normalizeExitStatus(const int status) {
     return triple.find("wasm32") != std::string::npos || triple.find("wasm64") != std::string::npos;
 }
 
-[[maybe_unused]] bool isHostCompatibleTriple(const std::string &targetTriple) {
-    if (targetTriple.empty())
-        return true;
-#ifdef ZITH_HAS_LLVM
-    llvm::Triple target(targetTriple);
-    llvm::Triple host(llvm::sys::getDefaultTargetTriple());
-    return target.getArch() == host.getArch() && target.getOS() == host.getOS() &&
-           target.getObjectFormat() == host.getObjectFormat();
-#else
-    return true;
-#endif
-}
-
 #if ZITH_C_COMPILE_AVAILABLE
 void appendTccError(void *opaque, const char *message) {
     auto *output = static_cast<std::string *>(opaque);
@@ -245,7 +246,7 @@ CCompileResult compileWithEmbeddedBackend(const CCompileRequest &request) {
 
     std::vector<std::string> arguments = {
         request.driverOverride.empty() ? compilerDriverPath() : request.driverOverride.c_str()};
-    if (!request.targetTriple.empty())
+    if (!request.targetTriple.empty() && !isHostCompatibleTriple(request.targetTriple))
         arguments.push_back("--target=" + request.targetTriple);
     if (!request.sysroot.empty())
         arguments.push_back("--sysroot=" + request.sysroot);
@@ -277,7 +278,7 @@ LinkResult linkWithExternalCc(const LinkRequest &request) {
 
     std::vector<std::string> arguments = {
         request.driverOverride.empty() ? compilerDriverPath() : request.driverOverride.c_str()};
-    if (!request.targetTriple.empty())
+    if (!request.targetTriple.empty() && !isHostCompatibleTriple(request.targetTriple))
         arguments.push_back("--target=" + request.targetTriple);
     if (!request.sysroot.empty())
         arguments.push_back("--sysroot=" + request.sysroot);

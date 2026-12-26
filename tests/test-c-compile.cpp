@@ -1,3 +1,4 @@
+#include "cc/driver.hpp"
 #include "cli/commands.hpp"
 #include "cli/options.hpp"
 #include "session/compilation-session.hpp"
@@ -9,6 +10,11 @@
 #include <fstream>
 #include <functional>
 #include <string>
+
+#ifdef ZITH_HAS_LLVM
+#include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/Triple.h>
+#endif
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -78,6 +84,28 @@ size_t countOccurrences(const std::string &haystack, const std::string &needle) 
         pos += needle.size();
     }
     return count;
+}
+
+void test_host_triple_compatibility_includes_abi() {
+#ifdef ZITH_HAS_LLVM
+    const std::string hostTriple = llvm::sys::getDefaultTargetTriple();
+    CHECK(cc::isHostCompatibleTriple(hostTriple), "the exact host triple matches its ABI");
+
+    const llvm::Triple host(hostTriple);
+    if (host.getOS() == llvm::Triple::Linux && host.getEnvironment() == llvm::Triple::GNU) {
+        std::string muslTriple = hostTriple;
+        const auto gnuSuffix = muslTriple.rfind("gnu");
+        CHECK(gnuSuffix != std::string::npos, "GNU host triple exposes its environment suffix");
+        if (gnuSuffix != std::string::npos) {
+            muslTriple.replace(gnuSuffix, 3U, "musl");
+            CHECK(!cc::isHostCompatibleTriple(muslTriple),
+                  "a musl target is not treated as a GNU host ABI");
+        }
+    }
+#else
+    CHECK(!cc::isHostCompatibleTriple("x86_64-unknown-linux-musl"),
+          "without LLVM, an explicit target is conservatively not assumed host-compatible");
+#endif
 }
 
 void test_cli_flag_parses_repeated_c_source_dirs() {
@@ -229,6 +257,7 @@ void test_libclang_header_import_can_link_discovered_c_source() {
 #endif
 
 void test_c_compile() {
+    test_host_triple_compatibility_includes_abi();
     test_cli_flag_parses_repeated_c_source_dirs();
     test_help_mentions_c_source_dir();
     test_completion_mentions_c_source_dir();
