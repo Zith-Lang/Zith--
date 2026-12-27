@@ -12,8 +12,9 @@ user iterators without conflating membership with iteration.
 
 Early design options treated `in` as sugar for iteration or transformed range
 bounds before lowering. Both choices fail: membership needs `bool` over `lo/hi`
-without altering bounds, and user iterators require `next(self): ?T` rather than
-a containment method. There is also no reason to restrict membership to ranges,
+without altering bounds, and user iterators require
+`next(self: lend Self): ?T` rather than a containment method. There is also
+no reason to restrict membership to ranges,
 so the protocol should be duck-typed and available to any type with a
 `contains(self, value): bool` method.
 
@@ -44,10 +45,10 @@ also satisfies `Contains` and lowers to bound comparisons.
 Range literals keep raw bounds. The AST/HIR record `openAtLo` and `openAtHi`
 for `lo>..hi`, `lo..<hi` and `lo>..<hi` instead of storing adjusted values.
 
-`Iterator` remains the existing `next(self): ?T` loop protocol used by
-`for (x in iterable)`. Literal integer ranges are an additional direct loop
-path with implicit step `1`; float ranges are valid membership ranges but
-are rejected for iteration.
+`Iterator` remains the existing `next(self: lend Self): ?T` loop protocol
+used by `for (x in iterable)`. Literal integer ranges are an additional
+direct loop path with implicit step `1`; float ranges are valid membership
+ranges but are rejected for iteration.
 
 ## Consequences
 

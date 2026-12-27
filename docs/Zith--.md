@@ -1483,7 +1483,7 @@ a fazer parte do contrato de Zith-- depois de implementada e verificada no pipel
   monomorfização antes de HIR.
 - `when`/`match`, `for`, `state`/`dock`/`jump`, pipelines `|>`/`also` com `it`
   explícito, slices, arrays, opcionais, pointers e o protocolo de iterador
-  canonico `next(self): ?T` (`??T` para elementos opcionais).
+  canonico `next(self: lend Self): ?T` (`??T` para elementos opcionais).
 - `if`, `when`/`match` e `for` como estágios de pipeline, com consumo de `it`
   verificado por caminho e resultado normal da expressão de controlo.
 - Funções não-void não podem cair sem valor. Um corpo só termina implicitamente quando um valor

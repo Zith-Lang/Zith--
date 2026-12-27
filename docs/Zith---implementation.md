@@ -783,12 +783,13 @@ observações escalares continua suportado. Esta funcionalidade não cria nem
 expande generic type packs: `Ts...` e `...Ts` pertencem a Zith e ficam fora
 desta implementação. A especificação de Zith-- está em ADR-0061.
 
-For-in usa o protocolo canonico `next(self): ?T`: `null` é o fim da iteração e `Some(T)` é um
-elemento. `next(self): ??T` suporta iteradores com elementos opcionais; o loop variable é `?T`
-e só o `None` exterior termina. O HIR chama `next` no header, ramifica por um branch sobre o
-optional (`HirMakeNone`/tag field para optionals de valor, igualdade a `null` para optionals de
-ponteiro) e extrai o payload com `HirField`/load. O protocolo legacy tagged union
-`next(self): { T, End }` continua aceite durante a migração, emitindo `HirUnionCheck`/`HirUnionCast`.
+For-in usa o protocolo canonico `next(self: lend Self): ?T`: `null` é o fim da iteração e
+`Some(T)` é um elemento. `next(self: lend Self): ??T` suporta iteradores com elementos
+opcionais; o loop variable é `?T` e só o `None` exterior termina. O HIR chama `next` no header,
+ramifica por um branch sobre o optional (`HirMakeNone`/tag field para optionals de valor,
+igualdade a `null` para optionals de ponteiro) e extrai o payload com `HirField`/load. O protocolo
+legacy tagged union `next(self: lend Self): { T, End }` continua aceite durante a migração,
+emitindo `HirUnionCheck`/`HirUnionCast`.
 
 ### Range literal, `in` e `Contains`
 
