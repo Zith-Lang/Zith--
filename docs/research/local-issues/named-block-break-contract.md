@@ -3,45 +3,28 @@
 Status: resolved. Decision: post-beta. The contract, the status row and ADR-0074
 now say so. The compiler keeps rejecting `break name;` with `E2010`.
 
-## Problem Statement
+## Historical Problem Statement
 
-The language documentation promises that `break setup;` exits a plain named
-block, but the focused compiler test expects this form to fail with
-`UnsupportedSyntax`. The implementation status records the behavior as
-spec-only.
+The original audit found conflicting documentation and compiler behavior.
+This finding predates the 2026-12-26 decision below and is retained as audit
+history.
 
-## Solution
+## Resolution, 2026-12-26
 
-Recheck the claim on an approved candidate and decide whether plain
-named-block exits belong in the beta contract. Either implement the approved
-behavior with focused coverage or revise the contract and dependent claims.
+`break name;` for an immediate named block is post-beta, not a beta contract.
+The compiler rejects it with `E2010`. ADR-0074, `docs/Zith--.md`, and
+`docs/impl-status.md` record this disposition. The old citation to
+`docs/09-control-flow.md` was not evidence for Zith-- because that chapter
+belongs to the separate Zith specification.
 
-## User Stories
-
-1. As a language user, I want named-block exit behavior to match the
-   specification, so that documented control flow compiles as described.
-2. As a language user, I want invalid block labels rejected clearly, so that
-   a typo does not exit an unintended block.
-3. As a compiler maintainer, I want the acceptance decision based on an
-   approved candidate, so that dirty-worktree observations do not become
-   beta behavior claims.
-4. As a beta reviewer, I want the Step 2 disposition recorded, so that
-   examples and status do not promise unsupported control flow.
-
-## Implementation Decisions
-
-- Treat this as a public-claim and contract decision before implementation.
-- If accepted for beta, implement `break setup;` for a plain named block and
-  define invalid-label behavior.
-- If not accepted, revise the contract and dependent examples or claims.
-- Record the decision in the Step 2 discrepancy table.
+This resolves the beta-scope question. Any post-beta implementation remains a
+separate task requiring explicit approval.
 
 ## Testing Decisions
 
-- Test externally visible compilation and control-flow behavior.
-- If implemented, cover a valid named-block exit and an invalid label.
-- Use the existing focused control-flow expectation as prior art.
-- Run the relevant compiler test on the approved candidate revision.
+- Keep the rejection covered by `test_break_to_named_block_is_rejected`.
+- If post-beta implementation is approved, add positive control-flow coverage
+  and diagnostics for unknown or ambiguous names.
 
 ## Out Of Scope
 
@@ -51,6 +34,9 @@ behavior with focused coverage or revise the contract and dependent claims.
 
 ## Further Notes
 
-This item is a Step 2 discrepancy, not an automatic implementation blocker.
-The source draft is in
+The original finding remains in the historical audit draft at
 [`generics-traits-beta-queries.md`](../generics-traits-beta-queries.md).
+The disposition is also recorded in
+[`zith-minusminus-beta-roadmap.md`](../../plans/zith-minusminus-beta-roadmap.md)
+and the historical
+[`spec-status-discrepancy-table.md`](../../spec-status-discrepancy-table.md).

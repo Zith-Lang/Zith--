@@ -10,9 +10,13 @@ source-file references rechecked for this beta.
 This table is the Step 2 deliverable "one row per status or public-claim
 issue". It records, for each feature or claim, the specification section, the
 `docs/impl-status.md` entry, the compiler evidence, the discrepancy found, and
-the decision or resolution. It is a log of the 2026-11-24 audit, not a second
-source of truth: `docs/impl-status.md` remains the status authority and
-`docs/Zith--.md` remains the language contract.
+the decision or resolution. It is the historical baseline of the 2026-11-24
+audit, not a current candidate review or a second source of truth.
+Commit `b71d038a` on 2026-12-26 later updated the named-block `break`
+disposition to post-beta. That change records a subsequent decision and does
+not refresh the rest of the 2026-11-24 evidence. `docs/impl-status.md` remains
+the status authority and `docs/Zith--.md` remains the Zith-- language
+contract.
 
 ## Method
 

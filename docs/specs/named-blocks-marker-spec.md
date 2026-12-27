@@ -1,7 +1,11 @@
 # Spec: Blocos Nomeados e `@marker`
 
-> Rascunho de issue para o tracker. Publicar com `gh issue create` e aplicar a
-> label `ready-for-agent`.
+> Estado: rascunho de issue superado pelas decisões aceites em
+> [ADR-0064](../adr/0064-zith-minusminus-named-blocks-and-scope-marker.md) e
+> [ADR-0074](../adr/0074-zith-minusminus-deferred-named-blocks.md). Este
+> documento é mantido como registo histórico, não publicar como contrato ou
+> issue pronta. O marcador atual usa `@scoped`, não `@marker`. Consulte também
+> o contrato em [docs/Zith--.md](../Zith--.md).
 
 ## Problem Statement
 

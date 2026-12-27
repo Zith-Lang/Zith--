@@ -202,6 +202,14 @@ The focused test must assert primary `E2006` for the method use.
 
 ### Named-block exit contract
 
+**Current disposition, 2026-12-26:** `break name;` for an immediate named
+block is post-beta and rejected with `E2010`. This resolves the beta-scope
+question; implementation is not requested. See
+[`ADR-0074`](../adr/0074-zith-minusminus-deferred-named-blocks.md) and the
+named-block issue's [resolution](local-issues/named-block-break-contract.md).
+
+The following records the historical audit proposal:
+
 **Title:** Reconcile `break` from plain named blocks with the beta surface
 
 **Proposed label:** `needs-triage`
@@ -211,16 +219,16 @@ spec-only, so this is not automatically an implementation blocker. Resolve it
 before publication if it remains an advertised or high-priority language
 claim.
 
-**Evidence:** `docs/Zith--.md` and `docs/09-control-flow.md` promise that
-`break setup;` exits a plain named block. The current focused test expects this
-form to fail with `UnsupportedSyntax`. The implementation status records the
-behavior as spec-only.
+**Historical evidence:** The audit cited `docs/Zith--.md` and
+`docs/09-control-flow.md` as conflicting sources. The latter belongs to the
+separate Zith specification, not the Zith-- contract. The 2026-12-26
+disposition is based on ADR-0074, the updated Zith-- contract and status, and
+the focused rejection test.
 
-**Acceptance criteria:** Recheck the canonical contract and test on an
-approved candidate revision. Obtain an owner decision to implement
-`break setup;` with focused success and invalid-label tests, or to revise the
-contract and dependent claims. Record the chosen disposition in the Step 2
-discrepancy table.
+**Historical acceptance criteria:** Recheck the canonical contract and test
+on an approved candidate revision, then record whether the feature belongs in
+the beta contract. These criteria were resolved by the post-beta decision
+above.
 
 ### Deferred named blocks
 

@@ -423,10 +423,11 @@ end-to-end evidence.
 ### 2. Reconcile The Specification, Status, And Compiler
 
 **Window:** Weeks 1-2 for the audit. ABI and runtime-identity implementation
-is recorded for Linux x86-64 under accepted ADR-0066. After Step 1 freezes the
-supported-target matrix, verify the remaining targets and estimate any
-target-specific fixes. That verification remains on the release critical path
-and may extend the candidate window.
+is recorded for Linux x86-64 under accepted ADR-0066. Step 1 froze Linux
+x86-64 GNU as the sole supported beta target. Acceptance evidence for that
+supported target and an estimate of any required fixes remain on the release
+critical path. Linux AArch64 GNU and Windows x86-64/ARM64 remain candidates,
+not pending beta targets unless the approved support scope changes.
 
 **Goal:** establish one evidence-backed account of current Zith-- behavior,
 then complete the release-blocking ABI and runtime identity track before beta
@@ -440,10 +441,11 @@ publication.
    `docs/Zith---implementation.md` for implementation rules. Consult
    `docs/Zith-spec.md` only to catch accidental conflation with the separate
    Zith design.
-3. Create a discrepancy table with one row per status or public-claim issue.
-   Record the feature, source section, status entry, compiler evidence
-   (test name or exact command and result), discrepancy, decision, and
-   resolution.
+3. Maintain the historical discrepancy table, created on 2026-11-24, and
+   refresh it against the approved candidate. Keep one row per status or
+   public-claim issue, with the feature, source section, status entry, compiler
+   evidence (test name or exact command and result), discrepancy, decision,
+   and resolution.
 4. For every `Working` status used in beta material, identify at least one
    passing test or reproducible compiler example. For `Partial`, `Parse-level
    in progress`, `Parse skipped`, `Parse error`, `Recognized only`, `Check
@@ -455,9 +457,14 @@ publication.
    problem and point to the documented alternatives: `import path` binds a
    module namespace, while `from path` imports public symbols directly. If
    the intended form is ambiguous, explain both choices instead of guessing.
+   **Status, 2026-11-24:** the focused frontend and playground regressions
+   were added, and both forms remain invalid with `E1013`; see the dated
+   malformed-source record below.
 6. Add a regression case for `if (cond) expr` when the language contract
    requires a braced body. Keep the syntax invalid and require the diagnostic
    to explain that a block is expected and show the correction using `{ ... }`.
+   **Status, 2026-11-24:** the compiler and playground checks recorded below
+   confirm the actionable `E1012` diagnostic.
 7. Verify each case's source span, primary message, and suggestions. Reject
    generic or blaming messages, unexplained compiler jargon, and cascading
    diagnostics that obscure the first error.
@@ -470,9 +477,14 @@ publication.
    `docs/review-website-inconsistencies-2026-11-02.md`. Mark it fixed with
    evidence, no longer applicable with evidence, or deferred with an explicit
    reason. Do not copy an old recommendation without checking the current
-   website and compiler.
+   website and compiler. **Status, 2026-11-24:** the six recorded website
+   discrepancies were rechecked and fixed in the website; repeat this check
+   for any changed claim in the approved candidate.
 10. Update `docs/impl-status.md` only after behavior has been checked. Update
-   the dated website review and linked documentation to reflect the decision.
+    the dated website review and linked documentation to reflect the decision.
+    **Status, 2026-11-24:** the reviewed website claims and linked docs were
+    updated as recorded below; candidate-specific changes still require a
+    fresh review.
 
 **Commands:**
 
@@ -903,7 +915,7 @@ valid estimate for publication.
 | Repository baselines and beta surface | Re-capture all four repositories before further execution. The 2026-11-24 snapshot is historical, not a current baseline. |
 | Specification, implementation-status, and compiler audit | Recheck against reviewed candidate commits. Do not use the current dirty checkout as candidate evidence. |
 | ABI and runtime identity design | ADR-0066 is accepted. Reconcile the delta under owner review without creating a duplicate ADR. |
-| ABI and runtime identity verification | Remaining target-matrix work and any target-specific fixes are unestimated. Produce a revised range after Step 1 freezes the matrix and Step 2 records missing evidence. This is on the release critical path. |
+| ABI and runtime identity verification | Acceptance evidence for the sole supported target, Linux x86-64 GNU, and any required target-specific fixes remain unestimated. Produce a revised range after Step 2 records the missing evidence. This is on the release critical path. Linux AArch64 GNU and Windows remain candidates, not supported-target gates. |
 | Editor, library, and website onboarding tasks | Historical evidence exists, but current external repository states were not inspected on 2026-12-19. Revalidate and estimate against the new baseline. |
 | Pilot and release candidate | The pilot is not recorded as complete. Begin only after all other acceptance gates, including ABI and runtime identity, pass. |
 

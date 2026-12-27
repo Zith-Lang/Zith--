@@ -1,0 +1,42 @@
+[1]
+task: doc-reconcile::named_blocks
+status: done
+desc: Harmonize named-block records with the accepted Zith-- contract and preserve full-Zith references.
+impl:
+  - Mark docs/research/local-issues/named-block-break-contract.md resolved by the 2026-12-26 post-beta decision without deleting its historical evidence.
+  - Add a dated disposition to the named-block entry in docs/research/generics-traits-beta-queries.md and docs/research/generics-traits-beta-audit.md.
+  - Mark docs/specs/named-blocks-marker-spec.md as a superseded issue draft and point to the accepted @scoped contract in ADR-0064 and ADR-0074.
+  - Correct memory/named-blocks-scope-marker.md so docs/09-control-flow.md is not presented as a Zith-- contract source.
+tests:
+  | id | dado | quando | então |
+  | NB-1 | accepted post-beta decision | inspect named-block records | break name is post-beta and no longer needs triage |
+  | NB-2 | full-Zith control-flow chapter | inspect contract pointers | docs/09-control-flow.md is not cited as Zith-- authority |
+  | NB-3 | old @marker draft | inspect its status | the draft is explicitly superseded and retained as history |
+
+[2]
+task: doc-reconcile::roadmap_state
+status: done
+desc: Reconcile Step 2 action statuses, the frozen beta target matrix, and the dated discrepancy-table baseline.
+impl:
+  - Record Actions 5 and 6 of Step 2 as satisfied by the dated evidence already in the roadmap, without marking other Step 2 work complete.
+  - Replace remaining-target wording with pending acceptance evidence for Linux x86-64 GNU, the sole supported beta target, and distinguish candidate platforms.
+  - Clarify that docs/spec-status-discrepancy-table.md is the 2026-11-24 audit baseline and that commit b71d038a later records the named-block decision.
+tests:
+  | id | dado | quando | então |
+  | RP-1 | frozen target matrix | inspect roadmap estimates and Step 2 window | only Linux x86-64 GNU remains a supported beta target |
+  | RP-2 | historical Step 2 log | inspect Actions 5 and 6 | completed evidence is visible without implying full Step 2 completion |
+  | RP-3 | discrepancy-table history | inspect its introduction | the 2026-11-24 baseline and 2026-12-26 disposition are distinct |
+
+[3]
+task: doc-reconcile::open_conflicts
+status: done
+desc: Publish a single current register of unresolved contract and beta-scope decisions.
+impl:
+  - Add docs/research/local-issues/open-contract-conflicts.md with the six still-open items, each linked to its dossier and stating the decision required without prescribing implementation.
+  - Update docs/research/local-issues/README.md to link the register and list only unresolved items under Needs Triage.
+  - Keep the named-block break dossier out of the open register because ADR-0074 and the 2026-12-26 roadmap entry resolve it as post-beta.
+tests:
+  | id | dado | quando | então |
+  | OC-1 | six unresolved local issues | inspect the register | all six appear once with their decision boundary and source dossier |
+  | OC-2 | resolved named-block break item | inspect the triage index | it is under a resolved category and absent from the open list |
+  | DOC-1 | reconciliation files only | run the scoped whitespace and documentation checks | git diff --check for task-owned files, scripts/check-docs-consistency.py, and docs-consistency pass |

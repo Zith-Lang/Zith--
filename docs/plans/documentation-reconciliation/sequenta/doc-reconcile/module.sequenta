@@ -1,0 +1,9 @@
+# module: doc-reconcile
+
+1. named_blocks() -> reconciled_named_block_records
+
+2. roadmap_state() -> reconciled_roadmap_records
+   depends_on: doc-reconcile::named_blocks
+
+3. open_conflicts() -> current_open_conflict_register
+   depends_on: doc-reconcile::roadmap_state

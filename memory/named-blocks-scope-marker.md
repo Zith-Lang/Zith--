@@ -4,8 +4,10 @@ Zith-- has two new statement forms, valid only directly in a `fn`/`state`
 body (or as a pipeline stage): a plain named block `setup: { ... }` and a
 scope-marker block `render: @scoped(a, b) { ... }`. The design contract lives
 in [ADR-0064](../docs/adr/0064-zith-minusminus-named-blocks-and-scope-marker.md),
-`docs/Zith--.md`, and `docs/09-control-flow.md` section 9.6. This note records
-the non-obvious implementation facts.
+[`docs/Zith--.md`](../docs/Zith--.md), and
+[ADR-0074](../docs/adr/0074-zith-minusminus-deferred-named-blocks.md). The
+separate Zith specification's `docs/09-control-flow.md` is not a Zith--
+contract source. This note records the non-obvious implementation facts.
 
 ## The macro is `scoped`, not `marker`
 

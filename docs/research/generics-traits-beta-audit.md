@@ -185,7 +185,10 @@ approved beta claim promises them.
   `break setup;`, while the focused test expects `UnsupportedSyntax` and
   implementation status says spec-only. Resolve as a Step 2 discrepancy.
   Implementation is required only if the behavior remains an advertised beta
-  claim.
+  claim. **Disposition, 2026-12-26:** this historical finding was resolved as
+  post-beta in ADR-0074 and `docs/Zith--.md`; the compiler continues to reject
+  `break name;` with `E2010`. The earlier citation to `docs/09-control-flow.md`
+  refers to the separate Zith specification, not the Zith-- contract.
 - **Deferred named blocks:** ADR-0074 accepts the feature, but implementation
   status marks it spec-only. Check beta-facing material, examples, and
   first-use tasks before assigning implementation priority.

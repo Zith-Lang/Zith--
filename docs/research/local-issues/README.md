@@ -7,6 +7,10 @@ generics-and-traits audit. They have not been published to an issue tracker.
 The beta roadmap is used to classify priority, not to claim that a release
 gate has passed.
 
+[`open-contract-conflicts.md`](open-contract-conflicts.md) is the current
+register of unresolved contract and beta-scope decisions. Its entries require
+an owner decision before they become implementation work.
+
 ## Implemented Locally, Unpublished
 
 - [Assert the missing-bound diagnostic](missing-bound-diagnostic.md): Step 2
@@ -25,17 +29,21 @@ release gate. No issue or label was published.
 - [Resolve alias-qualified generic trait bounds](alias-qualified-trait-bounds.md):
   Step 2 contract and candidate-scope decision.
 - [Document expected-result generic inference](expected-result-generic-inference.md):
-  Step 2 documentation reconciliation.
+  Step 2 contract and documentation decision.
 - [Decide optional and slice blanket owners](optional-slice-blanket-owners.md):
   Step 2 contract decision.
-- [Reconcile plain named-block exits](named-block-break-contract.md):
-  Step 2 public-claim decision.
 - [Confirm deferred named blocks remain post-beta](deferred-named-blocks-beta-scope.md):
   Step 2 beta-scope decision.
 - [Decide observing pack-spread scope](observing-pack-spread.md):
   Step 2 contract and beta-scope decision.
 - [Define dynamic trait requirement visibility](trait-dynamic-requirement-visibility.md):
   Step 2 visibility decision.
+
+## Resolved Locally
+
+- [Reconcile plain named-block exits](named-block-break-contract.md):
+  resolved on 2026-12-26 as post-beta under ADR-0074. The compiler continues
+  to reject `break name;` with `E2010`.
 
 ## Experiment Boundary
 
