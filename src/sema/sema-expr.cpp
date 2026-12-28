@@ -473,6 +473,42 @@ TypeId PerModuleSema::inferBinary(frontend::ExprId id) {
         if (!sameType(left, right))
             report(expr.span, "comparison between incompatible types",
                    diagnostics::err::TypeMismatch);
+        // `==`/`!=` are structural and accept any same-typed operands (structs,
+        // arrays, optionals compare field by field). Ordering operators lower to
+        // a single LLVM `icmp`/`fcmp`, which is invalid for aggregates and would
+        // abort codegen, so restrict them to scalar operands.
+        const bool ordering = expr.text == "<" || expr.text == ">" || expr.text == "<=" ||
+                              expr.text == ">=";
+        if (ordering) {
+            // Reject only kinds that are definitely aggregates; a type variable
+            // or unresolved generic must stay accepted so `maxOf<T>` checks
+            // before `T` is instantiated with a scalar.
+            const auto definitely_aggregate = [&](TypeId type) {
+                switch (type_table.kindOf(type_table.stripQualifiers(type))) {
+                case TypeKind::Array:
+                case TypeKind::Slice:
+                case TypeKind::Struct:
+                case TypeKind::Union:
+                case TypeKind::Optional:
+                case TypeKind::Dyn:
+                case TypeKind::Sum:
+                case TypeKind::Pack:
+                case TypeKind::Function:
+                case TypeKind::Trait:
+                    return true;
+                default:
+                    return false;
+                }
+            };
+            if (definitely_aggregate(left) || definitely_aggregate(right)) {
+                report(expr.span,
+                       "ordering comparison requires scalar operands; use `==`/`!=` to compare "
+                       "aggregates",
+                       diagnostics::err::TypeMismatch);
+                result = error_type;
+                return result;
+            }
+        }
         result = bool_type;
     } else if (sema::isShiftOp(expr.text) || sema::isBitwiseOp(expr.text)) {
         // Both operands must be integers (after the numeric-literal adaptation above) and

@@ -394,6 +394,96 @@ static void test_optional_aggregate_narrowing_runtime() {
     CHECK_EQ(r.exitCode, 0, "proven optional aggregate reads return the payload value");
 }
 
+// `==`/`!=` on structs, arrays and non-niche optionals must compare every
+// field/element. An earlier lowering extracted only field 0, so it ignored the
+// optional discriminant and every struct field past the first, and produced an
+// invalid LLVM `icmp` for arrays.
+static void test_structural_equality_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "struct Inner { a: i32, b: i32 }\n"
+                          "struct Outer { p: Inner, q: [2]i32, f: f64 }\n"
+                          "fn make(b: bool, v: i32): ?i32 {\n"
+                          "    if (b) { return v; }\n"
+                          "    return null;\n"
+                          "}\n"
+                          "fn main(): i32 {\n"
+                          "    let x = Outer { p: Inner { a: 1, b: 2 }, q: [3, 4], f: 1.5 };\n"
+                          "    let y = Outer { p: Inner { a: 1, b: 2 }, q: [3, 4], f: 1.5 };\n"
+                          "    let z = Outer { p: Inner { a: 1, b: 9 }, q: [3, 4], f: 1.5 };\n"
+                          "    if (not (x == y)) { return 1; }\n"
+                          "    if (x != y) { return 2; }\n"
+                          "    if (x == z) { return 3; }\n"
+                          "    if (not (x != z)) { return 4; }\n"
+                          "    let a: [3]u64 = [1u64, 2u64, 3u64];\n"
+                          "    let b: [3]u64 = [1u64, 2u64, 9u64];\n"
+                          "    if (a == b) { return 5; }\n"
+                          "    if (not (a != b)) { return 6; }\n"
+                          "    let some0 = make(true, 0);\n"
+                          "    let none0 = make(false, 0);\n"
+                          "    if (some0 == none0) { return 7; }\n"
+                          "    if (not (some0 != none0)) { return 8; }\n"
+                          "    if (not (make(true, 5) == make(true, 5))) { return 9; }\n"
+                          "    return 0;\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "structural equality uses the modern codegen pipeline");
+    CHECK(r.ok, "struct, array and optional equality compiles and runs");
+    CHECK_EQ(r.errorCount, 0u, "the structural equality module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 0, "== / != compare every field, element and optional discriminant");
+}
+
+// Ordering operators lower to a single `icmp`/`fcmp`, which LLVM rejects for
+// aggregates. Sema must reject them before codegen aborts the process.
+static void test_aggregate_ordering_is_rejected() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "struct S { v: i32 }\n"
+                          "fn main(): i32 {\n"
+                          "    let a = S { v: 1 };\n"
+                          "    let b = S { v: 2 };\n"
+                          "    if (a < b) { return 1; }\n"
+                          "    return 0;\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(!r.ok, "ordering a struct is a compile error, not a codegen abort");
+    CHECK(r.hasMessage("ordering comparison requires scalar operands"),
+          "the ordering rejection names the scalar-operand requirement");
+}
+
+// `&x` on an addressable non-local (an external C global, a top-level const)
+// must take the global's address. The unary `&` path used to re-list only a
+// subset of the addressable cases and returned null for these.
+static void test_address_of_external_global_runtime() {
+#ifdef ZITH_ENABLE_C_INTEROP
+    ModernFileCodegenTest t;
+    t.opts.flags.emitIr(true);
+    t.opts.cSourceDirs.push("c");
+    t.write("addr-globals.h", "extern int addr_counter;\n");
+    t.write("c/addr_globals.c", "int addr_counter = 41;\n");
+    t.write("ZithProject.toml", "[ffi]\n"
+                                "c_source_dirs = [\"c\"]\n");
+    t.write("main.zithm", "import \"addr-globals.h\"\n"
+                          "fn bump(p: *i32): i32 {\n"
+                          "    *p = (*p) + 1;\n"
+                          "    return *p;\n"
+                          "}\n"
+                          "fn main(): i32 {\n"
+                          "    let seen = bump(&addr_counter);\n"
+                          "    if (seen != 42) { return 1; }\n"
+                          "    if (addr_counter != 42) { return 2; }\n"
+                          "    return 0;\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(r.ok, "&external_global compiles and runs");
+    CHECK_EQ(r.errorCount, 0u, "the &external_global module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 0, "&external_global yields the global's address, not a null value");
+    CHECK(r.output.find("ptr @addr_counter") != std::string::npos,
+          "&external_global takes the address of the C global declaration");
+#endif
+}
+
 // An aggregate literal passed straight into an `opaque` parameter is erased in
 // place. The HIR lowering must keep the literal's concrete type while wrapping
 // it in `make_opaque`; otherwise the literal is emitted with the opaque
@@ -2577,6 +2667,33 @@ static void test_state_machine_loop_executes() {
     CHECK_EQ(r.exitCode, 10, "state loop returns exactly 10");
 }
 
+static void test_const_array_index_addresses_global() {
+    // Regression: indexing a top-level `const` aggregate (`raw TABLE[i]`) used
+    // to fall through `CodeGenEmit::emitAddrOf` to the value-spill fallback,
+    // materializing a fresh copy of the whole array on the stack at every use
+    // site and letting GlobalDCE delete the never-addressed global. Indexing
+    // must GEP into the module-level global instead.
+    ModernFileCodegenTest t;
+    t.opts.flags.emitIr(true);
+    t.write("main.zithm", "const TABLE: [3]u64 = [10u64, 20u64, 30u64];\n"
+                          "extern fn printf(fmt: *char, ...): i32\n"
+                          "fn pick(i: u64): u64 {\n"
+                          "    return raw TABLE[i];\n"
+                          "}\n"
+                          "fn main(): i32 {\n"
+                          "    _ = printf(\"%llu\\n\", pick(1u64));\n"
+                          "    return 0;\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(r.ok, "const-array indexing program compiles and runs");
+    CHECK_EQ(r.exitCode, 0, "const-array indexing program exits zero");
+    CHECK(r.output.find("getelementptr [3 x i64], ptr @_zith_main.TABLE") != std::string::npos,
+          "const-array index GEPs into the module-level global");
+    CHECK(r.output.find("alloca [3 x i64]") == std::string::npos,
+          "const-array index does not spill a stack copy of the array");
+}
+
 static void test_state_tail_calls_emit_musttail() {
     ModernFileCodegenTest t;
     t.opts.flags.emitIr(true);
@@ -3503,6 +3620,55 @@ static void test_dock_indexed_state_value_runtime() {
     auto r = t.run();
     CHECK(r.ok, "dock accepts a state value loaded from an indexed table");
     CHECK_EQ(r.exitCode, 41, "the index-selected state is called");
+}
+
+// A state value read out of a table and bound to a local is an optional
+// aggregate (`?state(...)`), not a bare-pointer niche. Codegen must lower it as
+// the tagged `{ ptr, i1 }` layout so the payload extraction reads field 0; a
+// pointer-shaped niche here made the extraction `getelementptr ptr, ...` on a
+// non-struct and abort IR verification (E5001).
+static void test_bound_state_value_dock_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "state One(n: u64): u64 { return n + 1u64; }\n"
+                          "state Two(n: u64): u64 { return n + 2u64; }\n"
+                          "const TBL: [2]state(u64): u64 = [One, Two];\n"
+                          "fn main(): i32 {\n"
+                          "    let f = TBL[1u64];\n"
+                          "    let v = dock (raw f)(10u64);\n"
+                          "    if (v != 12u64) { return 1; }\n"
+                          "    return 0;\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(r.ok, "a bound optional state value compiles, links and docks");
+    CHECK_EQ(r.errorCount, 0u, "the bound-state-value module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 0, "docking a state value bound from a table calls the right state");
+}
+
+// The same layout rule applies to `?fn`: a function-typed optional is a tagged
+// `{ ptr, i1 }` aggregate, not a bare-pointer niche, so `is null`, `must` and
+// the payload call all lower against the struct representation.
+static void test_optional_function_value_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "fn add1(x: u64): u64 { return x + 1u64; }\n"
+                          "fn maybe(b: bool): ?fn(u64): u64 {\n"
+                          "    if (b) { return add1; }\n"
+                          "    return null;\n"
+                          "}\n"
+                          "fn main(): i32 {\n"
+                          "    let present = maybe(true);\n"
+                          "    if (present is null) { return 1; }\n"
+                          "    let absent = maybe(false);\n"
+                          "    if (not (absent is null)) { return 2; }\n"
+                          "    let fn_value = must present;\n"
+                          "    if (fn_value(41u64) != 42u64) { return 3; }\n"
+                          "    return 0;\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(r.ok, "an optional function value compiles, links and runs");
+    CHECK_EQ(r.errorCount, 0u, "the optional-function module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 0, "?fn lowers as a tagged aggregate with a working payload call");
 }
 
 static void test_jump_indexed_state_value_does_not_grow_stack() {
@@ -5660,6 +5826,12 @@ static void test_codegen() {
     test_imported_tagged_union_is_member_runtime();
     printf("Running test_optional_aggregate_narrowing_runtime\n");
     test_optional_aggregate_narrowing_runtime();
+    printf("Running test_structural_equality_runtime\n");
+    test_structural_equality_runtime();
+    printf("Running test_aggregate_ordering_is_rejected\n");
+    test_aggregate_ordering_is_rejected();
+    printf("Running test_address_of_external_global_runtime\n");
+    test_address_of_external_global_runtime();
     printf("Running test_pack_literal_erased_into_opaque_runtime\n");
     test_pack_literal_erased_into_opaque_runtime();
     printf("Running test_null_member_in_pack_literal_runtime\n");
@@ -5730,6 +5902,8 @@ static void test_codegen() {
     test_narrowing_numeric_cast_const_diagnostics();
     printf("Running test_state_machine_loop_executes\n");
     test_state_machine_loop_executes();
+    printf("Running test_const_array_index_addresses_global\n");
+    test_const_array_index_addresses_global();
     printf("Running test_state_tail_calls_emit_musttail\n");
     test_state_tail_calls_emit_musttail();
     printf("Running test_state_machine_diverging_parameters_executes\n");
@@ -5926,6 +6100,10 @@ static void test_codegen() {
     test_state_value_dock_runtime();
     printf("Running test_dock_indexed_state_value_runtime\n");
     test_dock_indexed_state_value_runtime();
+    printf("Running test_bound_state_value_dock_runtime\n");
+    test_bound_state_value_dock_runtime();
+    printf("Running test_optional_function_value_runtime\n");
+    test_optional_function_value_runtime();
     printf("Running test_jump_indexed_state_value_does_not_grow_stack\n");
     test_jump_indexed_state_value_does_not_grow_stack();
     printf("Running test_mutable_slice_from_c\n");

@@ -221,12 +221,23 @@ llvm::Type *CodeGenType::lower(types::TypeId id) {
                 return llvm::PointerType::get(ctx_, 0);
             } else if constexpr (std::is_same_v<T, types::TypeOptional>) {
                 auto *inner = lower(t.inner);
-                // Niche optimization: ?*T uses nullptr as None sentinel
-                if (inner->isPointerTy())
+                // The niche set must match `HirLowerModern::isNicheOptional`
+                // exactly, which decides whether optional reads extract field 0
+                // or use the value itself. That predicate recognises only `?*T`
+                // and `?dyn T`; every other inner type (including `?fn`, `?state`
+                // and `?!T`, whose lowered form is also a pointer) uses the
+                // tagged `{inner, i1}` layout. Keying off the *kind* rather than
+                // `inner->isPointerTy()` keeps HIR and codegen in agreement: a
+                // bare-pointer lowering for `?state` made the field-0 extraction
+                // emit `getelementptr ptr, ...` on a non-struct and abort the
+                // verifier.
+                const auto inner_kind = types_.kindOf(t.inner);
+                // ?*T uses a null pointer as the None sentinel.
+                if (inner_kind == types::TypeKind::Ptr)
                     return inner;
                 // ?dyn T is layout-identical to dyn T: the two-word fat pointer
                 // itself carries the niche, with a null data pointer as None.
-                if (types_.kindOf(t.inner) == types::TypeKind::Dyn)
+                if (inner_kind == types::TypeKind::Dyn)
                     return inner;
                 return llvm::StructType::get(ctx_, {inner, llvm::Type::getInt1Ty(ctx_)});
             } else if constexpr (std::is_same_v<T, types::TypeSlice>) {

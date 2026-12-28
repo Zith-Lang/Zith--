@@ -573,6 +573,53 @@ bool CodeGenEmit::isSignedType(const types::TypeId id) const {
     return int_type != nullptr && types::isSignedWidth(int_type->width);
 }
 
+namespace {
+
+// Structural equality for an aggregate value: `==`/`!=` on a struct or array
+// compares every field/element, recursing into nested aggregates. Comparing
+// only field 0 is wrong for ordinary structs and optional aggregates (the tag
+// would be ignored) and is invalid for arrays (an LLVM `icmp` on an aggregate
+// aborts). Floating-point fields use ordered comparison; integer and pointer
+// fields compare directly. Returns nullptr for a type it cannot compare.
+llvm::Value *emitStructuralEquality(llvm::IRBuilderBase &builder, llvm::Value *lhs,
+                                    llvm::Value *rhs) {
+    if (lhs->getType() != rhs->getType())
+        return nullptr;
+    llvm::Type *type = lhs->getType();
+    if (auto *struct_type = llvm::dyn_cast<llvm::StructType>(type)) {
+        llvm::Value *equal = builder.getTrue();
+        for (unsigned index = 0; index < struct_type->getNumElements(); ++index) {
+            auto *field_equal =
+                emitStructuralEquality(builder, builder.CreateExtractValue(lhs, {index}),
+                                       builder.CreateExtractValue(rhs, {index}));
+            if (field_equal == nullptr)
+                return nullptr;
+            equal = builder.CreateAnd(equal, field_equal);
+        }
+        return equal;
+    }
+    if (auto *array_type = llvm::dyn_cast<llvm::ArrayType>(type)) {
+        llvm::Value *equal = builder.getTrue();
+        for (uint64_t index = 0; index < array_type->getNumElements(); ++index) {
+            const auto element_index = static_cast<unsigned>(index);
+            auto *element_equal =
+                emitStructuralEquality(builder, builder.CreateExtractValue(lhs, {element_index}),
+                                       builder.CreateExtractValue(rhs, {element_index}));
+            if (element_equal == nullptr)
+                return nullptr;
+            equal = builder.CreateAnd(equal, element_equal);
+        }
+        return equal;
+    }
+    if (type->isFloatingPointTy())
+        return builder.CreateFCmpOEQ(lhs, rhs);
+    if (type->isIntegerTy() || type->isPointerTy())
+        return builder.CreateICmpEQ(lhs, rhs);
+    return nullptr;
+}
+
+} // namespace
+
 llvm::Value *CodeGenEmit::emitBinary(const hir::HirBinary &bin, const hir::HirModule &mod) {
     auto *lhs = emitExpr(bin.lhs, mod);
     auto *rhs = emitExpr(bin.rhs, mod);
@@ -586,13 +633,19 @@ llvm::Value *CodeGenEmit::emitBinary(const hir::HirBinary &bin, const hir::HirMo
         lhs = builder_.CreateExtractValue(lhs, {0U});
     else if (rhs->getType()->isStructTy() && lhs->getType()->isPointerTy())
         rhs = builder_.CreateExtractValue(rhs, {0U});
-    // A `?dyn T` niche compares the fat pointer against the all-zero `None`.
-    // LLVM cannot compare two aggregate values directly, and the data pointer
-    // (field 0) alone distinguishes `None` from a present payload.
-    if (lhs->getType()->isStructTy() && lhs->getType() == rhs->getType() &&
+    // `==`/`!=` on a struct or array is a structural comparison over every
+    // field/element. This covers `?dyn T`/`dyn T` (the fat pointer, whose
+    // all-zero value is `None`), optional aggregates (payload plus tag), plain
+    // structs and arrays. Extracting field 0 alone silently dropped the tag for
+    // `?T` and every field past the first for structs, and produced an invalid
+    // `icmp` for arrays.
+    if (lhs->getType() == rhs->getType() &&
+        (lhs->getType()->isStructTy() || lhs->getType()->isArrayTy()) &&
         (bin.op == hir::HirBinaryOp::Eq || bin.op == hir::HirBinaryOp::Ne)) {
-        lhs = builder_.CreateExtractValue(lhs, {0U});
-        rhs = builder_.CreateExtractValue(rhs, {0U});
+        auto *equal = emitStructuralEquality(builder_, lhs, rhs);
+        if (equal == nullptr)
+            return nullptr;
+        return bin.op == hir::HirBinaryOp::Eq ? equal : builder_.CreateNot(equal);
     }
     if (lhs->getType() != rhs->getType())
         return nullptr;
@@ -674,26 +727,13 @@ llvm::Value *CodeGenEmit::emitBinary(const hir::HirBinary &bin, const hir::HirMo
 }
 
 llvm::Value *CodeGenEmit::emitUnary(const hir::HirUnary &un, const hir::HirModule &mod) {
-    // Address-of must not evaluate (load) its operand; it needs the operand's address.
-    if (un.op == hir::HirUnaryOp::Ref) {
-        auto &operandExpr = mod.getExpr(un.operand);
-        if (auto *var = std::get_if<hir::HirVar>(&operandExpr))
-            return emitVarAddr(*var);
-        if (auto *slot_load = std::get_if<hir::HirSlotLoad>(&operandExpr)) {
-            if (slot_load->slot >= slots_.size())
-                return nullptr;
-            return slots_[slot_load->slot];
-        }
-        if (auto *field = std::get_if<hir::HirField>(&operandExpr))
-            return emitFieldAddr(*field, mod);
-        if (auto *index = std::get_if<hir::HirIndex>(&operandExpr))
-            return emitIndexAddr(*index, mod);
-        if (auto *unary = std::get_if<hir::HirUnary>(&operandExpr);
-            unary != nullptr && unary->op == hir::HirUnaryOp::Deref) {
-            return emitExpr(unary->operand, mod);
-        }
-        return nullptr;
-    }
+    // Address-of must not evaluate (load) its operand; it needs the operand's
+    // address. `emitAddrOf` is the single source of truth for addressable
+    // expressions and covers every case (var, slot, field, index, `*p`,
+    // external global, top-level const) with a spill fallback, so delegate
+    // rather than re-listing a subset here and silently dropping the rest.
+    if (un.op == hir::HirUnaryOp::Ref)
+        return emitAddrOf(un.operand, mod);
 
     auto *operand = emitExpr(un.operand, mod);
     if (!operand)
@@ -708,9 +748,8 @@ llvm::Value *CodeGenEmit::emitUnary(const hir::HirUnary &un, const hir::HirModul
     case hir::HirUnaryOp::BitNot:
         return builder_.CreateNot(operand);
     case hir::HirUnaryOp::Ref:
-        // Address-of must not evaluate (load) its operand; it needs the
-        // operand's address.
-        return emitAddrOf(un.operand, mod);
+        // Handled above (the operand must not be loaded).
+        return nullptr;
     case hir::HirUnaryOp::Deref:
         return builder_.CreateLoad(typeGen_.lower(un.type), operand);
     }

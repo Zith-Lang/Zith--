@@ -6,6 +6,7 @@
 
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Instructions.h>
+#include <llvm/IR/Module.h>
 
 namespace zith::codegen {
 
@@ -13,6 +14,15 @@ llvm::Value *CodeGenEmit::emitAddrOf(hir::HirExprId id, const hir::HirModule &mo
     auto &operandExpr = mod.getExpr(id);
     if (std::holds_alternative<hir::HirExternalGlobalAddr>(operandExpr))
         return emitExpr(id, mod);
+    // A top-level const aggregate (e.g. a dispatch table) is already storage:
+    // take its address so indexing reads through the global instead of
+    // materializing a copy of the whole array on the stack at every use site.
+    if (auto *global_load = std::get_if<hir::HirGlobalConstLoad>(&operandExpr)) {
+        if (module_ == nullptr)
+            return nullptr;
+        const auto name = interner_.lookup(global_load->name);
+        return module_->getNamedGlobal(llvm::StringRef(name.data(), name.size()));
+    }
     if (auto *var = std::get_if<hir::HirVar>(&operandExpr))
         return emitVarAddr(*var);
     if (auto *slot_load = std::get_if<hir::HirSlotLoad>(&operandExpr)) {
