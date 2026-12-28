@@ -1,0 +1,130 @@
+# Register-Interpreter Comparison
+
+`benchmarks/interpreters/` holds two interpreters for the same tiny register
+machine (u64 registers, arithmetic ops, one PRINT), one in C++ with `switch`
+dispatch (`cpp/interp.cpp`) and one in Zith-- with `state`/`jump` dispatch
+(`zith/interp.zithm`), plus `run.py` which builds, validates against an
+independent checksum, and times both. `test-interpreters` (CTest) builds the
+Zith-- side through the real CLI and checks both agree with the reference.
+
+## Zith-- interpreter gotchas
+
+- Dispatch via `state`/`jump` needs the successor handlers in a module-level
+  `const HANDLERS: [N]state(...): R` table; each handler does
+  `jump (raw HANDLERS[raw prog[next].op])(...)`. `raw` on the index and on the
+  `state` value is required. The C++ side is the same idea as a `switch`.
+- Register/slice mutation inside a handler needs the register parameter to be
+  `var regs: []u64`; a plain `[]u64` param rejects `regs[i] = ...` with
+  `E2010 cannot write through immutable binding`. Reading an element into a
+  local then using it in arithmetic also needs `raw regs[i]` to strip the `?T`
+  optional that indexing yields.
+- Building a `[]T` view of a local array needs `raw arr[0..n]` (a `raw` slice
+  expression), not `@ptrOf(arr)` (`E4008` pointer-escape) nor `&arr[0]`
+  (`E3001` raw prefix not allowed on `&`). A `[]T` slice parameter is the clean
+  way to pass mutable storage into states.
+- `zithc fmt` currently corrupts `jump`/`var`-parameter state code (it drops the
+  `raw HANDLERS[...]` dispatch and the `var` on the slice param). Do not run the
+  formatter on these files; keep them hand-formatted.
+- Reading N at runtime: `main(argc: i32, argv: *?*char)` with pointer indexing
+  (`argv[1]`, then walking `*char` in a loop) trips an internal compiler error
+  `E5001 HIR guarded index lacks its dominating bounds-check edge`. Read runtime
+  input from stdin via `getchar()` instead, or use `sscanf` into a `var` (then
+  the `&n` move blocks later reads of `n`).
+
+## Building through `zithc` from a test
+
+- `zithc build` resolves the project root by walking up from the CWD for a
+  `ZithProject.toml`, stopping only at a `.git` boundary. A CI/scratch build
+  tree lives outside the checkout, so the walk escapes the repo and can adopt an
+  unrelated manifest above `$HOME` (observed: `/home/diogo/ZithProject.toml`
+  missing `version`, giving `invalid package manifest`). The
+  `test-interpreters` harness therefore `cd`s to the repo root before invoking
+  `zithc`, and passes `--include <stdlib>` explicitly.
+- `zithc` writes `cache/`, `.zith-cache/`, and `target/` next to the *source*
+  file, so the test stages `interp.zithm` into its build-tree workdir before
+  building. Building the checked-in source in place litters the repo.
+
+## Measured behavior (one x86-64 host)
+
+- Small N is process-launch bound: the Zith-- binary links only `libc`, the C++
+  binary also loads `libstdc++`/`libm`/`libgcc_s`, so Zith-- looks faster below
+  ~10k iterations. Do not read that as dispatch speed.
+- Large N is dispatch bound: the two are within noise, Zith-- at ~0.87-0.95x of
+  C++ (~1.7-1.9 ns/instruction for both). The C++ loop stays in one frame with a
+  compiler jump table; each Zith-- `state` handler ends in `musttail` and indexes
+  the single module-level `@HANDLERS` constant via `getelementptr`, so the table
+  is not rebuilt per dispatch.
+- `N = 0` never terminates in either interpreter (u64 counter underflows), by
+  the machine's own wraparound semantics.
+
+## Codegen bugs fixed
+
+An audit of the value codegen (prompted by the dispatch-table bug in A) found
+four silent-miscompile / abort patterns in the same area. All four are fixed and
+covered by `tests/test-codegen.cpp`; the whole suite passes 693/693.
+
+### A. Dispatch-table address (`emitAddrOf` had no global-const case)
+
+Indexing a top-level `const` aggregate (`raw HANDLERS[op]`) used to lower wrong:
+`CodeGenEmit::emitAddrOf` in `src/codegen/codegen-emit-agg.cpp` had no case for
+`hir::HirGlobalConstLoad`, so it fell through to the value-spill fallback and
+materialized a fresh copy of the whole array on the stack at every use site.
+GlobalDCE then dropped the never-addressed `@HANDLERS` global, and each handler
+did `alloca [N x ptr]` + N stores per dispatch, making the Zith-- interpreter
+1.6x-2.2x slower than C++. The fix returns `module_->getNamedGlobal(name)` for a
+`HirGlobalConstLoad` so the index GEPs into the global. This also fixes the
+cyclic-table probe (`cyc3`). Regression: `test_const_array_index_addresses_global`.
+
+### B. `&x` re-listed a subset of addressable cases (`emitUnary` Ref)
+
+`emitUnary` in `src/codegen/codegen-emit-expr.cpp` had an early `if (un.op == Ref)`
+block covering only var / slot_load / field / index / deref and returning
+`nullptr` otherwise, while the switch's `case Ref` was unreachable dead code.
+Missing: `ExternalGlobalAddr`, `GlobalConstLoad`, `SlotAddr`, `UnionCast`. Fix:
+delegate the early `Ref` to `emitAddrOf(un.operand, mod)`, which is a strict
+superset. `&extern_var` now yields `ptr @counter` instead of null. Regression:
+`test_address_of_external_global_runtime`.
+
+### C. Aggregate `==`/`!=` compared only field 0 (silent miscompile + abort)
+
+The `?dyn` niche commit added a branch in `emitBinary`: any two equal struct-typed
+operands lowered to `CreateExtractValue(..., {0U})`. That broke (1) struct
+equality (ignored every field past the first), (2) non-niche optional equality
+(ignored the presence tag, so `Some(0) == None` was true), and (3) array equality
+(`extractvalue` on an array → invalid LLVM `icmp` → compiler abort, exit 134).
+Fix: an anonymous-namespace helper `emitStructuralEquality(builder, lhs, rhs)`
+recurses over struct fields and array elements (float → `FCmpOEQ`, int/ptr →
+`ICmpEQ`; `nullptr` on unsupported). The branch now fires for
+`isStructTy() || isArrayTy()` on Eq/Ne. `?dyn`/`dyn` still works (struct of two
+pointers compared field-wise; all-zero == None). Regression:
+`test_structural_equality_runtime`.
+
+### D. Ordering comparisons on aggregates aborted codegen
+
+`a < b` on structs/arrays reached LLVM and tripped the `ICmpInst::AssertOK`
+assertion. Fix in `inferBinary` in `src/sema/sema-expr.cpp`: an `ordering` guard
+(`< > <= >=`) reports `"ordering comparison requires scalar operands; use
+==/!= to compare aggregates"` (E3001 TypeMismatch) for a deny-list of
+definitely-aggregate kinds (Array, Slice, Struct, Union, Optional, Dyn, Sum,
+Pack, Function, Trait). A deny-list, not an allow-list, is required because
+`maxOf<T>` in `tests/lang/tests/generics.zithm` orders an uninstantiated type
+var. `==`/`!=` stay unrestricted. Regression: `test_aggregate_ordering_is_rejected`.
+
+### E. `?fn` / `?state` optional layout mismatch (ICE, fixed)
+
+`f = TBL[1]` (a `state` value read from a table) is an optional aggregate, and
+`dock (raw f)(10)` read its payload. `CodeGenType::lower` for a `TypeOptional`
+used `inner->isPointerTy()` to decide the niche, so *any* pointer-shaped inner
+collapsed to a bare-pointer representation. `?state`/`?fn` lower to a bare `ptr`
+(`TypeFn` -> `ptr`), so codegen produced a `ptr`, but `HirLowerModern::
+isNicheOptional` only recognises `?*T` and `?dyn T` and still emitted a field-0
+extraction. That became `getelementptr inbounds nuw ptr, ptr %f, i32 0, i32 0`
+and failed IR verification ("Invalid indices for GEP pointer type", E5001).
+
+The fix keys the niche on the *kind* (`Ptr` or `Dyn`) instead of
+`inner->isPointerTy()`, matching `isNicheOptional` exactly, so `?fn`/`?state`
+keep the tagged `{ inner, i1 }` layout and field-0 reads stay on a struct.
+Regressions: `test_bound_state_value_dock_runtime`,
+`test_optional_function_value_runtime`. (The VM v2 lowerer's own
+`isNicheOptional` only lists `Ptr`; it does not model `?dyn` as a niche and was
+left as-is.)

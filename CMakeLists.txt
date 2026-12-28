@@ -715,6 +715,20 @@ if(BUILD_TESTING AND NOT ZITH_IS_WASM)
                 ZITH_EXAMPLES_WORKDIR="${CMAKE_CURRENT_BINARY_DIR}/examples-run")
             add_dependencies(test-examples zithc)
 
+            # Register-based interpreter comparison: the C++ `switch`
+            # interpreter is built here as a helper, and the test builds the
+            # Zith-- `state`/`jump` interpreter through the real CLI and checks
+            # both agree with an independent checksum. Sources live under
+            # benchmarks/interpreters/.
+            add_executable(interp-cpp benchmarks/interpreters/cpp/interp.cpp)
+            add_zith_test(test-interpreters tests/test-interpreters.cpp)
+            target_compile_definitions(test-interpreters PRIVATE
+                ZITHC_BINARY="$<TARGET_FILE:zithc>"
+                ZITH_INTERP_CPP_BINARY="$<TARGET_FILE:interp-cpp>"
+                ZITH_INTERP_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/interpreters"
+                ZITH_INTERP_WORKDIR="${CMAKE_CURRENT_BINARY_DIR}/interpreters-run")
+            add_dependencies(test-interpreters zithc interp-cpp)
+
             # Default-allocator convenience overloads (ADR 0067): the std io free
             # functions gain an allocator-less form backed by `HeapAllocator {}`.
             # Each case runs through the real CLI and is compared against the

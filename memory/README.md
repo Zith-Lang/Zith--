@@ -48,7 +48,8 @@ contracts, decisions, and gotchas that are not discoverable from the source alon
   intrinsics over assembly for native/SIMD support; vector types come after
   scalar intrinsics. Also records the 2026-09-14 full-Zith design for machine
   intrinsics, `unsafe asm`, and platform deltas, plus the known `@sizeOf`
-  `E5001` lowering gap.
+  conditional `E5001` report, which was not reproduced by the 2026-12-27
+  `test-examples` and `test-codegen` runs.
 - [generic-operations.md](generic-operations.md): full-Zith generic operation
   surface (register sigil `$`, `@`-prefixed operations, target overloads,
   two effect axes), plus the lexer facts and superseded notes. See
@@ -116,6 +117,10 @@ contracts, decisions, and gotchas that are not discoverable from the source alon
 - [cross-language-benchmarks.md](cross-language-benchmarks.md): the standalone
   runtime baseline, its timing scope, and the CMake, rustup, Zith-- keyword,
   and Sequenta CLI pitfalls encountered while adding it.
+- [interpreters-comparison.md](interpreters-comparison.md): the C++
+  `switch` vs Zith-- `state`/`jump` register-interpreter comparison, the
+  `state`-table dispatch pattern, and the Zith-- slicing/`raw`/`var`-param
+  gotchas plus the `argv`-index `E5001` ICE found while adding it.
 - [stdlib-c-fs.md](stdlib-c-fs.md): raw file access under `c/fs` and the
   Linux-only `c/posix` platform variant, with the `raw opaque` and
   duplicate-`SEEK_*` gotchas and the deferred safe `std/fs` blockers.

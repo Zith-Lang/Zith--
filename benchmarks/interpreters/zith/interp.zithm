@@ -1,0 +1,139 @@
+// Register-based interpreter with `state`/`jump` dispatch (the Zith-- side of
+// the interpreter comparison). Registers are u64; the instruction set is a
+// small arithmetic core plus a single PRINT instruction.
+//
+// The program computes sum(i*i for i in 1..=N) and prints the low 64 bits.
+// N is read from stdin as decimal, so the workload cannot be constant-folded;
+// with empty stdin it falls back to the built-in default.
+//
+// Dispatch: each opcode is a `state` and the machine tail-jumps to the next
+// handler through a `state`-value table. This is the Zith-- counterpart of the
+// C++ `switch`.
+from c/io
+
+extern fn printf(fmt: *char, ...): i32
+
+struct Instr {
+    op: u64,
+    rd: u64,
+    ra: u64,
+    rb: u64,
+    imm: u64
+}
+
+const HALT: u64 = 0u64;
+const LOADI: u64 = 1u64;
+const ADD: u64 = 2u64;
+const ADDI: u64 = 3u64;
+const SUB: u64 = 4u64;
+const MUL: u64 = 5u64;
+const PRINT: u64 = 6u64;
+const JNZ: u64 = 7u64;
+const JMP: u64 = 8u64;
+
+const DEFAULT_ITERATIONS: u64 = 1000u64;
+const REGISTER_COUNT: u64 = 16u64;
+
+// The dispatch table. Every handler looks up its successor here by opcode.
+const HANDLERS: [9]state([]Instr, []u64, u64): u64 =
+    [Halt, LoadI, Add, AddI, Sub, Mul, Print, Jnz, Jmp];
+
+state Halt(prog: []Instr, var regs: []u64, pc: u64): u64 {
+    return raw regs[0u64];
+}
+
+state LoadI(prog: []Instr, var regs: []u64, pc: u64): u64 {
+    let insn = raw prog[pc];
+    regs[insn.rd] = insn.imm;
+    let next = pc + 1u64;
+    jump (raw HANDLERS[raw prog[next].op])(prog, regs, next);
+}
+
+state Add(prog: []Instr, var regs: []u64, pc: u64): u64 {
+    let insn = raw prog[pc];
+    regs[insn.rd] = raw regs[insn.ra] + raw regs[insn.rb];
+    let next = pc + 1u64;
+    jump (raw HANDLERS[raw prog[next].op])(prog, regs, next);
+}
+
+state AddI(prog: []Instr, var regs: []u64, pc: u64): u64 {
+    let insn = raw prog[pc];
+    regs[insn.rd] = raw regs[insn.ra] + insn.imm;
+    let next = pc + 1u64;
+    jump (raw HANDLERS[raw prog[next].op])(prog, regs, next);
+}
+
+state Sub(prog: []Instr, var regs: []u64, pc: u64): u64 {
+    let insn = raw prog[pc];
+    regs[insn.rd] = raw regs[insn.ra] - raw regs[insn.rb];
+    let next = pc + 1u64;
+    jump (raw HANDLERS[raw prog[next].op])(prog, regs, next);
+}
+
+state Mul(prog: []Instr, var regs: []u64, pc: u64): u64 {
+    let insn = raw prog[pc];
+    regs[insn.rd] = raw regs[insn.ra] * raw regs[insn.rb];
+    let next = pc + 1u64;
+    jump (raw HANDLERS[raw prog[next].op])(prog, regs, next);
+}
+
+state Print(prog: []Instr, var regs: []u64, pc: u64): u64 {
+    let insn = raw prog[pc];
+    _ = printf("%llu\n", raw regs[insn.rd]);
+    let next = pc + 1u64;
+    jump (raw HANDLERS[raw prog[next].op])(prog, regs, next);
+}
+
+state Jnz(prog: []Instr, var regs: []u64, pc: u64): u64 {
+    let insn = raw prog[pc];
+    var next = pc + 1u64;
+    if (raw regs[insn.rd] != 0u64) {
+        next = insn.imm;
+    }
+    jump (raw HANDLERS[raw prog[next].op])(prog, regs, next);
+}
+
+state Jmp(prog: []Instr, var regs: []u64, pc: u64): u64 {
+    let insn = raw prog[pc];
+    let next = insn.imm;
+    jump (raw HANDLERS[raw prog[next].op])(prog, regs, next);
+}
+
+// Reads an unsigned decimal from stdin; returns `fallback` when no digit is
+// present (empty stdin or EOF).
+fn readIterations(fallback: u64): u64 {
+    var value: u64 = 0u64;
+    var sawDigit: bool = false;
+    var c = getchar();
+    for (c >= 48 and c <= 57) {
+        value = value * 10u64 + ((c - 48) as u64);
+        sawDigit = true;
+        c = getchar();
+    }
+    if (sawDigit) {
+        return value;
+    }
+    return fallback;
+}
+
+fn main(): i32 {
+    let n = readIterations(DEFAULT_ITERATIONS);
+    var regs: [16]u64 = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                         0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    var prog: [10]Instr = [
+        Instr { op: LOADI, rd: 0u64, ra: 0u64, rb: 0u64, imm: n },    // r0 = n
+        Instr { op: LOADI, rd: 1u64, ra: 0u64, rb: 0u64, imm: 0u64 }, // r1 = 0
+        Instr { op: LOADI, rd: 2u64, ra: 0u64, rb: 0u64, imm: n },    // r2 = n
+        Instr { op: LOADI, rd: 4u64, ra: 0u64, rb: 0u64, imm: 1u64 }, // r4 = 1
+        Instr { op: MUL,   rd: 3u64, ra: 2u64, rb: 2u64, imm: 0u64 }, // r3 = r2*r2
+        Instr { op: ADD,   rd: 1u64, ra: 1u64, rb: 3u64, imm: 0u64 }, // r1 += r3
+        Instr { op: SUB,   rd: 2u64, ra: 2u64, rb: 4u64, imm: 0u64 }, // r2 -= 1
+        Instr { op: JNZ,   rd: 2u64, ra: 0u64, rb: 0u64, imm: 4u64 }, // if r2 != 0 -> 4
+        Instr { op: PRINT, rd: 1u64, ra: 0u64, rb: 0u64, imm: 0u64 }, // print r1
+        Instr { op: HALT,  rd: 0u64, ra: 0u64, rb: 0u64, imm: 0u64 }
+    ];
+    let ps: []Instr = raw prog[0u64..10u64];
+    let rs: []u64 = raw regs[0u64..REGISTER_COUNT];
+    _ = dock (raw HANDLERS[raw prog[0u64].op])(ps, rs, 0u64);
+    return 0;
+}

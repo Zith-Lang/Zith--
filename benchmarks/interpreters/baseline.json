@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-28T19:44:56+00:00",
+  "environment": {
+    "platform": "Linux-6.18.62_1-x86_64-with-glibc2.41",
+    "machine": "x86_64",
+    "cpu_count": 8
+  },
+  "configuration": {
+    "iterations": 20000000,
+    "warmups": 2,
+    "repeats": 7,
+    "timing": "wall-clock process launch; includes executable startup"
+  },
+  "toolchains": {
+    "cpp": {
+      "command": "/usr/bin/c++",
+      "version": "c++ (GCC) 14.2.1 20250405"
+    },
+    "zith": {
+      "command": "/home/diogo/Zith--/build/zithc",
+      "version": "v0.6.4.0"
+    }
+  },
+  "results": [
+    {
+      "language": "cpp",
+      "samples_ns": [
+        104365136,
+        115269084,
+        110874625,
+        107331658,
+        112705380,
+        105564460,
+        110672258
+      ],
+      "median_ns": 110672258,
+      "min_ns": 104365136
+    },
+    {
+      "language": "zith",
+      "samples_ns": [
+        97414015,
+        97183333,
+        109101907,
+        103799591,
+        96750469,
+        97844897,
+        107087661
+      ],
+      "median_ns": 97844897,
+      "min_ns": 96750469
+    }
+  ]
+}
