@@ -683,7 +683,21 @@ void test_output_writer_resolves_default_destinations() {
 
     const auto explicitPath = project.root / "generated";
     CHECK_EQ(cli::docs::resolveDocsOutputDirectory(project.root / "src/main.zithm", explicitPath),
-             explicitPath, "an explicit output path is used as the output directory");
+             explicitPath, "an absolute explicit output path is used as the output directory");
+
+    // A relative --out=PATH is anchored at the project root, not at the working
+    // directory, so the result does not depend on where zithc was launched.
+    CHECK_EQ(cli::docs::resolveDocsOutputDirectory(project.root / "src/main.zithm",
+                                                   fs::path("generated")),
+             project.root / "generated",
+             "a relative explicit output path resolves against the project root");
+
+    Workspace isolatedRelative;
+    isolatedRelative.write("main.zithm", "pub fn main() { }\n");
+    CHECK_EQ(cli::docs::resolveDocsOutputDirectory(isolatedRelative.root / "main.zithm",
+                                                   fs::path("generated")),
+             isolatedRelative.root / "generated",
+             "a relative explicit output path resolves against the source directory without a manifest");
 }
 
 void test_output_writer_enforces_overwrite_policy() {

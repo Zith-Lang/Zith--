@@ -362,17 +362,14 @@ bool commitOutputs(std::vector<StagedFile> &staged, const bool force, std::strin
     return true;
 }
 
-} // namespace
-
-fs::path resolveDocsOutputDirectory(const fs::path &inputPath, const fs::path &explicitOutputPath) {
-    std::error_code ec;
-    if (!explicitOutputPath.empty()) {
-        auto output = fs::absolute(explicitOutputPath, ec);
-        return ec ? explicitOutputPath.lexically_normal() : output.lexically_normal();
-    }
+/// Nearest ancestor of the input that owns a `ZithProject.toml`. Falls back to
+/// the input itself when it is a directory, or to its parent when it is a file,
+/// so an isolated source still resolves against something sensible.
+fs::path projectRootForInput(const fs::path &inputPath) {
     if (inputPath.empty())
         return {};
 
+    std::error_code ec;
     auto input = fs::absolute(inputPath, ec);
     if (ec)
         input = inputPath.lexically_normal();
@@ -384,14 +381,36 @@ fs::path resolveDocsOutputDirectory(const fs::path &inputPath, const fs::path &e
         ec.clear();
         const bool hasManifest = fs::is_regular_file(current / "ZithProject.toml", ec) && !ec;
         if (hasManifest)
-            return (current / "docs").lexically_normal();
+            return current;
         const auto parent = current.parent_path();
         if (parent == current)
             break;
         current = parent;
     }
 
-    return ((inputIsDirectory ? input : input.parent_path()) / "docs").lexically_normal();
+    return inputIsDirectory ? input : input.parent_path();
+}
+
+} // namespace
+
+fs::path resolveDocsOutputDirectory(const fs::path &inputPath, const fs::path &explicitOutputPath) {
+    if (!explicitOutputPath.empty()) {
+        // An absolute path is honoured as given. A relative path is resolved
+        // against the project root, so `--out=generated` does not silently
+        // depend on the working directory it was launched from.
+        if (explicitOutputPath.is_absolute())
+            return explicitOutputPath.lexically_normal();
+
+        const auto root = projectRootForInput(inputPath);
+        if (root.empty())
+            return explicitOutputPath.lexically_normal();
+        return (root / explicitOutputPath).lexically_normal();
+    }
+
+    const auto root = projectRootForInput(inputPath);
+    if (root.empty())
+        return {};
+    return (root / "docs").lexically_normal();
 }
 
 OutputWriteResult writeDocsOutput(const fs::path &outputDirectory, const DocModel &model,

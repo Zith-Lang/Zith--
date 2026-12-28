@@ -228,7 +228,7 @@ for `Zith--`; its planned features are identified in `docs/roadmap.md`.
 | `zithc deps add <name> <relative-path>` | **Working** | Adds a local path dependency to `ZithProject.toml`; resolution remains explicit |
 | `zithc deps remove <name>` | **Working** | Removes a dependency declaration without changing `Zith.lock` |
 | `zithc deps resolve` | **Working** | Resolves the transitive local dependency graph and writes a deterministic `Zith.lock` |
-| `zithc docs` | **Working** | Deterministic Markdown for reachable modules, interface/spec modes, stdout or safe `--out` output, multipage `--index`, and opt-in partial output with `--error` |
+| `zithc docs` | **Working** | Deterministic Markdown for reachable modules, interface/spec modes, stdout or safe `--out` output (relative `--out=PATH` resolves against the project root, absolute paths are honoured as given), multipage `--index`, and opt-in partial output with `--error` |
 | `zithc completion <shell>` | **Working** | Emits bash, zsh, or fish completion scripts for the current command set |
 
 ---

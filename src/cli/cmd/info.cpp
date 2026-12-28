@@ -143,7 +143,7 @@ int help(FILE *dest) {
     p.flag("    --interface", "Document the public interface [default]");
     p.flag("    --spec", "Document all project symbols");
     p.flag("    --mode=interface|spec", "Select the docs mode");
-    p.flag("    --out[=PATH]", "Write API.md under docs/ or the specified directory");
+    p.flag("    --out[=PATH]", "Write API.md under docs/, or under PATH relative to the project root");
     p.flag("    --index", "Write a multipage README and module pages (requires --out)");
     p.flag("    --error", "Include partial documentation and an Errors section on failure");
     p.flag("    --force", "Replace generated files that already exist");
