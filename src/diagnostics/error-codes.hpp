@@ -11,12 +11,12 @@ using ErrCode = uint32_t;
 namespace err {
 // Lexical (1-999)
 // DAMN I forget how weird sometimes C++ is
-inline constexpr ErrCode const UnknownToken      = 1;
-inline constexpr ErrCode const UnclosedString    = 2;
-inline constexpr ErrCode const InvalidEscape     = 3;
-inline constexpr ErrCode const InvalidIntLiteral = 4;
-inline constexpr ErrCode const UnclosedComment   = 5;
-// Know let me thik what to add
+inline constexpr ErrCode const UnknownToken          = 1;
+inline constexpr ErrCode const UnclosedString        = 2;
+inline constexpr ErrCode const InvalidEscape         = 3;
+inline constexpr ErrCode const InvalidIntLiteral     = 4;
+inline constexpr ErrCode const UnclosedComment       = 5;
+inline constexpr ErrCode const InvalidNumericLiteral = 6;
 
 // Parse (1001-1999)
 inline constexpr ErrCode const ExpectedExpr              = 1001;

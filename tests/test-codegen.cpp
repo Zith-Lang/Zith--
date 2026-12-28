@@ -2587,6 +2587,50 @@ static void test_f32_literal_stores_in_32_width() {
           "an f32 literal is not stored as a double in the emitting module");
 }
 
+// The lexer emits any digit-led run as one literal token. A token the sema does
+// not recognise (a float suffix it ignored, an exponent, a stray suffix) used to
+// type as `error` with no diagnostic, and codegen then dropped the initializer,
+// leaving the binding reading an uninitialized slot. Float suffixes and
+// exponents must be accepted and malformed literals must be reported.
+static void test_float_literal_suffix_and_exponent() {
+    {
+        ModernFileCodegenTest t;
+        t.opts.flags.emitIr(true);
+        t.write("main.zithm", "fn main(): i32 {\n"
+                              "    let f: f32 = 1.5f;\n"
+                              "    return f as i32;\n"
+                              "}\n");
+        auto r = t.run();
+        CHECK(r.ok, "an f-suffixed float literal compiles, links and runs");
+        CHECK_EQ(r.exitCode, 1, "the f suffix keeps the f32 value 1.5 (truncates to 1)");
+        CHECK(r.output.find("alloca float") != std::string::npos,
+              "the f-suffixed literal is stored in a 32-bit float slot");
+    }
+    {
+        ModernFileCodegenTest t;
+        t.opts.flags.emitIr(true);
+        t.write("main.zithm", "fn main(): i32 {\n"
+                              "    let n: f64 = 2.5e2;\n"
+                              "    return n as i32;\n"
+                              "}\n");
+        auto r = t.run();
+        CHECK(r.ok, "an exponent float literal compiles, links and runs");
+        CHECK_EQ(r.exitCode, 250, "2.5e2 evaluates to 250");
+    }
+    {
+        ModernFileCodegenTest t;
+        t.write("main.zithm", "fn main(): i32 {\n"
+                              "    let f: f32 = 1.5x;\n"
+                              "    return f as i32;\n"
+                              "}\n");
+        auto r = t.run();
+        CHECK(!r.ok, "a malformed numeric literal is a compile error, not a silent drop");
+        CHECK(r.errorCount > 0, "the malformed literal reports a diagnostic");
+        CHECK(r.hasMessage("malformed numeric literal"),
+              "the diagnostic names the malformed literal");
+    }
+}
+
 static void test_numeric_cast_codegen() {
     ModernFileCodegenTest t;
     t.opts.flags.emitIr(true);
@@ -5966,6 +6010,8 @@ static void test_codegen() {
     test_duplicate_struct_field_names_do_not_collide_globally();
     printf("Running test_f32_literal_stores_in_32_width\n");
     test_f32_literal_stores_in_32_width();
+    printf("Running test_float_literal_suffix_and_exponent\n");
+    test_float_literal_suffix_and_exponent();
     printf("Running test_numeric_cast_codegen\n");
     test_numeric_cast_codegen();
     printf("Running test_narrowing_numeric_cast_literal_diagnostics\n");

@@ -859,6 +859,15 @@ bool PerModuleSema::adaptNumericLiteral(frontend::ExprId value, TypeId target) {
             if (!suffix_type || !sameType(resolve(target), suffix_type))
                 return false;
         }
+    } else if (float_literal) {
+        // A float suffix pins the width: `f`/`F`/`f32` only adapt to f32 and an
+        // explicit `f64` only to f64, mirroring the integer-suffix rule above.
+        const auto suffix = floatSuffix(expr.text);
+        if (!suffix.empty()) {
+            const bool wants_f32 = suffix != "f64";
+            if (wants_f32 != sameType(resolve(target), f32_type))
+                return false;
+        }
     }
     setExprType(value, target);
     return true;

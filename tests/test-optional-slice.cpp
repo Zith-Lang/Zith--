@@ -271,8 +271,31 @@ void test_contextual_range_bound_inference() {
                        "integer range bound", "-1 does not fit u64 and points at the literal");
     const std::string over_64_bits = "fn f(): void { for (i in 0u64..18446744073709551616) { } }\n";
     expectDiagnosticAt(over_64_bits, "18446744073709551616", diagnostics::err::InvalidIntLiteral,
-                       "does not fit in 64 bits",
-                       "integer literals wider than 64 bits retain E0004");
+                      "does not fit in 64 bits",
+                      "integer literals wider than 64 bits retain E0004");
+}
+
+// The lexer classifies any digit-led run as one literal token. A float suffix
+// (`f`/`F`/`f32`/`f64`) and an exponent (`3.14e2`, `1.5e-3`) are valid; a stray
+// suffix such as `1.5x` is malformed and must be reported rather than typed as
+// `error` (which used to drop the value silently in codegen).
+void test_numeric_literal_suffixes_and_exponents() {
+    expectAccepted("fn f(): f32 { return 1.5f; }\n", "an f-suffixed float literal is accepted");
+    expectAccepted("fn f(): f32 { return 2.0F; }\n", "an F-suffixed float literal is accepted");
+    expectAccepted("fn f(): f32 { return 5f; }\n", "a whole-number f-suffixed literal is accepted");
+    expectAccepted("fn f(): f64 { return 3.14e2; }\n", "an exponent float literal is accepted");
+    expectAccepted("fn f(): f64 { return 1.5e-3; }\n",
+                   "a signed exponent float literal is accepted");
+    expectAccepted("fn f(): f32 { return 1.0f32; }\n", "an explicit f32 suffix is accepted");
+    expectDiagnosticAt("fn f(): i32 { let x = 1.5x; return 0; }\n", "1.5x",
+                       diagnostics::err::InvalidNumericLiteral, "malformed numeric literal",
+                       "a stray numeric suffix reports the malformed literal");
+    expectDiagnosticAt("fn f(): i32 { let x = 1.5.5; return 0; }\n", "1.5.5",
+                       diagnostics::err::InvalidNumericLiteral, "malformed numeric literal",
+                       "a second dot reports the malformed literal");
+    expectDiagnosticAt("fn f(): i32 { let x = 0x; return 0; }\n", "0x",
+                       diagnostics::err::InvalidNumericLiteral, "malformed numeric literal",
+                       "a bare radix prefix reports the malformed literal");
 }
 
 void test_nullable_pointer_narrowing() {
@@ -354,6 +377,7 @@ static void test_optional_slice() {
     test_slice_and_array_indexing();
     test_range_boundaries_and_empty_ranges();
     test_contextual_range_bound_inference();
+    test_numeric_literal_suffixes_and_exponents();
     test_nullable_pointer_narrowing();
 }
 

@@ -238,8 +238,14 @@ TypeId PerModuleSema::inferLiteral(frontend::ExprId id, std::string_view text) {
         return null_type;
     if (looksBool(text))
         return bool_type;
-    if (looksFloat(text))
+    if (looksFloat(text)) {
+        // `f`/`F`/`f32` suffix selects f32; an unsuffixed literal (or `f64`) is
+        // the default f64.
+        const auto suffix = floatSuffix(text);
+        if (!suffix.empty() && suffix != "f64")
+            return f32_type;
         return f64_type;
+    }
     std::int64_t parsed [[maybe_unused]] = 0;
     switch (support::parseIntegerLiteral(text, parsed)) {
     case support::IntLiteralStatus::Ok: {
@@ -270,6 +276,15 @@ TypeId PerModuleSema::inferLiteral(frontend::ExprId id, std::string_view text) {
     if (looksChar(text)) {
         checkLiteralEscapes(id, text);
         return char_type;
+    }
+    // Any other token the lexer classified as a literal is a malformed numeric
+    // literal (a stray suffix such as `1.5x`, a second dot, a bare radix prefix
+    // such as `0x`, ...). Without this the literal would type as `error` and
+    // codegen would silently drop the value instead of reporting it.
+    if (id && id.value <= snapshot.expressions().size()) {
+        report(snapshot.expressions()[id.value - 1U].span,
+               "malformed numeric literal '" + std::string(text) + "'",
+               diagnostics::err::InvalidNumericLiteral);
     }
     return error_type;
 }

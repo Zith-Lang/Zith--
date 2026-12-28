@@ -111,7 +111,7 @@ Implementation work that is incomplete or needs review is tracked in
 
 | Feature | Status | Notes |
 |---|---|---|
-| literals (`42`, `0xFF`, `0c17`, `0b101`, `3.14`, `true`, `false`, `null`, strings, chars) | **Working** | Explicit radix prefixes (`0x` hex, `0c` octal, `0b` binary) are typed and lowered to their value; a literal wider than 64 bits reports E0004. Digit separators (`1_000`) are unsupported. C-like escapes decoded in string and char literals, including octal `\NNN` (one to three digits; `\033` is ESC); `\#` is an accepted escape producing a literal `#`; a char literal must decode to exactly one character; unknown escapes report E0003 during type checking |
+| literals (`42`, `0xFF`, `0c17`, `0b101`, `3.14`, `1.5f`, `3.14e2`, `true`, `false`, `null`, strings, chars) | **Working** | Explicit radix prefixes (`0x` hex, `0c` octal, `0b` binary) are typed and lowered to their value; a literal wider than 64 bits reports E0004. Decimal floats accept an optional fraction, a signed exponent (`1.5e-3`), and an `f`/`F`/`f32` (f32) or `f64` suffix; a token the sema cannot classify reports E0006 instead of silently typing as `error`. Digit separators (`1_000`) are unsupported. C-like escapes decoded in string and char literals, including octal `\NNN` (one to three digits; `\033` is ESC); `\#` is an accepted escape producing a literal `#`; a char literal must decode to exactly one character; unknown escapes report E0003 during type checking |
 | unary `-`, `not` | **Working** | `not` is the only boolean negation; prefix `!` is not recognized and stays reserved for a future postfix form |
 | unary `~` | **Working** | Bitwise NOT; integer operand only, lowers to `HirUnaryOp::BitNot` |
 | binary `+` `-` `*` `/` `%` `==` `!=` `<` `>` `<=` `>=` | **Working** | |
@@ -239,7 +239,7 @@ Codes are grouped by pipeline stage. `E0000` remains the generic user-reported d
 
 | Range | Stage | Codes |
 |---|---|---|
-| 0001-0005 | Lexical | `E0001` UnknownToken, `E0002` UnclosedString, `E0003` InvalidEscape, `E0004` InvalidIntLiteral, `E0005` UnclosedComment |
+| 0001-0006 | Lexical | `E0001` UnknownToken, `E0002` UnclosedString, `E0003` InvalidEscape, `E0004` InvalidIntLiteral, `E0005` UnclosedComment, `E0006` InvalidNumericLiteral |
 | 1001-1013 | Import/parse | `E1001` ExpectedExpr, `E1002` ExpectedSemicolon, `E1003` UnclosedParen, `E1004` ExpectedIdent, `E1005` InvalidImportDepth, `E1006` ImportError, `E1007` TopLevelLetNotAllowed, `W1008` DeprecatedSyntax (`while` -> `for (cond)`; `else if` -> `else (cond)`; `~>` in `when` arms), `E1009` CircularImport, `E1010` ParseDepthExceeded, `E1011` ExpectedConditionParens, `E1012` ExpectedControlBody, `E1013` UnexpectedFromAfterImport |
 | 2001-2010 | Semantic | `E2001` UndefinedIdent, `E2002` DuplicateDecl, `E2003` WrongArity, `E2004` UnusedDecl, `E2005` NotNamespace, `E2006` NoMember, `E2007` NoMatchingFn, `E2008` AmbiguousCall, `E2009` NotImplemented, `E2010` UnsupportedSyntax |
 | 2021-2029 | Frontend/interface | Trait requirement/signature checks (`E2021`/`E2022`), `E2023` NotATrait, `E2024` InterfaceNotSatisfied, `E2025` InterfaceMethodNotAllowed, `E2026` DiscardedResult, `E2027` DuplicateImplementation, `W2028` UnknownAttribute, `W2029` AttributeNotApplicable (`#[test]` with parameters or a non-void return) |

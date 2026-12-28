@@ -18,6 +18,10 @@ memory::Optional<ErrorInfo> lookupError(ErrCode code) noexcept {
     case err::InvalidIntLiteral:
         return ErrorInfo{code, 'E', "lexical", "Invalid integer literal",
                          "Ensure digits are valid for the given base (0x, 0c, 0b)"};
+    case err::InvalidNumericLiteral:
+        return ErrorInfo{code, 'E', "lexical", "Invalid numeric literal",
+                         "Use a valid decimal literal: an optional fraction and exponent "
+                         "(1.5, 3.14e2) and an optional f32/f64 suffix"};
     case err::UnclosedComment:
         return ErrorInfo{code, 'E', "lexical", "Unclosed comment",
                          "Add a closing '*/' to terminate the comment block"};

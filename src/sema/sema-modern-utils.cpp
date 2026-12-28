@@ -10,24 +10,64 @@ bool looksInteger(std::string_view text) {
     return support::looksIntegerLiteral(text);
 }
 
+std::string_view floatSuffix(std::string_view text) {
+    // `f`/`F`/`f32` select f32; an unsuffixed literal (or `f64`) is f64. The
+    // body must be non-empty so a bare suffix spelling is never treated as a
+    // literal.
+    constexpr std::string_view kSuffixes[] = {"f32", "f64", "f", "F"};
+    for (const auto suffix : kSuffixes) {
+        if (text.size() > suffix.size() && text.ends_with(suffix))
+            return suffix;
+    }
+    return {};
+}
+
 bool looksFloat(std::string_view text) {
     if (text.empty())
         return false;
-    bool saw_dot = false;
-    size_t i     = 0;
+    size_t i = 0;
     if (text[0] == '-' || text[0] == '+')
-        i++;
-    for (; i < text.size(); ++i) {
-        char c = text[i];
-        if (c == '.') {
-            if (saw_dot)
+        ++i;
+    // A radix prefix makes the token an integer (`0x1e3` is hex, not `1e3`).
+    if (i + 1U < text.size() && text[i] == '0') {
+        const char prefix = text[i + 1U];
+        if (prefix == 'x' || prefix == 'X' || prefix == 'b' || prefix == 'B' || prefix == 'c' ||
+            prefix == 'C')
+            return false;
+    }
+    std::string_view body = text.substr(i);
+    const auto suffix     = floatSuffix(body);
+    if (!suffix.empty())
+        body.remove_suffix(suffix.size());
+    const bool has_suffix = !suffix.empty();
+    bool saw_digit        = false;
+    bool saw_dot          = false;
+    bool saw_exp          = false;
+    for (size_t j = 0; j < body.size(); ++j) {
+        const char c = body[j];
+        if (c >= '0' && c <= '9') {
+            saw_digit = true;
+        } else if (c == '.') {
+            if (saw_dot || saw_exp)
                 return false;
             saw_dot = true;
-        } else if (!std::isdigit(static_cast<unsigned char>(c))) {
+        } else if (c == 'e' || c == 'E') {
+            if (saw_exp || !saw_digit)
+                return false;
+            saw_exp = true;
+            if (j + 1U < body.size() && (body[j + 1U] == '+' || body[j + 1U] == '-'))
+                ++j;
+            // The exponent needs at least one digit.
+            if (j + 1U >= body.size() || body[j + 1U] < '0' || body[j + 1U] > '9')
+                return false;
+        } else {
             return false;
         }
     }
-    return saw_dot;
+    // A float literal needs a fractional part or an exponent; otherwise the
+    // token is an integer (or malformed). A float suffix is itself enough:
+    // `5f` is a valid f32 literal.
+    return saw_digit && (saw_dot || saw_exp || has_suffix);
 }
 
 bool looksBool(std::string_view text) {

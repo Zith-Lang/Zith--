@@ -41,6 +41,11 @@ struct SliceSpreadInfo {
 bool looksInteger(std::string_view text);
 
 bool looksFloat(std::string_view text);
+
+/// The `f`/`F`/`f32`/`f64` suffix of a float literal, or empty when the token
+/// has none. `f`/`F`/`f32` select f32; `f64` and an unsuffixed literal are f64.
+std::string_view floatSuffix(std::string_view text);
+
 bool looksBool(std::string_view text);
 bool looksString(std::string_view text);
 bool looksChar(std::string_view text);

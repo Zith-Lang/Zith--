@@ -156,6 +156,23 @@ void lex(FrontendSnapshot &snapshot) {
                      (std::isalnum(static_cast<unsigned char>(source[position])) != 0 ||
                       (source[position] == '.' &&
                        !(position + 1 < source.size() && source[position + 1] == '.'))));
+            // A signed exponent (`1.5e-3`, `2E+4`) continues the token; the loop
+            // above stops at the sign. Only decimal literals have exponents, so
+            // a radix-prefixed integer (`0x1e`) never absorbs the sign.
+            const bool radix_prefixed = source[start] == '0' && start + 1U < source.size() &&
+                                        (source[start + 1U] == 'x' || source[start + 1U] == 'X' ||
+                                         source[start + 1U] == 'b' || source[start + 1U] == 'B' ||
+                                         source[start + 1U] == 'c' || source[start + 1U] == 'C');
+            if (!radix_prefixed && position > start &&
+                (source[position - 1U] == 'e' || source[position - 1U] == 'E') &&
+                position < source.size() && (source[position] == '+' || source[position] == '-') &&
+                position + 1U < source.size() &&
+                std::isdigit(static_cast<unsigned char>(source[position + 1U])) != 0) {
+                ++position; // the exponent sign
+                while (position < source.size() &&
+                       std::isdigit(static_cast<unsigned char>(source[position])) != 0)
+                    ++position;
+            }
             snapshot.tokens_.push_back(
                 Token{TokenKind::Literal, TextSpan{start, position}, triviaStart,
                       static_cast<uint32_t>(snapshot.trivia_.size()) - triviaStart});

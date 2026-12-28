@@ -161,3 +161,24 @@ pointer before indexing/iterating. `lowerForIn` scopes the unwrap to the
 indexed (array/slice) branch only; the `next` protocol still receives the borrow
 pointer as the receiver. Regressions: `test_borrow_slice_parameter_index_runtime`,
 `test_pointer_local_is_not_auto_dereferenced_on_index`.
+
+### H. Unrecognized numeric literals typed as `error` and dropped silently
+
+The lexer emits any digit-led run as a single `TokenKind::Literal` token
+(`src/frontend/ast-lowerer.cpp`). `PerModuleSema::inferLiteral` only recognized
+`null`/bool, the narrow `looksFloat` shape `[sign]digits.digits`, and the integer
+forms. Anything else fell through to `return error_type` with no diagnostic, and
+codegen's `emitLiteral` returns null for `error`/`invalid`, so the initializer
+was dropped and the binding read an uninitialized slot. That silently
+miscompiled the documented float forms `1.0f` / `3.14f`
+(`docs/06-mutability-bindings.md`, `docs/03-type-system.md`) and every malformed
+literal (`1.5x`, `1abc`, `1.5.5`, `0x`), and made `1.5e-3` / `3.14e2` read 0.
+
+Fix: `looksFloat` (`src/sema/sema-modern-utils.cpp`) now accepts the full decimal
+grammar (optional fraction, exponent with optional sign, and the `f`/`F`/`f32`/
+`f64` suffix), `floatSuffix` pins the width (f32 vs f64) in `inferLiteral`,
+`adaptNumericLiteral` and `literalAdaptsTo`, the lexer consumes a signed
+exponent (`1.5e-3` was lexed as `1.5e` + `-` + `3`), and the `inferLiteral`
+fall-through now reports `E0006 InvalidNumericLiteral`. Regressions:
+`test_float_literal_suffix_and_exponent` (codegen),
+`test_numeric_literal_suffixes_and_exponents` (sema).

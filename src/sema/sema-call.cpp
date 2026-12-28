@@ -70,8 +70,16 @@ bool PerModuleSema::literalAdaptsTo(frontend::ExprId value, TypeId target) const
     // and every such call would be ambiguous.
     if (target_kind == TypeKind::Integer)
         return integer_literal;
-    if (target_kind == TypeKind::Float)
-        return float_literal;
+    if (target_kind == TypeKind::Float) {
+        if (!float_literal)
+            return false;
+        // A suffix pins the width: `f`/`F`/`f32` only fit f32 and an explicit
+        // `f64` only f64, so a suffixed literal never matches both overloads.
+        const auto suffix = floatSuffix(expr.text);
+        if (!suffix.empty() && (suffix != "f64") != sameType(resolve(target), f32_type))
+            return false;
+        return true;
+    }
     return false;
 }
 void PerModuleSema::markSlicePtrCoercionEscaping(frontend::ExprId value) {
