@@ -434,6 +434,15 @@ if(ZITH_HAS_LLVM AND NOT ZITH_IS_WASM)
                 NVPTXDesc
                 NVPTXInfo
             )
+            # LLVM 22 split distributed ThinLTO into a new LLVMDTLTO component
+            # that lldELF/lldCOFF construct (`lto::DTLTO`). LLVMLTO does not list
+            # DTLTO in its own LINK_COMPONENTS, so linking lld against `lto`
+            # alone leaves llvm::lto::DTLTO symbols undefined. The component
+            # does not exist before LLVM 22, so only request it from there on.
+            if(LLVM_PACKAGE_VERSION VERSION_GREATER_EQUAL 22)
+                llvm_map_components_to_libnames(LLVM_DTLTO_LIBS dtlto)
+                list(APPEND LLVM_LLD_LIBS ${LLVM_DTLTO_LIBS})
+            endif()
             list(APPEND LLVM_LIBS ${LLVM_LLD_LIBS})
         endif()
         target_link_libraries(zithcLib PUBLIC ${LLVM_LIBS})
