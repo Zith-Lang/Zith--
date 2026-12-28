@@ -1,5 +1,7 @@
 #include "cli/options.hpp"
 #include "diagnostics/error-codes.hpp"
+#include "packages/lockfile.hpp"
+#include "packages/resolver.hpp"
 #include "session/compilation-session.hpp"
 #include "session/frontend-context.hpp"
 #include "session/pipeline-plan.hpp"
@@ -65,6 +67,89 @@ std::vector<std::string> diagnosticKeys(const CompilationSnapshot &snapshot) {
                        ":" + diagnostic.message);
     }
     return keys;
+}
+
+void test_package_import_roots_and_private_transitives() {
+    Workspace workspace;
+    workspace.write("main.zithm", "from pkgA\nfn main() { a() }\n");
+    workspace.write("packages/a/src/pkgA.zithm", "from helper\nfn a() { helper_fn() }\n");
+    workspace.write("packages/helper/src/helper.zithm", "fn helper_fn() { }\n");
+
+    auto config = workspace.config(1);
+    const auto packageRoot = (workspace.root / "packages/a/src").string();
+    const auto helperRoot = (workspace.root / "packages/helper/src").string();
+    config.packageRoots.push_back({"pkgA", packageRoot, {helperRoot}, true});
+    config.packageRoots.push_back({"helper", helperRoot, {}, false});
+    FrontendContext visible(std::move(config));
+    auto result = visible.analyzeFile(workspace.path("main.zithm"));
+    CHECK(result.isOk(), "direct package import resolves its private transitive dependency");
+    if (result)
+        CHECK_EQ(result.value()->modules().size(), 3u,
+                 "package import closure contains project, direct package, and its dependency");
+
+    workspace.write("main.zithm", "from helper\nfn main() { helper_fn() }\n");
+    auto privateConfig = workspace.config(1);
+    privateConfig.packageRoots.push_back({"pkgA", packageRoot, {helperRoot}, true});
+    privateConfig.packageRoots.push_back({"helper", helperRoot, {}, false});
+    FrontendContext privateView(std::move(privateConfig));
+    auto privateResult = privateView.analyzeFile(workspace.path("main.zithm"));
+    CHECK(privateResult.isOk(), "analysis reports private dependency visibility as diagnostics");
+    if (privateResult) {
+        CHECK_EQ(privateResult.value()->modules().size(), 1u,
+                 "project cannot directly import a package's private dependency");
+        CHECK(!privateResult.value()->diagnostics().empty(),
+              "private transitive import produces an unresolved-import diagnostic");
+    }
+
+    auto changedIdentity = workspace.config(1);
+    changedIdentity.packageRoots.push_back({"pkgA", packageRoot, {}, true});
+    CHECK(visible.cacheKey().identity() != changedIdentity.cacheKey().identity(),
+          "package root graph participates in frontend cache identity");
+}
+
+void test_session_wires_lockfile_package_roots() {
+    Workspace workspace;
+    workspace.write("ZithProject.toml", "[project]\n"
+                                        "name = \"application\"\n"
+                                        "version = \"0.1.0\"\n"
+                                        "\n"
+                                        "[dependencies]\n"
+                                        "pkgA = \"packages/a\"\n");
+    workspace.write("main.zithm", "from pkgA\nfn main() { a() }\n");
+    workspace.write("packages/a/ZithProject.toml", "[project]\n"
+                                                  "name = \"pkgA\"\n"
+                                                  "version = \"0.1.0\"\n"
+                                                  "\n"
+                                                  "[dependencies]\n"
+                                                  "helper = \"../helper\"\n");
+    workspace.write("packages/a/src/pkgA.zithm", "from helper\npub fn a() { helper_fn() }\n");
+    workspace.write("packages/helper/ZithProject.toml", "[project]\n"
+                                                       "name = \"helper\"\n"
+                                                       "version = \"0.1.0\"\n");
+    workspace.write("packages/helper/src/helper.zithm", "pub fn helper_fn() { }\n");
+
+    const auto manifestPath = fs::path(workspace.path("ZithProject.toml"));
+    auto lockfile = zith::packages::resolveLocalPackages(manifestPath);
+    CHECK(lockfile.isOk(), "fixture resolves into a lockfile");
+    if (!lockfile)
+        return;
+    auto serialized = zith::packages::serializeLockfile(lockfile.value());
+    CHECK(serialized.isOk(), "fixture lockfile serializes");
+    if (!serialized)
+        return;
+    workspace.write("Zith.lock", serialized.value());
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = Stage::Imported;
+    CompilationSession session(options, workspace.path("main.zithm"));
+    session.setBuffered(true);
+    CHECK(session.runTo(Stage::Imported), "session with a lockfile resolves the package import");
+    const auto &snapshot = session.snapshot();
+    CHECK(snapshot != nullptr, "session exposes the package snapshot");
+    if (snapshot != nullptr)
+        CHECK_EQ(snapshot->modules().size(), 3u,
+                 "session imports the project, direct package, and its private dependency");
 }
 
 void test_worker_counts_and_determinism() {
@@ -860,6 +945,8 @@ void test_syntax_errors_reach_the_diagnostic_engine() {
 } // namespace
 
 static void test_frontend_context() {
+    test_session_wires_lockfile_package_roots();
+    test_package_import_roots_and_private_transitives();
     test_worker_counts_and_determinism();
     test_cache_invalidation_and_overlays();
     test_partial_artifact_cycle_and_session_snapshot();
