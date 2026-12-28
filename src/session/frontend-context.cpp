@@ -88,8 +88,7 @@ memory::Result<std::shared_ptr<const CompilationSnapshot>>
 FrontendContext::analyze(SourceCatalog::SourcePtr root_source) {
     if (!root_source)
         return memory::Error{"frontend analysis requires a root source"};
-    const auto root_key      = root_source->canonicalPath;
-    const auto visible_roots = visibleRootsFor(root_source->canonicalPath);
+    const auto root_key = root_source->canonicalPath;
     std::map<ModuleKey, SourceCatalog::SourcePtr> pending;
     std::map<ModuleKey, ModuleArtifactPtr> modules;
     std::map<ModuleKey, std::vector<ModuleKey>> resolved_dependencies;
@@ -130,6 +129,7 @@ FrontendContext::analyze(SourceCatalog::SourcePtr root_source) {
             const auto module = modules.at(item.key);
 
             std::vector<ModuleKey> dependencies;
+            const auto visible_roots = visibleRootsFor(module->key);
             for (const auto &request : module->imports) {
                 const auto resolved = resolveImport(*module, request, visible_roots);
                 ImportEdge edge;

@@ -169,6 +169,8 @@ std::string CacheKey::identity() const {
            << parseFlags << '\n'
            << visibilityFlags << '\n'
            << sysroot << '\n';
+    for (const auto &root : packageRootsIdentity)
+        output << "P:" << root << '\n';
     for (const auto &root : includeRoots)
         output << "I:" << root << '\n';
     for (const auto &root : stdlibRoots)
@@ -183,8 +185,19 @@ std::string CacheKey::identity() const {
 CacheKey FrontendConfig::cacheKey() const {
     CacheKey key{
         workspaceRoot, compilerVersion, targetTriple, parseFlags,         visibilityFlags,
-        sysroot,       includeRoots,    stdlibRoots,  systemIncludeRoots, cDefines,
+        sysroot,       includeRoots,    {},            stdlibRoots,       systemIncludeRoots,
+        cDefines,
     };
+    for (const auto &package : packageRoots) {
+        std::ostringstream identity;
+        identity << package.name << ':' << package.moduleRoot;
+        if (package.projectDirect)
+            identity << ":direct";
+        for (const auto &dependency : package.dependencyRoots)
+            identity << ':' << dependency;
+        key.packageRootsIdentity.push_back(identity.str());
+    }
+    std::sort(key.packageRootsIdentity.begin(), key.packageRootsIdentity.end());
     normalizeRoots(key.includeRoots);
     normalizeRoots(key.stdlibRoots);
     normalizeRoots(key.systemIncludeRoots);

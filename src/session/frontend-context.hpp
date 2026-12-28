@@ -96,12 +96,21 @@ struct CacheKey {
     std::string visibilityFlags;
     std::string sysroot;
     std::vector<std::string> includeRoots;
+    std::vector<std::string> packageRootsIdentity;
     std::vector<std::string> stdlibRoots;
     std::vector<std::string> systemIncludeRoots;
     std::vector<std::string> cDefines;
 
     [[nodiscard]] std::string identity() const;
     bool operator==(const CacheKey &) const noexcept = default;
+};
+
+struct PackageImportRoot {
+    std::string name;
+    std::string moduleRoot;
+    std::vector<std::string> dependencyRoots;
+    bool projectDirect = false;
+    bool operator==(const PackageImportRoot &) const noexcept = default;
 };
 
 struct FrontendConfig {
@@ -113,6 +122,7 @@ struct FrontendConfig {
     std::string visibilityFlags;
     std::string sysroot;
     std::vector<std::string> includeRoots;
+    std::vector<PackageImportRoot> packageRoots;
     std::vector<std::string> stdlibRoots;
     std::vector<std::string> assetRoots;
     /// System C header directories, appended at lowest resolution priority.

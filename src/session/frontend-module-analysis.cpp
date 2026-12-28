@@ -189,6 +189,26 @@ std::vector<std::string> FrontendContext::visibleRootsFor(const std::string_view
                   config_.systemIncludeRoots.size() + 2U);
     roots.insert(roots.end(), config_.stdlibRoots.begin(), config_.stdlibRoots.end());
     roots.insert(roots.end(), config_.includeRoots.begin(), config_.includeRoots.end());
+    const fs::path importer = fs::path(root_path).lexically_normal();
+    const auto isWithin = [](const fs::path &path, const fs::path &base) {
+        const auto relative = path.lexically_relative(base);
+        return !relative.empty() && !relative.is_absolute() && *relative.begin() != "..";
+    };
+    const PackageImportRoot *owner = nullptr;
+    for (const auto &package : config_.packageRoots) {
+        if (isWithin(importer, fs::path(package.moduleRoot))) {
+            owner = &package;
+            break;
+        }
+    }
+    if (owner != nullptr) {
+        roots.push_back(owner->moduleRoot);
+        roots.insert(roots.end(), owner->dependencyRoots.begin(), owner->dependencyRoots.end());
+    } else {
+        for (const auto &package : config_.packageRoots)
+            if (package.projectDirect)
+                roots.push_back(package.moduleRoot);
+    }
     if (!config_.workspaceRoot.empty())
         roots.push_back(config_.workspaceRoot);
 #ifndef ZITH_IS_WASM
