@@ -1056,7 +1056,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: GalaxyHaze/zith-lsp
-          ref: f09b56d0b093a2df114bfae819f4a92d1a62d375
+          ref: 2b44b76aa093c0e0ee78ee6c7fa511b6f4361479
           token: ${{ secrets.RELEASE_PAT }}
           path: lsp
 
