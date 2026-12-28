@@ -32,11 +32,13 @@ O contrato arquitetural está registado no
 - `zithc create` cria `.zmodules` e escreve `paths.mod_dir = ".zmodules"`.
   O frontend não usa atualmente esse diretório como armazenamento de
   dependências.
-- `CompilationSession::ensureFrontendContext()` acrescenta as raízes de
-  inclusão do projeto e as raízes da biblioteca padrão descobertas pelo
-  compilador a `FrontendConfig`. `FrontendContext::visibleRootsFor()` deriva
-  as raízes usadas pela resolução de imports. Não existe uma etapa de resolução
-  de pacotes que forneça raízes de dependências.
+- `CompilationSession::ensureFrontendContext()` lê o `Zith.lock` validado e
+  acrescenta ao `FrontendConfig` as raízes dos pacotes resolvidos e das suas
+  dependências privadas. `FrontendContext::visibleRootsFor()` seleciona as
+  raízes do pacote dono de um módulo e mantém as dependências transitivas
+  invisíveis ao projeto consumidor. A identidade do grafo de pacotes entra na
+  chave do cache frontend. Falta a reexportação explícita, ainda não decidida
+  no esquema de compatibilidade.
 - O ADR 0002 define a semântica de imports independentemente da gestão de
   pacotes. A resolução de pacotes deve fornecer módulos sem alterar as regras
   de `import`, `from` ou `export`.
@@ -263,6 +265,9 @@ Critério de sucesso: inputs de manifesto inalterados produzem sempre o mesmo
 lockfile, e `check`/`build` nunca o alteram implicitamente.
 
 ### Passo 3 - Integrar Dependências com Imports
+
+Estado: implementado para import direto e privacidade transitiva; a
+reexportação explícita continua pendente do esquema de compatibilidade.
 
 Objetivo: módulos selecionados pelo lockfile ficam visíveis sem alterar a
 semântica existente de imports.
