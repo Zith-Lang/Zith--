@@ -73,11 +73,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   build-windows-arm64-llvm:
-    name: Build LLVM 20.1.8 (Windows ARM64, all codegen targets)
+    name: Build LLVM 22.1.8 (Windows ARM64, all codegen targets)
     runs-on: windows-11-arm
     timeout-minutes: 240
     env:
-      LLVM_VERSION: '20.1.8'
+      LLVM_VERSION: '22.1.8'
     steps:
       - name: Setup CMake
         uses: jwlawson/actions-setup-cmake@v2
@@ -91,7 +91,10 @@ jobs:
       - name: Install LLVM ARM64 host compiler
         shell: pwsh
         run: |
-          $llvmVersion = '20.1.8'
+          # The Windows runner images now ship MSVC 14.52, whose STL refuses any
+          # compiler older than Clang 22 (error STL1000). LLVM 20.1.8 cannot
+          # compile against it, so the pinned archive matches the image.
+          $llvmVersion = '22.1.8'
           $assetName = "clang+llvm-$llvmVersion-aarch64-pc-windows-msvc.tar.xz"
           $archive = Join-Path $env:RUNNER_TEMP $assetName
           $releaseTag = 'llvm' + 'org' + [char]45 + $llvmVersion
@@ -109,8 +112,8 @@ jobs:
             throw "LLVM ARM64 archive did not contain clang-cl.exe: $assetName"
           }
           $clangVersion = & $clangCl --version | Select-Object -First 1
-          if ($clangVersion -notmatch '^clang version 20\.') {
-            throw "Expected Clang 20 from LLVM archive; got: $clangVersion"
+          if ($clangVersion -notmatch '^clang version 22\.') {
+            throw "Expected Clang 22 from LLVM archive; got: $clangVersion"
           }
 
       - name: Setup MSVC environment
@@ -122,8 +125,8 @@ jobs:
         id: llvm-cache
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}\llvm-arm64-20.1.8-full
-          key: llvm-windows-arm64-20.1.8-aarch64-x86-webassembly-v1
+          path: ${{ runner.temp }}\llvm-arm64-22.1.8-full
+          key: llvm-windows-arm64-22.1.8-aarch64-x86-webassembly-v1
 
       - name: Checkout pinned LLVM sources
         if: steps.llvm-cache.outputs.cache-hit != 'true'
@@ -137,7 +140,7 @@ jobs:
         shell: pwsh
         run: |
           $llvmRoot = Join-Path $env:RUNNER_TEMP 'llvm-arm64-host'
-          $installRoot = Join-Path $env:RUNNER_TEMP 'llvm-arm64-20.1.8-full'
+          $installRoot = Join-Path $env:RUNNER_TEMP 'llvm-arm64-22.1.8-full'
           $clangCl = Join-Path $llvmRoot 'bin\clang-cl.exe'
           $cmakeCompilerPath = $clangCl -replace '\\', '/'
           $cmakeInstallPath = $installRoot -replace '\\', '/'
@@ -177,7 +180,7 @@ jobs:
       - name: Verify full-backend LLVM package
         shell: pwsh
         run: |
-          $llvmRoot = Join-Path $env:RUNNER_TEMP 'llvm-arm64-20.1.8-full'
+          $llvmRoot = Join-Path $env:RUNNER_TEMP 'llvm-arm64-22.1.8-full'
           $requiredLibraries = @(
             'LLVMX86CodeGen.lib',
             'LLVMAArch64CodeGen.lib',
@@ -197,7 +200,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: llvm-windows-arm64-full-backends
-          path: ${{ runner.temp }}\llvm-arm64-20.1.8-full
+          path: ${{ runner.temp }}\llvm-arm64-22.1.8-full
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -343,7 +346,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $llvmVersion = '20.1.8'
+          # The Windows runner images ship MSVC 14.52, whose STL requires
+          # Clang 22 or newer (error STL1000). Pin the archive the image
+          # matches so clang-cl can compile against that STL.
+          $llvmVersion = '22.1.8'
           $llvmArch = switch ('${{ matrix.llvm_asset }}') {
             'win64' { 'x86_64' }
             'woa64' { 'aarch64' }
@@ -370,8 +376,8 @@ jobs:
           }
           $clangVersion = & (Join-Path $llvmRoot 'bin\clang-cl.exe') --version |
             Select-Object -First 1
-          if ($clangVersion -notmatch '^clang version 20\.') {
-            throw "Expected Clang 20 from LLVM archive; got: $clangVersion"
+          if ($clangVersion -notmatch '^clang version 22\.') {
+            throw "Expected Clang 22 from LLVM archive; got: $clangVersion"
           }
 
       - name: Download full-backend LLVM package
@@ -1132,7 +1138,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $llvmVersion = '20.1.8'
+          # The Windows runner images ship MSVC 14.52, whose STL requires
+          # Clang 22 or newer (error STL1000). Pin the archive the image
+          # matches so clang-cl can compile against that STL.
+          $llvmVersion = '22.1.8'
           $llvmArch = switch ('${{ matrix.llvm_asset }}') {
             'win64' { 'x86_64' }
             'woa64' { 'aarch64' }
@@ -1159,8 +1168,8 @@ jobs:
           }
           $clangVersion = & (Join-Path $llvmRoot 'bin\clang-cl.exe') --version |
             Select-Object -First 1
-          if ($clangVersion -notmatch '^clang version 20\.') {
-            throw "Expected Clang 20 from LLVM archive; got: $clangVersion"
+          if ($clangVersion -notmatch '^clang version 22\.') {
+            throw "Expected Clang 22 from LLVM archive; got: $clangVersion"
           }
 
       - name: Download full-backend LLVM package

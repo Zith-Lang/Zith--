@@ -13,6 +13,11 @@ from urllib.parse import urlparse
 
 SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
+# The Windows runner images ship an MSVC STL that rejects any compiler older
+# than Clang 22 (error STL1000), so every Windows LLVM archive pinned by the
+# release workflow must be at least this major version.
+MINIMUM_WINDOWS_LLVM_MAJOR = 22
+LLVM_VERSION_ASSIGNMENT = re.compile(r"\$llvmVersion = '([0-9]+(?:\.[0-9]+)+)'")
 ARCHITECTURES = {
     "64bit": "zithc-windows-amd64.exe",
     "arm64": "zithc-windows-arm64.exe",
@@ -207,8 +212,23 @@ def validate_workflows(workflow_dir: Path) -> None:
         fail(f"{artifact_workflow} does not install Windows LLVM development archives")
     if "clang+llvm-$llvmVersion-$llvmArch-pc-windows-msvc.tar.xz" not in artifact_text:
         fail(f"{artifact_workflow} does not select complete Windows LLVM archives")
-    if artifact_text.count("$llvmVersion = '20.1.8'") < 2:
-        fail(f"{artifact_workflow} does not pin the Windows LLVM archive version")
+    archive_steps = re.findall(
+        r"Install Windows LLVM development archive.*?(?=\n      - name:|\Z)",
+        artifact_text,
+        re.DOTALL,
+    )
+    if len(archive_steps) != 2:
+        fail(f"{artifact_workflow} does not install Windows LLVM development archives")
+    for step in archive_steps:
+        versions = LLVM_VERSION_ASSIGNMENT.findall(step)
+        if not versions:
+            fail(f"{artifact_workflow} does not pin the Windows LLVM archive version")
+        for version in versions:
+            if int(version.split(".")[0]) < MINIMUM_WINDOWS_LLVM_MAJOR:
+                fail(
+                    f"{artifact_workflow} pins LLVM {version} for Windows, but the "
+                    f"runner MSVC STL requires Clang {MINIMUM_WINDOWS_LLVM_MAJOR} or newer"
+                )
     if artifact_text.count("LLVM archive did not contain LLVMConfig.cmake") < 2:
         fail(f"{artifact_workflow} does not verify the Windows LLVM CMake package")
     if artifact_text.count("name: Legacy LLVM installer (disabled)\n        if: false") != 2:
@@ -365,7 +385,7 @@ def validate_workflows(workflow_dir: Path) -> None:
             fail(f"{artifact_workflow} does not extract the Windows LLVM archive in {job}")
         if "Remove-Item -LiteralPath $llvmRoot" not in section:
             fail(f"{artifact_workflow} does not clear stale LLVM files in {job}")
-        if "Expected Clang 20" not in section:
+        if f"Expected Clang {MINIMUM_WINDOWS_LLVM_MAJOR}" not in section:
             fail(f"{artifact_workflow} does not verify the Windows Clang version in {job}")
         if "Select-Object -First 1" not in section:
             fail(f"{artifact_workflow} does not isolate Clang version output in {job}")
