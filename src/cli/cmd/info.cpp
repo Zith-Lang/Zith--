@@ -63,7 +63,7 @@ int help(FILE *dest) {
     p.green("  run [FILE|DIR]");
     std::fprintf(dest, "     Build and execute\n");
     p.green("  execute [FILE|DIR]");
-    std::fprintf(dest, " Execute a pre-compiled binary\n");
+    std::fprintf(dest, " Compile and execute a source file\n");
     p.green("  check [FILE|DIR]");
     std::fprintf(dest, "   Type-check files (uses ZithProject.toml)\n");
     p.green("  fmt [DIR|FILE]");
@@ -147,7 +147,7 @@ int help(FILE *dest) {
     std::fprintf(dest, "    zithc build\n"
                        "    zithc run main.zithm -m release\n"
                        "    zithc run main.zithm         # build + execute\n"
-                       "    zithc execute main.zithm     # execute a pre-compiled binary\n"
+                       "    zithc execute main.zithm     # compile and execute a source file\n"
                        "    zithc docs --spec --out\n"
                        "    zithc docs --index --out=docs/api\n");
     return 0;

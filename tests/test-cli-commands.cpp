@@ -338,6 +338,30 @@ static void test_run_virtual_machine_executes_program() {
 #endif
 }
 
+static void test_build_emit_flags_do_not_link() {
+#ifdef ZITHC_BINARY
+    CliCapture capture;
+    std::filesystem::create_directories(capture.root);
+    const auto source = capture.root / "main.zithm";
+    {
+        std::ofstream output(source, std::ios::binary | std::ios::trunc);
+        output << "fn main(): i32 { return 5; }\n";
+    }
+
+    // The frontend-only emit flags stop before an object exists, so `build`
+    // must not try to link and fail on the missing object.
+    for (const std::string flag :
+         {"--emit-tokens", "--emit-cst", "--emit-ast", "--emit-hir", "--emit-ir", "--emit-asm"}) {
+        const auto result = capture.run("build " + flag + " \"" + source.string() + "\"");
+        CHECK_EQ(result.exitCode, 0, "`build` with a frontend-only emit flag succeeds without linking");
+        CHECK(result.stdoutText.find("build failed") == std::string::npos,
+              "`build` with a frontend-only emit flag does not report a failed link");
+    }
+#else
+    CHECK(true, "CLI subprocess tests are skipped when zithc is not built");
+#endif
+}
+
 static void test_docs_options_parse_and_validate() {
     {
         char program[] = "zithc";
@@ -1514,6 +1538,7 @@ static void test_cli_commands() {
     test_virtual_machine_flag_parse_and_stage();
     test_run_emit_vir_still_executes_program();
     test_run_virtual_machine_executes_program();
+    test_build_emit_flags_do_not_link();
     test_docs_options_parse_and_validate();
     test_docs_cli_rejects_invalid_options_before_compilation();
     test_completion_command_emits_updated_shell_options();

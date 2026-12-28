@@ -65,9 +65,12 @@ void printBuildResults(const Printers &p, const std::vector<std::string> &files,
 }
 
 // True when `build` should link an executable: compilation reaches codegen and
-// no non-binary --emit target was requested.
+// no non-binary --emit target was requested. The frontend-only emit flags
+// (tokens, CST) and the HIR/VIR flags stop before an object exists, so linking
+// would fail on a missing object.
 bool shouldLinkExecutable(const Options &opts) {
-    if (opts.flags.emitIr() || opts.flags.emitAsm() || opts.flags.emitHir())
+    if (opts.flags.emitCst() || opts.flags.emitHir() || opts.flags.emitVir() ||
+        opts.flags.emitIr() || opts.flags.emitAsm())
         return false;
     switch (opts.emitTarget) {
     case Options::EmitTarget::Ast:

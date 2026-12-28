@@ -152,7 +152,7 @@ complete -c zithc -f
 # Subcommands
 complete -c zithc -f -n "not __fish_use_subcommand" -a build -d "Build project files (uses ZithProject.toml)"
 complete -c zithc -f -n "not __fish_use_subcommand" -a run -d "Build and execute"
-complete -c zithc -f -n "not __fish_use_subcommand" -a execute -d "Execute a pre-compiled binary"
+complete -c zithc -f -n "not __fish_use_subcommand" -a execute -d "Compile and execute a source file"
 complete -c zithc -f -n "not __fish_use_subcommand" -a check -d "Type-check files (uses ZithProject.toml)"
 complete -c zithc -f -n "not __fish_use_subcommand" -a fmt -d "Format source files"
 complete -c zithc -f -n "not __fish_use_subcommand" -a create -d "Create a new project"
