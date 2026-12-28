@@ -186,9 +186,10 @@ std::vector<std::string> FrontendContext::visibleRootsFor(const std::string_view
     (void)root_path;
     std::vector<std::string> roots;
     roots.reserve(config_.stdlibRoots.size() + config_.includeRoots.size() +
-                  config_.systemIncludeRoots.size() + 2U);
+                  config_.moduleRoots.size() + config_.systemIncludeRoots.size() + 2U);
     roots.insert(roots.end(), config_.stdlibRoots.begin(), config_.stdlibRoots.end());
     roots.insert(roots.end(), config_.includeRoots.begin(), config_.includeRoots.end());
+    roots.insert(roots.end(), config_.moduleRoots.begin(), config_.moduleRoots.end());
     const fs::path importer = fs::path(root_path).lexically_normal();
     const auto isWithin = [](const fs::path &path, const fs::path &base) {
         const auto relative = path.lexically_relative(base);

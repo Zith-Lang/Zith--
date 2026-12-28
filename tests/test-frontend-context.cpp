@@ -944,8 +944,53 @@ void test_syntax_errors_reach_the_diagnostic_engine() {
 
 } // namespace
 
+static void test_src_dir_declares_project_module_roots() {
+    Workspace workspace;
+    workspace.write("ZithProject.toml", "[build]\n"
+                                        "entry = \"src/main.zithm\"\n"
+                                        "\n"
+                                        "[paths]\n"
+                                        "src_dir = [\"app\", \"src\"]\n"
+                                        "\n"
+                                        "[project]\n"
+                                        "name = \"application\"\n"
+                                        "version = \"0.1.0\"\n");
+    workspace.write("app/widgets.zithm", "pub fn hello() { }\n");
+    workspace.write("src/net/http.zithm", "pub fn ping() { }\n");
+
+    // A top-level source imports through each declared root, including a root
+    // that is not the conventional `src`.
+    workspace.write("src/main.zithm", "import app/widgets\n"
+                                      "import net/http\n"
+                                      "fn main() { hello() ping() }\n");
+    // A nested source reaches a sibling by the same path a top-level source
+    // uses, because `src_dir` roots are absolute to the importer's own path.
+    workspace.write("src/net/deep.zithm", "import app/widgets\n"
+                                          "import net/http\n"
+                                          "fn deep() { hello() ping() }\n");
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = Stage::Imported;
+
+    CompilationSession top_level(options, workspace.path("src/main.zithm"));
+    top_level.setBuffered(true);
+    CHECK(top_level.runTo(Stage::Imported), "a top-level source resolves every src_dir root");
+    if (top_level.snapshot() != nullptr)
+        CHECK_EQ(top_level.snapshot()->modules().size(), 3u,
+                 "src_dir roots import the project module and its dependency");
+
+    CompilationSession nested(options, workspace.path("src/net/deep.zithm"));
+    nested.setBuffered(true);
+    CHECK(nested.runTo(Stage::Imported), "a nested source resolves src_dir roots too");
+    if (nested.snapshot() != nullptr)
+        CHECK_EQ(nested.snapshot()->modules().size(), 3u,
+                 "nested src_dir imports match the top-level resolution");
+}
+
 static void test_frontend_context() {
     test_session_wires_lockfile_package_roots();
+    test_src_dir_declares_project_module_roots();
     test_package_import_roots_and_private_transitives();
     test_worker_counts_and_determinism();
     test_cache_invalidation_and_overlays();

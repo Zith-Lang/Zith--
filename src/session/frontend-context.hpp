@@ -122,6 +122,10 @@ struct FrontendConfig {
     std::string visibilityFlags;
     std::string sysroot;
     std::vector<std::string> includeRoots;
+    /// Project module roots declared by `[paths].src_dir`. They are resolved
+    /// against the manifest directory, so a file nested below one of them can
+    /// import a sibling by the same path a top-level file uses.
+    std::vector<std::string> moduleRoots;
     std::vector<PackageImportRoot> packageRoots;
     std::vector<std::string> stdlibRoots;
     std::vector<std::string> assetRoots;

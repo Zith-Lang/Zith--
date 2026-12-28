@@ -20,6 +20,7 @@
 
 #include "cache/cache-paths.hpp"
 #include "common/ast-ids.hpp"
+#include "support/project-root.hpp"
 #include "support/stdlib-discovery.hpp"
 #ifdef ZITH_HAS_VM
 #include "vm/hir-to-vm.hpp"
@@ -90,6 +91,23 @@ template <typename ArrayT>
                 destination.push(*text);
 }
 
+/// Accepts both the `src_dir = "src"` and `src_dir = ["src", "app"]` shapes the
+/// manifest documents, so project module roots are read the same way the CLI
+/// already parses them.
+template <typename ArrayT>
+[[maybe_unused]] void loadTomlStringOrArray(const toml::table &table, const char *key,
+                                            ArrayT &destination) {
+    if (const auto *node = table.get(key)) {
+        if (const auto *array = node->as_array()) {
+            for (const auto &value : *array)
+                if (const auto text = value.value<std::string>())
+                    destination.push(*text);
+        } else if (const auto text = node->value<std::string>()) {
+            destination.push(*text);
+        }
+    }
+}
+
 } // namespace
 
 CompilationSession::CompilationSession(const Options &options, std::string filePath,
@@ -110,8 +128,16 @@ CompilationSession::CompilationSession(const Options &options, std::string fileP
     else
         mProjectRoot = fs::weakly_canonical(fs::path(mFilePath).parent_path()).string();
 
+    // The project root is the directory that owns `ZithProject.toml`, not the
+    // directory of whichever file was passed in. Locating it by walking up from
+    // the input keeps `[paths].src_dir` and the lockfile lookup working for a
+    // nested source, and matches how the CLI resolves the same project.
+    if (const auto located = support::findProjectRoot(mFilePath))
+        mProjectRoot = fs::weakly_canonical(*located).string();
+
     auto toml_path = fs::path(mProjectRoot) / "ZithProject.toml";
     if (fs::exists(toml_path)) {
+        mProjectConfig.projectRoot = mProjectRoot;
         const auto loadPackageManifest = [&](const toml::table &table) {
             if (table.get("project") == nullptr && table.get("dependencies") == nullptr &&
                 table.get("package") == nullptr)
@@ -140,6 +166,7 @@ CompilationSession::CompilationSession(const Options &options, std::string fileP
                 if (auto v = paths->get("bin_dir"))
                     if (auto s = v->value<std::string>())
                         mProjectConfig.binDir = *s;
+                loadTomlStringOrArray(*paths, "src_dir", mProjectConfig.srcDirs);
             }
             if (auto *ffi = tbl["ffi"].as_table()) {
                 loadTomlStringArray(*ffi, "include_dirs", mProjectConfig.includeDirs);
@@ -171,6 +198,7 @@ CompilationSession::CompilationSession(const Options &options, std::string fileP
                 if (auto v = paths->get("bin_dir"))
                     if (auto s = v->value<std::string>())
                         mProjectConfig.binDir = *s;
+                loadTomlStringOrArray(*paths, "src_dir", mProjectConfig.srcDirs);
             }
             if (auto *ffi = result["ffi"].as_table()) {
                 loadTomlStringArray(*ffi, "include_dirs", mProjectConfig.includeDirs);
@@ -208,6 +236,19 @@ void CompilationSession::ensureFrontendContext() {
     config.sysroot      = mOpts.get().sysroot;
 
     config.useSystemIncludeRoots = mOpts.get().systemIncludes;
+
+    // `[paths].src_dir` declares the project's module roots. Resolve each
+    // against the manifest directory so a nested source imports a sibling by
+    // the same path a top-level source uses. Without an explicit `src_dir`, the
+    // conventional `src` root keeps the documented default working.
+    if (mProjectConfig.srcDirs.empty()) {
+        config.moduleRoots.push_back(
+            (std::filesystem::path(mProjectRoot) / "src").lexically_normal().string());
+    } else {
+        for (const auto &dir : mProjectConfig.srcDirs)
+            config.moduleRoots.push_back(
+                (std::filesystem::path(mProjectRoot) / dir).lexically_normal().string());
+    }
 
     mergeStrings(mProjectConfig, mOpts.get(), "includeDirs",
                  [&](const std::string &dir, const bool fromCli) {
