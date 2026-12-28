@@ -2604,6 +2604,71 @@ static void test_state_tail_calls_emit_musttail() {
           "state declarations and calls use LLVM tailcc in IR");
 }
 
+static void test_state_machine_lowers_for_arm_targets() {
+    // Regression: the codegen target guard only listed x86 and wasm, so a valid
+    // state machine turned into an internal compiler error (E5001) on every
+    // AArch64/ARM64 release artifact. LLVM lowers `tailcc` + `musttail` on
+    // those targets, so code generation must accept them.
+    for (const auto *triple : {"aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl",
+                               "aarch64-pc-windows-msvc", "arm64-apple-macosx15.0"}) {
+        memory::Arena arena;
+        Options opts(arena);
+        opts.targetTriple = triple;
+        opts.targetStage  = session::Stage::CodegenReady;
+        opts.flags.emitIr(true);
+        const std::string stdlib = stdlibDir();
+        if (!stdlib.empty())
+            opts.includeDirs.push(stdlib);
+
+        session::CompilationSession session(opts, "/tmp/codegen-state-arm.zithm");
+        session.setBuffered(true);
+        session.setAlwaysEmitObject(true);
+        session.setContent("state Start(v: i32): i32 {\n"
+                           "    jump Done(v + 1);\n"
+                           "}\n"
+                           "state Done(v: i32): i32 {\n"
+                           "    return v;\n"
+                           "}\n"
+                           "fn main(): i32 {\n"
+                           "    return dock Start(41);\n"
+                           "}\n");
+
+        const std::string label = std::string("state machine lowers for ") + triple;
+        CHECK(session.run(), label.c_str());
+        const auto output = session.flushOutput();
+        CHECK(output.find("musttail call") != std::string::npos,
+              "state transitions emit musttail calls for ARM targets");
+    }
+
+    // 32-bit ARM must stay a diagnosed error: ARMFastISel cannot lower
+    // `tailcc` and would abort the process instead of reporting.
+    for (const auto *triple : {"armv7-unknown-linux-gnueabihf", "thumbv7-unknown-linux-gnueabihf"}) {
+        memory::Arena arena;
+        Options opts(arena);
+        opts.targetTriple = triple;
+        opts.targetStage  = session::Stage::CodegenReady;
+        const std::string stdlib = stdlibDir();
+        if (!stdlib.empty())
+            opts.includeDirs.push(stdlib);
+
+        session::CompilationSession session(opts, "/tmp/codegen-state-arm32.zithm");
+        session.setBuffered(true);
+        session.setAlwaysEmitObject(true);
+        session.setContent("state Start(v: i32): i32 {\n"
+                           "    jump Done(v + 1);\n"
+                           "}\n"
+                           "state Done(v: i32): i32 {\n"
+                           "    return v;\n"
+                           "}\n"
+                           "fn main(): i32 {\n"
+                           "    return dock Start(41);\n"
+                           "}\n");
+
+        const std::string label = std::string("state machine is refused cleanly for ") + triple;
+        CHECK(!session.run(), label.c_str());
+    }
+}
+
 static void test_state_machine_diverging_parameters_executes() {
     ModernFileCodegenTest t;
     t.opts.flags.emitIr(true);
@@ -5669,6 +5734,8 @@ static void test_codegen() {
     test_state_tail_calls_emit_musttail();
     printf("Running test_state_machine_diverging_parameters_executes\n");
     test_state_machine_diverging_parameters_executes();
+    printf("Running test_state_machine_lowers_for_arm_targets\n");
+    test_state_machine_lowers_for_arm_targets();
     printf("Running test_state_codegen_has_no_marker_runtime_symbols\n");
     test_state_codegen_has_no_marker_runtime_symbols();
     printf("Running test_state_loop_does_not_grow_stack\n");

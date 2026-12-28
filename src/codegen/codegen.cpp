@@ -248,11 +248,19 @@ void CodeGen::emit(hir::HirModule &hirModule, std::string_view moduleName) {
         return false;
     }();
     if (has_states) {
+        // LLVM lowers `tailcc` + `musttail` transitions on X86, AArch64/ARM64
+        // and the WebAssembly targets. 32-bit ARM is deliberately excluded:
+        // ARMFastISel::CCAssignFnForCall has no `CallingConv::Tail` case and
+        // aborts with "Unsupported calling convention" instead of emitting
+        // code, so a state machine there must stay a diagnosed error rather
+        // than an internal compiler crash. Keep this list in sync with the
+        // architectures that lower state transitions end to end.
         const auto triple    = effectiveTriple();
         const bool supported = triple.starts_with("x86_64") || triple.starts_with("i386") ||
                                triple.starts_with("i486") || triple.starts_with("i586") ||
                                triple.starts_with("i686") || triple.starts_with("wasm32") ||
-                               triple.starts_with("wasm64");
+                               triple.starts_with("wasm64") || triple.starts_with("aarch64") ||
+                               triple.starts_with("arm64");
         if (!supported) {
             invalidIR_ = true;
             llvmError("state machines require an LLVM target with musttail support; "
