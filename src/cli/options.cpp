@@ -201,6 +201,8 @@ static const char *subcommandName(const Command command) {
         return "completion";
     case Command::Version:
         return "info";
+    case Command::Info:
+        return "info";
     default:
         return "";
     }
@@ -232,7 +234,7 @@ static Command subcommandToEnum(const char *arg) {
     if (compare(arg, "completion"))
         return Command::Completion;
     if (compare(arg, "info"))
-        return Command::Version;
+        return Command::Info;
     if (compare(arg, "help"))
         return Command::Help;
     return Command::None;
@@ -1044,6 +1046,8 @@ int Cli::dispatch() {
         return cli::commands::help(opts.helpContext);
     case Command::Version:
         return cli::commands::version();
+    case Command::Info:
+        return cli::commands::info();
     case Command::Build:
         return cli::commands::build(opts);
     case Command::Run:

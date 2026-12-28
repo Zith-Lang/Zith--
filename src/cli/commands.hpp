@@ -26,6 +26,8 @@ int clean(const Options &opts);
 int deps(const Options &opts);
 int completion(const Options &opts);
 int version();
+/// Prints the full version banner: version, compiler and LLVM. `info` uses it.
+int info();
 int help(FILE *dest = stdout);
 /// Prints the help for a subcommand named by `context` (e.g. "deps") to
 /// `dest`, or the global help when `context` is empty or unknown.

@@ -12,6 +12,11 @@
 namespace zith::cli::commands {
 
 int version() {
+    std::printf("%s\n", ZITH_VERSION);
+    return 0;
+}
+
+int info() {
     auto term = term::init();
     term::UsagePrinter p{stdout, term.coutOn};
 

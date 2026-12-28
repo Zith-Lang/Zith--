@@ -15,6 +15,8 @@ public:
             return commands::help();
         case Command::Version:
             return commands::version();
+        case Command::Info:
+            return commands::info();
         case Command::Create:
             return commands::create(opts);
         case Command::Clean:

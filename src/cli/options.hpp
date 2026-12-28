@@ -304,6 +304,9 @@ struct Options {
         Clean,
         Deps,
         Version,
+        /// `--version`: prints only the version line. `info` keeps the full
+        /// banner, so it gets its own command value.
+        Info,
         Help,
         Completion
     } command                        = Command::None;

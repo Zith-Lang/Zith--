@@ -1224,14 +1224,22 @@ static void test_info_command_aliases_version() {
 
     Cli cli;
     cli.parseArgs(2, argv);
-    CHECK(cli.opts.command == Options::Command::Version,
-          "`info` selects the same command as `--version`");
+    CHECK(cli.opts.command == Options::Command::Info, "`info` selects the info command");
 #ifdef ZITHC_BINARY
     CliCapture capture;
     const auto result = capture.run("info");
     CHECK_EQ(result.exitCode, 0, "`zithc info` exits successfully");
     CHECK(result.stdoutText.find("Version:") != std::string::npos,
           "`zithc info` prints compiler version information");
+
+    // `--version` prints only the version line; `info` keeps the full banner.
+    const auto version = capture.run("--version");
+    CHECK_EQ(version.exitCode, 0, "`zithc --version` exits successfully");
+    CHECK(version.stdoutText.find("Compiler:") == std::string::npos,
+          "`zithc --version` does not print the full banner");
+    CHECK(version.stdoutText.find("Version:") == std::string::npos,
+          "`zithc --version` prints the bare version, not the labelled banner");
+    CHECK(!version.stdoutText.empty(), "`zithc --version` prints the version");
 #endif
 }
 
