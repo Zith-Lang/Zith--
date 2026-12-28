@@ -451,6 +451,25 @@ static void test_aggregate_ordering_is_rejected() {
           "the ordering rejection names the scalar-operand requirement");
 }
 
+// `+ - * / %` lower to a single LLVM instruction on the operand value, so an
+// aggregate operand has no valid lowering and used to reach `add %struct, ...`
+// and abort the LLVM verifier. Sema must reject it as a scalar-operand error.
+static void test_aggregate_arithmetic_is_rejected() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "struct S { v: i32 }\n"
+                          "fn main(): i32 {\n"
+                          "    let a = S { v: 1 };\n"
+                          "    let b = S { v: 2 };\n"
+                          "    let c = a + b;\n"
+                          "    return 0;\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(!r.ok, "adding structs is a compile error, not a codegen abort");
+    CHECK(r.hasMessage("arithmetic requires scalar operands"),
+          "the arithmetic rejection names the scalar-operand requirement");
+}
+
 // `&x` on an addressable non-local (an external C global, a top-level const)
 // must take the global's address. The unary `&` path used to re-list only a
 // subset of the addressable cases and returned null for these.
@@ -5830,6 +5849,8 @@ static void test_codegen() {
     test_structural_equality_runtime();
     printf("Running test_aggregate_ordering_is_rejected\n");
     test_aggregate_ordering_is_rejected();
+    printf("Running test_aggregate_arithmetic_is_rejected\n");
+    test_aggregate_arithmetic_is_rejected();
     printf("Running test_address_of_external_global_runtime\n");
     test_address_of_external_global_runtime();
     printf("Running test_pack_literal_erased_into_opaque_runtime\n");

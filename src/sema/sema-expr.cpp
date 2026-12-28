@@ -8,6 +8,36 @@
 
 namespace zith::sema::modern {
 
+namespace {
+
+/// Kinds that are definitely aggregates (or otherwise not a single machine
+/// scalar). Operators that lower to one LLVM instruction on the operand value
+/// (`+ - * / %`, `< > <= >=`) cannot accept these, so they are rejected in
+/// sema instead of aborting codegen. A type variable or unresolved generic
+/// stays accepted so `maxOf<T>` checks before `T` is instantiated.
+bool isDefinitelyAggregate(const TypeTable &type_table, TypeId type) {
+    switch (type_table.kindOf(type_table.stripQualifiers(type))) {
+    case TypeKind::Array:
+    case TypeKind::Slice:
+    case TypeKind::Struct:
+    case TypeKind::Union:
+    case TypeKind::Optional:
+    case TypeKind::Dyn:
+    case TypeKind::Sum:
+    case TypeKind::Pack:
+    case TypeKind::Function:
+    case TypeKind::Trait:
+    case TypeKind::Opaque:
+    case TypeKind::Failable:
+    case TypeKind::String:
+        return true;
+    default:
+        return false;
+    }
+}
+
+} // namespace
+
 TypeId PerModuleSema::inferExprExpected(frontend::ExprId id, TypeId expected) {
     if (!expected)
         return inferExpr(id);
@@ -477,30 +507,11 @@ TypeId PerModuleSema::inferBinary(frontend::ExprId id) {
         // arrays, optionals compare field by field). Ordering operators lower to
         // a single LLVM `icmp`/`fcmp`, which is invalid for aggregates and would
         // abort codegen, so restrict them to scalar operands.
-        const bool ordering = expr.text == "<" || expr.text == ">" || expr.text == "<=" ||
-                              expr.text == ">=";
+        const bool ordering =
+            expr.text == "<" || expr.text == ">" || expr.text == "<=" || expr.text == ">=";
         if (ordering) {
-            // Reject only kinds that are definitely aggregates; a type variable
-            // or unresolved generic must stay accepted so `maxOf<T>` checks
-            // before `T` is instantiated with a scalar.
-            const auto definitely_aggregate = [&](TypeId type) {
-                switch (type_table.kindOf(type_table.stripQualifiers(type))) {
-                case TypeKind::Array:
-                case TypeKind::Slice:
-                case TypeKind::Struct:
-                case TypeKind::Union:
-                case TypeKind::Optional:
-                case TypeKind::Dyn:
-                case TypeKind::Sum:
-                case TypeKind::Pack:
-                case TypeKind::Function:
-                case TypeKind::Trait:
-                    return true;
-                default:
-                    return false;
-                }
-            };
-            if (definitely_aggregate(left) || definitely_aggregate(right)) {
+            if (isDefinitelyAggregate(type_table, left) ||
+                isDefinitelyAggregate(type_table, right)) {
                 report(expr.span,
                        "ordering comparison requires scalar operands; use `==`/`!=` to compare "
                        "aggregates",
@@ -550,6 +561,15 @@ TypeId PerModuleSema::inferBinary(frontend::ExprId id) {
             result = bool_type;
         }
     } else if (sema::isArithmeticOp(expr.text)) {
+        // `+ - * / %` lower to a single LLVM add/sub/mul/div/rem on the operand
+        // value. An aggregate has no such instruction, so reject it here rather
+        // than emitting `add %struct, %struct` and aborting the verifier.
+        if (isDefinitelyAggregate(type_table, left) || isDefinitelyAggregate(type_table, right)) {
+            report(expr.span, "arithmetic requires scalar operands",
+                   diagnostics::err::TypeMismatch);
+            result = error_type;
+            return result;
+        }
         if (!sameType(left, right))
             report(expr.span, "arithmetic between incompatible types",
                    diagnostics::err::TypeMismatch);
