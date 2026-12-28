@@ -11,6 +11,7 @@
 #include "frontend/frontend-printer.hpp"
 #include "hir/hir-verify.hpp"
 #include "memory/source-map.hpp"
+#include "packages/lockfile.hpp"
 #include "sema/heuristic-engine.hpp"
 #include "sema/hir-lower-modern.hpp"
 #include "sema/sra-facts.hpp"
@@ -227,6 +228,50 @@ void CompilationSession::ensureFrontendContext() {
     // Auto-discover stdlib relative to the compiler binary.
     for (auto &root : support::findStdlibRoots())
         config.stdlibRoots.push_back(std::move(root));
+
+#ifndef ZITH_IS_WASM
+    // Package roots come from the validated project lockfile only; resolution
+    // stays with `deps resolve` so the frontend never invents a graph.
+    const auto lockPath = std::filesystem::path(mProjectRoot) / "Zith.lock";
+    if (mProjectConfig.packageManifest && std::filesystem::is_regular_file(lockPath)) {
+        const auto readLockfile = [&]() -> std::optional<packages::Lockfile> {
+#if TOML_EXCEPTIONS
+            try {
+                auto parsed = packages::parseLockfile(toml::parse_file(lockPath.string()));
+                if (parsed)
+                    return std::move(parsed).value();
+            } catch (...) {
+            }
+#else
+            if (auto table = toml::parse_file(lockPath.string())) {
+                auto parsed = packages::parseLockfile(table);
+                if (parsed)
+                    return std::move(parsed).value();
+            }
+#endif
+            return std::nullopt;
+        };
+        if (auto lockfile = readLockfile()) {
+            std::map<std::string, std::string> rootsByName;
+            for (const auto &package : lockfile->packages) {
+                rootsByName.emplace(package.name,
+                                    (std::filesystem::path(mProjectRoot) / package.path /
+                                     package.moduleRoot).lexically_normal().string());
+            }
+            for (const auto &package : lockfile->packages) {
+                PackageImportRoot root;
+                root.name       = package.name;
+                root.moduleRoot = rootsByName.at(package.name);
+                for (const auto &dependency : package.dependencies)
+                    root.dependencyRoots.push_back(rootsByName.at(dependency));
+                root.projectDirect = std::find(lockfile->dependencies.begin(),
+                                               lockfile->dependencies.end(),
+                                               root.name) != lockfile->dependencies.end();
+                config.packageRoots.push_back(std::move(root));
+            }
+        }
+    }
+#endif
 
     mFrontendContext = std::make_shared<FrontendContext>(std::move(config));
 }
