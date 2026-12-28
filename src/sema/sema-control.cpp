@@ -1398,10 +1398,14 @@ TypeId PerModuleSema::inferForIn(frontend::ExprId id) {
     }
 
     const TypeId direct_iterable = resolve(type_table.stripQualifiers(iterable_type));
-    TypeId indexed_element_type  = error_type;
-    if (const auto *array = type_table.array(direct_iterable)) {
+    // A `lend`/`view` parameter is an ABI pointer to the borrowed value, so
+    // `for (x in s)` iterates the borrow like `for (x in *s)`.
+    const TypeId borrowed_iterable = borrowParamPointee(source_id);
+    const TypeId indexed_iterable  = borrowed_iterable ? borrowed_iterable : direct_iterable;
+    TypeId indexed_element_type    = error_type;
+    if (const auto *array = type_table.array(indexed_iterable)) {
         indexed_element_type = resolve(type_table.stripQualifiers(array->element));
-    } else if (const auto *slice = type_table.slice(direct_iterable)) {
+    } else if (const auto *slice = type_table.slice(indexed_iterable)) {
         indexed_element_type = resolve(type_table.stripQualifiers(slice->element));
     }
     if (indexed_element_type != error_type) {

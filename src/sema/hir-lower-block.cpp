@@ -752,7 +752,21 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
                                : types::kInvalidType;
     if (element_type == types::kErrorType || element_type == types::kInvalidType)
         return hir::kInvalidHirExpr;
-    if (iterable_kind == types::TypeKind::Array || iterable_kind == types::TypeKind::Slice) {
+    // A `lend`/`view` parameter is an ABI pointer to the borrowed value, so
+    // `for (x in s)` iterates the borrow like `for (x in *s)`. Only the
+    // indexed (array/slice) branch reads through the borrow; the `next`
+    // protocol below still receives the borrow pointer as the receiver.
+    types::TypeId borrow_pointee = types::kInvalidType;
+    if (current_module_ != nullptr) {
+        if (const auto *module_sema = sema_.findModuleSema(current_module_->key)) {
+            if (const auto borrowed = module_sema->borrowParamPointee(iterable_id))
+                borrow_pointee = lowerType(borrowed);
+        }
+    }
+    const auto indexed_type =
+        borrow_pointee != types::kInvalidType ? borrow_pointee : iterable_type;
+    const auto indexed_kind = types_.kindOf(indexed_type);
+    if (indexed_kind == types::TypeKind::Array || indexed_kind == types::TypeKind::Slice) {
         const auto *indexed_plan =
             current_types_ != nullptr ? current_types_->forInIndexed.get(expr.id.value) : nullptr;
         if (!expr.forInBinding || iterable_type == types::kErrorType ||
@@ -764,11 +778,18 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         const auto index_slot          = next_slot_++;
         hir::HirExprId iterable_object = hir::kInvalidHirExpr;
         const bool borrow_element      = indexed_plan->mode != frontend::ForInMode::Move;
-        if (iterable_kind == types::TypeKind::Array && borrow_element) {
+        if (borrow_pointee != types::kInvalidType) {
+            // The param value is the borrow pointer; deref it to reach the
+            // slice/array being iterated.
+            const auto param = lowerExpr(iterable_id);
+            if (param == hir::kInvalidHirExpr)
+                return hir::kInvalidHirExpr;
+            iterable_object = addExpr(hir::HirUnary{hir::HirUnaryOp::Deref, param, indexed_type});
+        } else if (indexed_kind == types::TypeKind::Array && borrow_element) {
             const auto iterable_address = lowerLValueAddr(iterable_id);
             if (iterable_address != hir::kInvalidHirExpr) {
                 iterable_object =
-                    addExpr(hir::HirUnary{hir::HirUnaryOp::Deref, iterable_address, iterable_type});
+                    addExpr(hir::HirUnary{hir::HirUnaryOp::Deref, iterable_address, indexed_type});
             }
         }
         if (iterable_object == hir::kInvalidHirExpr) {
@@ -777,11 +798,11 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
                 return hir::kInvalidHirExpr;
             const auto iterable_slot = next_slot_++;
             current_fn_->blocks[current_block_].insts.push(
-                emitSlotAlloca(iterable_slot, iterable_type));
+                emitSlotAlloca(iterable_slot, indexed_type));
             current_fn_->blocks[current_block_].insts.push(emitSlotStore(iterable_slot, iterable));
-            iterable_object = emitSlotLoad(iterable_slot, iterable_type);
+            iterable_object = emitSlotLoad(iterable_slot, indexed_type);
         }
-        if (const auto *array = std::get_if<types::TypeArray>(&types_.lookup(iterable_type));
+        if (const auto *array = std::get_if<types::TypeArray>(&types_.lookup(indexed_type));
             array != nullptr && array->count == 0U) {
             const auto exit_block = newBlock();
             emitJump(exit_block);
@@ -805,7 +826,7 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         hir::HirLayoutIntrinsic length;
         length.which         = hir::HirLayoutIntrinsic::Which::LengthOf;
         length.operand       = iterable_object;
-        length.operand_type  = iterable_type;
+        length.operand_type  = indexed_type;
         length.type          = index_type;
         const auto length_id = addExpr(std::move(length));
         hir::HirBinary condition;
@@ -821,8 +842,8 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         element.object        = iterable_object;
         element.index         = emitSlotLoad(index_slot, index_type);
         element.type          = indexed_element_type;
-        element.obj_type      = iterable_type;
-        element.is_array      = iterable_kind == types::TypeKind::Array;
+        element.obj_type      = indexed_type;
+        element.is_array      = indexed_kind == types::TypeKind::Array;
         element.safety        = hir::HirSafetyMode::Intrinsic;
         const auto element_id = addExpr(std::move(element));
         if (enumerated_plan != nullptr) {

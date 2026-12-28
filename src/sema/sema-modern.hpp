@@ -526,6 +526,15 @@ private:
     /// True when `type` is the lowered ABI type of a `lend`/`view` parameter
     /// (a pointer whose pointee keeps a Lend/View qualifier).
     [[nodiscard]] bool isBorrowParamType(TypeId type) const noexcept;
+    /// True when `local` is a declared parameter of some function. A local
+    /// whose type merely looks like `*lend T`/`*view T` (for example a
+    /// `*view []char` binding produced by a cast) is not a borrow parameter.
+    [[nodiscard]] bool isParameterLocal(frontend::LocalId local) const noexcept;
+    /// The borrowed pointee of a `lend`/`view` *parameter* expression, with
+    /// qualifiers stripped (`s: lend []T` -> `[]T`). `kInvalidTypeId` when `id`
+    /// is not a borrow parameter. Lets index/slice/for-in auto-deref a borrow
+    /// parameter the same way `p.field` already does.
+    [[nodiscard]] TypeId borrowParamPointee(frontend::ExprId id) const noexcept;
     [[nodiscard]] bool isViewParamType(TypeId type) const noexcept;
     void checkPipeObservationArgument(frontend::ExprId argument, TypeId param_type,
                                       frontend::TextSpan call_span);

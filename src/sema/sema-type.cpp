@@ -352,6 +352,37 @@ bool PerModuleSema::isBorrowParamType(TypeId type) const noexcept {
     return qualified != nullptr && (qualified->ownership == types::OwnershipKind::Lend ||
                                     qualified->ownership == types::OwnershipKind::View);
 }
+bool PerModuleSema::isParameterLocal(frontend::LocalId local) const noexcept {
+    if (!local)
+        return false;
+    for (const auto &decl : snapshot.declarations()) {
+        if (decl.kind != frontend::DeclKind::Function)
+            continue;
+        for (const auto &param : decl.parameters) {
+            if (param.id == local)
+                return true;
+        }
+    }
+    return false;
+}
+TypeId PerModuleSema::borrowParamPointee(frontend::ExprId id) const noexcept {
+    if (!id || id.value > snapshot.expressions().size())
+        return kInvalidTypeId;
+    const auto *resolved = findResolvedExpr(id);
+    if (resolved == nullptr || !resolved->local || !isParameterLocal(resolved->local))
+        return kInvalidTypeId;
+    const TypeId type    = typeOfLocal(resolved->local);
+    const TypeId current = type_table.stripQualifiers(type);
+    const auto *pointer  = type_table.pointer(current);
+    if (pointer == nullptr)
+        return kInvalidTypeId;
+    const auto *qualified = type_table.qualified(type_table.canonical(pointer->pointee));
+    if (qualified == nullptr || (qualified->ownership != types::OwnershipKind::Lend &&
+                                 qualified->ownership != types::OwnershipKind::View)) {
+        return kInvalidTypeId;
+    }
+    return type_table.stripQualifiers(pointer->pointee);
+}
 bool PerModuleSema::isViewParamType(TypeId type) const noexcept {
     if (!type)
         return false;

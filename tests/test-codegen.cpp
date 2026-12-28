@@ -1358,6 +1358,55 @@ static void test_free_borrow_parameter_runtime() {
     CHECK_EQ(r.exitCode, 42, "a lend parameter mutates the caller's binding in place");
 }
 
+static void test_borrow_slice_parameter_index_runtime() {
+    // A `lend`/`view` slice parameter is an ABI pointer whose pointee is the
+    // borrowed slice, so `s[i]`, `s[lo..hi]` and `for (x in s)` must read
+    // through the borrow exactly like `(*s)[i]` instead of yielding the
+    // pointer/slice itself.
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "fn elem(s: lend []u64): u64 {\n"
+                         "    raw s[1u64]\n"
+                         "}\n"
+                         "fn tail(s: view []u64): u64 {\n"
+                         "    let rest: []u64 = raw s[1u64..3u64];\n"
+                         "    raw rest[0u64]\n"
+                         "}\n"
+                         "fn sum(s: view []u64): u64 {\n"
+                         "    var acc: u64 = 0u64;\n"
+                         "    for (x in s) { acc = acc + x; }\n"
+                         "    acc\n"
+                         "}\n"
+                         "fn main(): i32 {\n"
+                         "    var a: [3]u64 = [10u64, 20u64, 30u64];\n"
+                         "    let v: []u64 = raw a[0u64..3u64];\n"
+                         "    if (elem(lend v) != 20u64) { return 1; }\n"
+                         "    if (tail(view v) != 20u64) { return 2; }\n"
+                         "    if (sum(view v) != 60u64) { return 3; }\n"
+                         "    0\n"
+                         "}\n");
+
+    auto r = t.run();
+    CHECK(r.ok, "index/slice/for-in through a borrow slice parameter compiles and links");
+    CHECK_EQ(r.exitCode, 0, "borrow slice parameters index, slice, and iterate by value");
+}
+
+static void test_pointer_local_is_not_auto_dereferenced_on_index() {
+    // The borrow-parameter unwrap is parameter-aware: a plain `*T` local (for
+    // example produced by `&raw x`) keeps pointer indexing semantics and must
+    // not be treated as a borrow slice.
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "fn main(): i32 {\n"
+                         "    var a: [3]u64 = [10u64, 20u64, 30u64];\n"
+                         "    let p: *u64 = &raw a[0u64];\n"
+                         "    if (raw p[1u64] != 20u64) { return 1; }\n"
+                         "    0\n"
+                         "}\n");
+
+    auto r = t.run();
+    CHECK(r.ok, "a plain pointer local indexes without borrow auto-deref");
+    CHECK_EQ(r.exitCode, 0, "pointer indexing keeps pointer semantics");
+}
+
 static void test_when_narrowing_runtime() {
     ModernFileCodegenTest t;
     t.write("main.zithm", "import \"stdio.h\"\n"
@@ -5818,6 +5867,8 @@ static void test_codegen() {
     test_tagged_union_pointer_is_type_runtime();
     test_qualified_receiver_mutation_runtime();
     test_free_borrow_parameter_runtime();
+    test_borrow_slice_parameter_index_runtime();
+    test_pointer_local_is_not_auto_dereferenced_on_index();
     test_when_narrowing_runtime();
     test_for_three_clause_runtime();
     test_labeled_loop_controls_runtime();

@@ -100,13 +100,22 @@ hir::HirExprId HirLowerModern::lowerIndex(const frontend::Expression &expr,
                                           const types::TypeId type) {
     if (expr.operands.size() < 2U)
         return hir::kInvalidHirExpr;
-    const auto object = lowerExpr(expr.operands[0]);
+    auto object       = lowerExpr(expr.operands[0]);
     const auto index  = lowerExpr(expr.operands[1]);
     if (object == hir::kInvalidHirExpr || index == hir::kInvalidHirExpr)
         return hir::kInvalidHirExpr;
 
-    const auto object_type = typeOfExpr(expr.operands[0]);
+    auto object_type       = typeOfExpr(expr.operands[0]);
     const auto sema_object = sema_.typeTable().stripQualifiers(semaTypeOfExpr(expr.operands[0]));
+    // A `lend`/`view` parameter is an ABI pointer to the borrowed value; index
+    // through it like `(*s)[i]` so codegen takes the slice/array path.
+    if (const auto *module_sema = sema_.findModuleSema(current_module_->key)) {
+        if (const auto borrowed = module_sema->borrowParamPointee(expr.operands[0])) {
+            const auto pointee_type = lowerType(borrowed);
+            object      = addExpr(hir::HirUnary{hir::HirUnaryOp::Deref, object, pointee_type});
+            object_type = pointee_type;
+        }
+    }
     if (sema_.typeTable().kindOf(sema_object) == sema::modern::TypeKind::Pack) {
         const auto *pack = sema_.typeTable().pack(sema_object);
         if (pack != nullptr) {
@@ -238,7 +247,7 @@ hir::HirExprId HirLowerModern::lowerSliceRange(const frontend::Expression &expr,
                                                const types::TypeId type) {
     if (expr.operands.size() < 3U)
         return hir::kInvalidHirExpr;
-    const auto object = lowerExpr(expr.operands[0]);
+    auto object       = lowerExpr(expr.operands[0]);
     const auto lo     = lowerExpr(expr.operands[1]);
     const auto hi     = lowerExpr(expr.operands[2]);
     if (object == hir::kInvalidHirExpr || lo == hir::kInvalidHirExpr ||
@@ -246,7 +255,7 @@ hir::HirExprId HirLowerModern::lowerSliceRange(const frontend::Expression &expr,
         return hir::kInvalidHirExpr;
     }
 
-    const auto object_type = typeOfExpr(expr.operands[0]);
+    auto object_type       = typeOfExpr(expr.operands[0]);
     const auto *optional   = std::get_if<types::TypeOptional>(&types_.lookup(type));
     const auto slice_type  = optional != nullptr ? optional->inner : type;
     const auto bound_type  = typeOfExpr(expr.operands[1]);
@@ -259,6 +268,17 @@ hir::HirExprId HirLowerModern::lowerSliceRange(const frontend::Expression &expr,
     slice.bound_type                       = bound_type;
     slice.is_array                         = types_.kindOf(object_type) == types::TypeKind::Array;
     const sema::modern::TypeId sema_object = semaTypeOfExpr(expr.operands[0]);
+    // A `lend`/`view` parameter slices through the borrow, like `(*s)[lo..hi]`.
+    if (const auto *module_sema = sema_.findModuleSema(current_module_->key)) {
+        if (const auto borrowed = module_sema->borrowParamPointee(expr.operands[0])) {
+            const auto pointee_type = lowerType(borrowed);
+            object       = addExpr(hir::HirUnary{hir::HirUnaryOp::Deref, object, pointee_type});
+            object_type  = pointee_type;
+            slice.object = object;
+            slice.object_type = object_type;
+            slice.is_array    = types_.kindOf(object_type) == types::TypeKind::Array;
+        }
+    }
     const auto *sema_optional =
         sema_.typeTable().optional(sema_.typeTable().stripQualifiers(sema_object));
     slice.is_pointer =

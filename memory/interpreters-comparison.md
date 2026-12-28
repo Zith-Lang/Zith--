@@ -60,8 +60,8 @@ Zith-- side through the real CLI and checks both agree with the reference.
 ## Codegen bugs fixed
 
 An audit of the value codegen (prompted by the dispatch-table bug in A) found
-four silent-miscompile / abort patterns in the same area. All four are fixed and
-covered by `tests/test-codegen.cpp`; the whole suite passes 693/693.
+several silent-miscompile / abort patterns in the same area. All are fixed and
+covered by `tests/test-codegen.cpp`; the whole suite passes (57/57 ctest).
 
 ### A. Dispatch-table address (`emitAddrOf` had no global-const case)
 
@@ -128,3 +128,36 @@ Regressions: `test_bound_state_value_dock_runtime`,
 `test_optional_function_value_runtime`. (The VM v2 lowerer's own
 `isNicheOptional` only lists `Ptr`; it does not model `?dyn` as a niche and was
 left as-is.)
+
+### F. Arithmetic on same-typed aggregates aborted codegen
+
+`a + b` (also `- * / %`) where both operands share an aggregate type (struct,
+array, slice, optional, dyn, ...) passed sema and reached `add %struct, %struct`,
+which failed IR verification with E5001. Fix in `inferBinary` in
+`src/sema/sema-expr.cpp`: extract the "definitely aggregate" predicate into a
+file-local helper `isDefinitelyAggregate(type_table, type)` and use it in both
+the ordering branch (D) and the new arithmetic branch, which reports
+`"arithmetic requires scalar operands"` (E3001 TypeMismatch).
+Regression: `test_aggregate_arithmetic_is_rejected`.
+
+### G. Indexing a `lend`/`view` parameter returned the borrow, not the element
+
+A `lend`/`view` parameter is an ABI pointer whose pointee is the borrowed value
+(`borrowParamType` in `src/sema/sema-type.cpp` wraps it as
+`*lend T`/`*view T`). `s[i]`, `s[lo..hi]` and `for (x in s)` on such a parameter
+did not read through the borrow, so `fn elem(s: lend []u64): u64 { raw s[0u64] }`
+reported `has type '[]u64'` (the slice itself) and for-in failed with
+`iterator type '*[]u64' is missing a 'next' method`. `p.field` already
+auto-derefs this way; index/slice/for-in did not.
+
+Fix: a parameter-aware helper `PerModuleSema::borrowParamPointee(ExprId)`
+(plus `isParameterLocal`) returns the qualifier-stripped pointee only when the
+expression is a real borrow parameter, so a plain `*view []char` local produced
+by a cast is *not* treated as one (that mistake regressed
+`soon/environment.zithm`). Callers: `inferIndex`, `prepareLValueIndexTypes`,
+`inferSliceRange`, `inferForIn` in sema, and `lowerIndex`, `lowerSliceRange`,
+`lowerForIn` in HIR lowering, each of which now inserts a `Deref` of the borrow
+pointer before indexing/iterating. `lowerForIn` scopes the unwrap to the
+indexed (array/slice) branch only; the `next` protocol still receives the borrow
+pointer as the receiver. Regressions: `test_borrow_slice_parameter_index_runtime`,
+`test_pointer_local_is_not_auto_dereferenced_on_index`.

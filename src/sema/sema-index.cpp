@@ -40,16 +40,22 @@ TypeId PerModuleSema::inferIndex(frontend::ExprId id) {
         if (type_table.kindOf(resolve(index)) != TypeKind::Integer)
             report(expr.span, "array index must be an integer", diagnostics::err::TypeMismatch);
         const TypeId resolved_object = resolve(object);
-        bool checked_container       = false;
-        switch (type_table.kindOf(resolved_object)) {
+        // A `lend`/`view` parameter is an ABI pointer whose pointee is the
+        // borrowed value, so `s[i]` must read through the borrow exactly like
+        // `(*s)[i]`. Unwrap the borrow before dispatching on the container kind.
+        TypeId container       = resolved_object;
+        bool checked_container = false;
+        if (const TypeId borrowed = borrowParamPointee(expr.operands[0]))
+            container = borrowed;
+        switch (type_table.kindOf(container)) {
         case TypeKind::Slice:
-            if (const auto *slice = type_table.slice(resolved_object)) {
+            if (const auto *slice = type_table.slice(container)) {
                 result            = slice->element;
                 checked_container = true;
             }
             break;
         case TypeKind::Array:
-            if (const auto *array = type_table.array(resolved_object)) {
+            if (const auto *array = type_table.array(container)) {
                 result            = array->element;
                 checked_container = true;
                 if (!expr.is_raw) {
@@ -64,11 +70,11 @@ TypeId PerModuleSema::inferIndex(frontend::ExprId id) {
             }
             break;
         case TypeKind::Pointer:
-            if (const auto *pointer = type_table.pointer(resolved_object))
+            if (const auto *pointer = type_table.pointer(container))
                 result = pointer->pointee;
             break;
         case TypeKind::Optional: {
-            const auto *opt = type_table.optional(resolved_object);
+            const auto *opt = type_table.optional(container);
             if (opt != nullptr && type_table.kindOf(resolve(opt->inner)) == TypeKind::Pointer) {
                 if (const auto *pointer = type_table.pointer(resolve(opt->inner))) {
                     if (!expr.is_raw && !exprHasNonNullPointerProof(expr.operands[0])) {
@@ -124,9 +130,11 @@ void PerModuleSema::prepareLValueIndexTypes(frontend::ExprId id) {
     if (expr.operands.empty())
         return;
     prepareLValueIndexTypes(expr.operands[0]);
-    const TypeId object   = inferExpr(expr.operands[0]);
-    const TypeId resolved = resolve(object);
-    TypeId element        = kInvalidTypeId;
+    const TypeId object = inferExpr(expr.operands[0]);
+    TypeId resolved     = resolve(object);
+    if (const TypeId borrowed = borrowParamPointee(expr.operands[0]))
+        resolved = borrowed;
+    TypeId element = kInvalidTypeId;
     if (const auto *array = type_table.array(resolved))
         element = array->element;
     else if (const auto *slice = type_table.slice(resolved))
@@ -184,19 +192,24 @@ TypeId PerModuleSema::inferSliceRange(frontend::ExprId id) {
     }
 
     const TypeId resolved_object = resolve(object);
-    TypeId element               = error_type;
-    uint64_t object_length       = 0;
-    const bool is_array          = type_table.kindOf(resolved_object) == TypeKind::Array;
-    const bool is_slice          = type_table.kindOf(resolved_object) == TypeKind::Slice;
-    const TypeId pointer_type    = pointerBase(resolved_object);
-    bool is_pointer              = pointer_type != kInvalidTypeId;
+    // `s[lo..hi]` on a `lend`/`view` parameter reads through the borrow, like
+    // `(*s)[lo..hi]`.
+    TypeId object_type = resolved_object;
+    if (const TypeId borrowed = borrowParamPointee(expr.operands[0]))
+        object_type = borrowed;
+    TypeId element            = error_type;
+    uint64_t object_length    = 0;
+    const bool is_array       = type_table.kindOf(object_type) == TypeKind::Array;
+    const bool is_slice       = type_table.kindOf(object_type) == TypeKind::Slice;
+    const TypeId pointer_type = pointerBase(resolved_object);
+    bool is_pointer           = pointer_type != kInvalidTypeId;
     if (is_array) {
-        if (const auto *array = type_table.array(resolved_object)) {
+        if (const auto *array = type_table.array(object_type)) {
             element       = array->element;
             object_length = array->size;
         }
     } else if (is_slice) {
-        if (const auto *slice = type_table.slice(resolved_object))
+        if (const auto *slice = type_table.slice(object_type))
             element = slice->element;
     } else if (is_pointer && expr.is_raw) {
         // A raw pointer slice creates a view over C-owned storage. Checked
