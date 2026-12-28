@@ -9,6 +9,7 @@
 
 namespace zith::cli::commands {
 int help(FILE *dest);
+int help(FILE *dest, const std::string &context);
 }
 #include <bitset>
 #include <cstdint>
@@ -308,6 +309,10 @@ struct Options {
     } command                        = Command::None;
     memory::InternedId subcommandArg = memory::kInvalidInternedId;
     std::string subcommandStr; // string copy for command functions
+    // Command name captured when `--help` follows a subcommand (e.g. `deps`),
+    // so the help printer can show the subcommand's own usage instead of the
+    // global one.
+    std::string helpContext;
 
     explicit Options(memory::Arena &allocator)
         : inputFiles(allocator), outputFile(), includeDirs(allocator), cSourceDirs(allocator),
@@ -339,7 +344,7 @@ struct Cli {
             err.red("[error]");
             err.red(flag);
             err.red(" requires a value\n");
-            cli::commands::help(stderr);
+            cli::commands::help(stderr, opts.helpContext);
             std::exit(1);
         }
     }

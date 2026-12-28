@@ -2,6 +2,7 @@
 #include "cli/terminal.hpp"
 
 #include <cstdio>
+#include <cstring>
 
 #if !defined(__clang__)
 #define STRINGIFY_IMPL(x) #x
@@ -38,6 +39,16 @@ int version() {
     return 0;
 }
 
+int help(const std::string &context) {
+    return help(stdout, context);
+}
+
+int help(FILE *dest, const std::string &context) {
+    if (context == "deps")
+        return depsHelp(dest);
+    return help(dest);
+}
+
 int help(FILE *dest) {
     auto term = term::init();
     term::UsagePrinter p{dest, term.coutOn};
@@ -60,13 +71,13 @@ int help(FILE *dest) {
     p.green("  create <NAME>");
     std::fprintf(dest, "      Create a new project\n");
     p.green("  deps <SUB>");
-    std::fprintf(dest, "          Manage dependencies\n");
+    std::fprintf(dest, "          Manage dependencies (list|add|remove|resolve)\n");
     p.green("  test");
     std::fprintf(dest, "             Run tests\n");
     p.green("  docs");
     std::fprintf(dest, "             Generate documentation\n");
     p.green("  repl");
-    std::fprintf(dest, "             Start interactive REPL\n");
+    std::fprintf(dest, "             Start interactive REPL [soon, not implemented]\n");
     p.green("  clean");
     std::fprintf(dest, "            Clean build artifacts\n");
     p.green("  completion <SHELL>");
@@ -139,6 +150,35 @@ int help(FILE *dest) {
                        "    zithc execute main.zithm     # execute a pre-compiled binary\n"
                        "    zithc docs --spec --out\n"
                        "    zithc docs --index --out=docs/api\n");
+    return 0;
+}
+
+int depsHelp(FILE *dest) {
+    auto term = term::init();
+    term::UsagePrinter p{dest, term.coutOn};
+
+    p.bold("Zith ");
+    std::fprintf(dest, "- dependency management\n\n");
+    p.section("USAGE:");
+    std::fprintf(dest, "    zithc deps <SUBCOMMAND> [ARGS]\n\n");
+    p.section("SUBCOMMANDS:");
+    const auto entry = [&](const char *usage, const char *desc) {
+        p.green("  ");
+        p.green(usage);
+        const auto pad = 30 - static_cast<int>(std::strlen(usage)) - 2;
+        std::fprintf(dest, "%*s%s\n", pad < 1 ? 1 : pad, "", desc);
+    };
+    entry("list", "List declared dependencies");
+    entry("add <name> <path>", "Add a local path dependency to ZithProject.toml");
+    entry("remove <name>", "Remove a dependency declaration");
+    entry("resolve", "Resolve the local graph and write Zith.lock");
+    std::fprintf(dest, "\n");
+    p.section("PLANNED (not implemented yet):");
+    entry("publish, unpublish, update", "Reserved for a later release");
+    std::fprintf(dest, "\n");
+    p.section("NOTES:");
+    std::fprintf(dest, "    add and remove change only ZithProject.toml.\n"
+                       "    Run 'zithc deps resolve' to refresh Zith.lock before check/build/run.\n");
     return 0;
 }
 

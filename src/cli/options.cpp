@@ -171,6 +171,41 @@ static bool isSubcommand(const char *arg) {
 }
 
 using Command = Options::Command;
+
+/// Canonical spelling of a command, used to key subcommand help.
+static const char *subcommandName(const Command command) {
+    switch (command) {
+    case Command::Build:
+        return "build";
+    case Command::Run:
+        return "run";
+    case Command::Check:
+        return "check";
+    case Command::Execute:
+        return "execute";
+    case Command::Test:
+        return "test";
+    case Command::Fmt:
+        return "fmt";
+    case Command::Docs:
+        return "docs";
+    case Command::Repl:
+        return "repl";
+    case Command::Create:
+        return "create";
+    case Command::Clean:
+        return "clean";
+    case Command::Deps:
+        return "deps";
+    case Command::Completion:
+        return "completion";
+    case Command::Version:
+        return "info";
+    default:
+        return "";
+    }
+}
+
 static Command subcommandToEnum(const char *arg) {
     if (compare(arg, "build"))
         return Command::Build;
@@ -251,6 +286,10 @@ void Cli::parseArgs(int argc, char **argv) {
             suggestCommand(argv[i], err);
 
         if (compare(argv[i], "-h", "--help")) {
+            // Remember the subcommand in effect so a `deps --help` prints the
+            // subcommand usage, not the global one.
+            if (opts.command != Options::Command::None)
+                opts.helpContext = subcommandName(opts.command);
             opts.command = Options::Command::Help;
             continue;
         }
@@ -1002,7 +1041,7 @@ int Cli::dispatch() {
     switch (opts.command) {
     case Command::None:
     case Command::Help:
-        return cli::commands::help();
+        return cli::commands::help(opts.helpContext);
     case Command::Version:
         return cli::commands::version();
     case Command::Build:

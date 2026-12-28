@@ -66,6 +66,8 @@ _zithc() {
 
         if [[ -z "$cmd_found" ]]; then
             COMPREPLY=( $(compgen -W "$cmds" -- "$cur") )
+        elif [[ "$cmd_found" == "deps" ]]; then
+            COMPREPLY=( $(compgen -W "list add remove resolve publish unpublish update" -- "$cur") )
         else
             # We are inside a command, e.g. "zithc build <file>".
             # Provide file/directory completion
@@ -130,6 +132,8 @@ _zithc() {
 
         if [[ -z "$cmd_found" ]]; then
             COMPREPLY=( $(compgen -W "$cmds" -- "$cur") )
+        elif [[ "$cmd_found" == "deps" ]]; then
+            COMPREPLY=( $(compgen -W "list add remove resolve publish unpublish update" -- "$cur") )
         else
             COMPREPLY=( $(compgen -f -- "$cur") )
         fi
@@ -152,13 +156,22 @@ complete -c zithc -f -n "not __fish_use_subcommand" -a execute -d "Execute a pre
 complete -c zithc -f -n "not __fish_use_subcommand" -a check -d "Type-check files (uses ZithProject.toml)"
 complete -c zithc -f -n "not __fish_use_subcommand" -a fmt -d "Format source files"
 complete -c zithc -f -n "not __fish_use_subcommand" -a create -d "Create a new project"
-complete -c zithc -f -n "not __fish_use_subcommand" -a deps -d "Manage dependencies"
+complete -c zithc -f -n "not __fish_use_subcommand" -a deps -d "Manage dependencies (list|add|remove|resolve)"
 complete -c zithc -f -n "not __fish_use_subcommand" -a test -d "Run tests"
 complete -c zithc -f -n "not __fish_use_subcommand" -a docs -d "Generate documentation"
-complete -c zithc -f -n "not __fish_use_subcommand" -a repl -d "Start interactive REPL"
+complete -c zithc -f -n "not __fish_use_subcommand" -a repl -d "Start interactive REPL [soon]"
 complete -c zithc -f -n "not __fish_use_subcommand" -a clean -d "Clean build artifacts"
 complete -c zithc -f -n "not __fish_use_subcommand" -a completion -d "Generate shell completion scripts"
 complete -c zithc -f -n "not __fish_use_subcommand" -a info -d "Show compiler version information"
+
+# deps subcommands
+complete -c zithc -f -n "__fish_seen_subcommand_from deps" -a list -d "List declared dependencies"
+complete -c zithc -f -n "__fish_seen_subcommand_from deps" -a add -d "Add a local path dependency"
+complete -c zithc -f -n "__fish_seen_subcommand_from deps" -a remove -d "Remove a dependency declaration"
+complete -c zithc -f -n "__fish_seen_subcommand_from deps" -a resolve -d "Resolve the graph and write Zith.lock"
+complete -c zithc -f -n "__fish_seen_subcommand_from deps" -a publish -d "Publish artifacts [soon]"
+complete -c zithc -f -n "__fish_seen_subcommand_from deps" -a unpublish -d "Remove published artifacts [soon]"
+complete -c zithc -f -n "__fish_seen_subcommand_from deps" -a update -d "Update dependencies [soon]"
 
 # Enable file completion for subcommands that take files
 complete -c zithc -F -n "__fish_seen_subcommand_from build run execute check fmt"

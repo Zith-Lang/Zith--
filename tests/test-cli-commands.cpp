@@ -1100,6 +1100,82 @@ static void test_count_passed() {
 
 // ── Command names required by the contract ────────────────────────
 
+// ── Command surface consistency ───────────────────────────────────
+
+static void test_subcommand_help_is_its_own() {
+    char program[] = "zithc";
+    char deps[]    = "deps";
+    char helpFlag[] = "--help";
+    char *argv[]   = {program, deps, helpFlag};
+    Cli cli;
+    cli.parseArgs(3, argv);
+    CHECK(cli.opts.command == Options::Command::Help, "`deps --help` dispatches to help");
+    CHECK_EQ(cli.opts.helpContext, std::string("deps"),
+             "`deps --help` remembers the deps context");
+
+#ifdef ZITHC_BINARY
+    CliCapture capture;
+    const auto depsHelp = capture.run("deps --help");
+    CHECK_EQ(depsHelp.exitCode, 0, "`zithc deps --help` succeeds");
+    CHECK(depsHelp.stdoutText.find("zithc deps <SUBCOMMAND>") != std::string::npos,
+          "`zithc deps --help` shows the deps usage, not the global one");
+    CHECK(depsHelp.stdoutText.find("zithc [OPTIONS] <COMMAND>") == std::string::npos,
+          "`zithc deps --help` does not fall back to the global usage");
+
+    // A top-level --help still prints the global command list.
+    const auto globalHelp = capture.run("--help");
+    CHECK(globalHelp.stdoutText.find("zithc [OPTIONS] <COMMAND>") != std::string::npos,
+          "`zithc --help` keeps the global usage");
+#endif
+}
+
+static void test_unimplemented_commands_are_announced() {
+    CliCapture capture;
+    // repl is a stub: it must fail with a [soon] notice rather than pretend to work.
+    const auto repl = capture.run("repl");
+    CHECK_EQ(repl.exitCode, 1, "`zithc repl` fails while unimplemented");
+    CHECK(repl.stderrText.find("[soon]") != std::string::npos,
+          "`zithc repl` announces that it is not implemented");
+
+    // deps publish/unpublish/update are reserved but unimplemented.
+    const auto publish = capture.run("deps publish foo");
+    CHECK_EQ(publish.exitCode, 1, "`zithc deps publish` fails while unimplemented");
+    CHECK(publish.stderrText.find("[soon]") != std::string::npos,
+          "`zithc deps publish` announces that it is not implemented");
+
+    // The usage line separates implemented subcommands from planned ones.
+    const auto bare = capture.run("deps");
+    CHECK_EQ(bare.exitCode, 1, "`zithc deps` without a subcommand fails");
+    CHECK(bare.stderrText.find("zithc deps (list|add|remove|resolve)") != std::string::npos,
+          "the deps usage lists the implemented subcommands");
+    CHECK(bare.stderrText.find("publish") != std::string::npos &&
+              bare.stderrText.find("[soon, not implemented]") != std::string::npos,
+          "the deps usage marks publish/unpublish/update as planned");
+}
+
+static void test_completion_knows_deps_subcommands() {
+#ifdef ZITHC_BINARY
+    CliCapture capture;
+    const auto bash = capture.run("completion bash");
+    CHECK(bash.stdoutText.find("list add remove resolve publish unpublish update") !=
+              std::string::npos,
+          "bash completion offers the deps subcommands");
+    CHECK(bash.stdoutText.find("\"$cmd_found\" == \"deps\"") != std::string::npos,
+          "bash completion special-cases the deps command");
+
+    const auto zsh = capture.run("completion zsh");
+    CHECK(zsh.stdoutText.find("list add remove resolve publish unpublish update") !=
+              std::string::npos,
+          "zsh completion offers the deps subcommands");
+
+    const auto fish = capture.run("completion fish");
+    CHECK(fish.stdoutText.find("__fish_seen_subcommand_from deps") != std::string::npos,
+          "fish completion is scoped to the deps command");
+#else
+    CHECK(true, "completion subprocess checks are skipped when zithc is not built");
+#endif
+}
+
 static void test_command_names_match_contract() {
     memory::Arena arena;
     Options opts(arena);
@@ -1455,6 +1531,9 @@ static void test_cli_commands() {
     test_command_signatures_exist();
     test_count_passed();
     test_command_names_match_contract();
+    test_subcommand_help_is_its_own();
+    test_unimplemented_commands_are_announced();
+    test_completion_knows_deps_subcommands();
     test_info_command_aliases_version();
     test_llvm_version_information();
     test_system_includes_flag();

@@ -182,7 +182,7 @@ int stubCommand(const Options &opts, const char *name) {
     auto TERM = term::init(opts);
     term::UsagePrinter err{stderr, TERM.cerrOn};
     err.yellow("[soon]");
-    std::fprintf(stderr, " %s not implemented yet\n", name);
+    std::fprintf(stderr, " %s is not implemented yet\n", name);
     return 1;
 }
 
@@ -787,9 +787,9 @@ int deps(const Options &opts) {
     if (opts.subcommandStr.empty()) {
         p.err.red("[error]");
         std::fprintf(stderr, " no deps subcommand\n");
-        std::fprintf(
-            stderr,
-            "usage: zithc deps (list|add|remove|resolve|publish|unpublish|update) [args]\n");
+        std::fprintf(stderr,
+                     "usage: zithc deps (list|add|remove|resolve) [args]\n"
+                     "       planned: deps (publish|unpublish|update) [soon, not implemented]\n");
         return 1;
     }
 
@@ -903,8 +903,8 @@ int deps(const Options &opts) {
 
     p.err.red("[error]");
     std::fprintf(stderr, " unknown deps subcommand '%s'\n", sub.c_str());
-    std::fprintf(stderr,
-                 "usage: zithc deps (list|add|remove|resolve|publish|unpublish|update) [args]\n");
+    std::fprintf(stderr, "usage: zithc deps (list|add|remove|resolve) [args]\n");
+    std::fprintf(stderr, "       planned: deps (publish|unpublish|update) [soon, not implemented]\n");
     return 1;
 }
 

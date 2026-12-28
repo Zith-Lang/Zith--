@@ -27,6 +27,13 @@ int deps(const Options &opts);
 int completion(const Options &opts);
 int version();
 int help(FILE *dest = stdout);
+/// Prints the help for a subcommand named by `context` (e.g. "deps") to
+/// `dest`, or the global help when `context` is empty or unknown.
+int help(FILE *dest, const std::string &context);
+/// Prints the help for a subcommand named by `context` to stdout.
+int help(const std::string &context);
+/// Prints the `deps` subcommand usage.
+int depsHelp(FILE *dest = stdout);
 
 // Shared helpers
 std::vector<std::string> collectFiles(const Options &opts);
