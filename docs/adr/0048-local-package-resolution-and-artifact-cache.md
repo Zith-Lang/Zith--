@@ -26,3 +26,14 @@ records. Each package record stores its identity, project-relative normalized
 path, package-relative normalized module root, manifest fingerprint, and
 dependency names. Relative paths keep the committed lockfile portable across
 checkout locations.
+
+The frontend consumes this selection without changing import semantics. For a
+project with a package manifest and a valid `Zith.lock`, the compilation session
+adds each locked package's module root, and the module roots of that package's
+own dependencies, to the frontend configuration. Import resolution picks the
+roots of the package that owns the importing module: a module inside a package
+sees its own module root and its declared dependencies, while a project module
+sees only the project's direct dependencies. A package's transitive dependencies
+therefore stay private until an explicit re-export decision makes them visible.
+The resolved package graph (names, module roots, and dependency edges) forms part
+of the frontend cache identity, so a changed graph invalidates cached artifacts.
