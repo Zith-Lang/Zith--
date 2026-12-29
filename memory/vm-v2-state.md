@@ -201,6 +201,25 @@ that are easy to get wrong when editing that plan.
   arena), so the `must`-checked index is the VM's out-of-bounds guarantee.
   Covered by `test_vm_v2_array_binding_copies_by_value` and the
   `array_binding_by_value` parity case; `kVmSemanticVersion` is 8.
+- A slice is a `{ptr, len}` register pair but is not address-backed, so its
+  `==`/`!=` fell through to the scalar comparison and compared only the pointer
+  register: two slices over the same buffer with different lengths compared
+  equal (native compares both halves). A dedicated slice branch in `lowerBinary`
+  now compares the pointer halves and the length halves. The same omission made
+  a slice-typed struct field (`lowerStructLiteral`/`HirField`) and a `?[]T`
+  payload (`lowerMakeSome`) move only the pointer half, so `@lengthOf` and
+  slice-field equality read garbage; all three paths now move the full pair.
+  Covered by the `slice_equality_compares_length`, `slice_struct_field_roundtrip`
+  and `optional_slice_payload_roundtrip` parity cases; `kVmSemanticVersion` is 9.
+- The register model is 64-bit, so a `u128`/`i128` value whose computation
+  exceeds 64 bits silently wrapped while native computed the full width. There
+  is no 128-bit register or layout in v2, so a module-level reachability scan
+  (`moduleUsesWideInt`) now rejects any reachable function whose signature or
+  any expression's recorded type mentions a 128-bit integer or float, directly
+  or nested in a struct/pack/union/array/slice/optional/enum/alias/nominal, and
+  `lowerModule` fails loudly with status 5 instead of miscompiling. Covered by
+  `test_vm_v2_rejects_128_bit_integers` and the `wide_integer_rejected` parity
+  case; `kVmSemanticVersion` is 10.
 - `tests/test-stdlib-parity.cpp` runs stdlib programs through both `zithc` and
   the VM v2 path and diffs stdout plus exit code. A status-5-only divergence is
   allowed only with a documented reason in the case table, so silent output
