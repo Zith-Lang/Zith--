@@ -124,7 +124,8 @@ that are easy to get wrong when editing that plan.
   appended last so existing op byte values stay stable; an older VIR reader
   rejects it (`op > Op::Panic` bound) and re-lowers instead of misreading.
   `Op::NumericCast` is now the last opcode (after `Panic`); the reader bound is
-  `op > Op::NumericCast`.
+  `op > Op::LoadNullDyn` (raised when `Op::LoadVtable`/`Op::LoadNullDyn` were
+  appended after `Op::NumericCast` for the shared-vtable fix below).
 - Numeric correctness in the lowering (three fixes that made VM output diverge
   from native code, all covered by `tests/test-vm-v2.cpp`):
   - Integer literals above 65535 used to be truncated to their low 16 bits
@@ -238,6 +239,23 @@ that are easy to get wrong when editing that plan.
   `test_vm_v2_rejects_state_tail_transfer_with_aggregate_argument` and the
   `state_tail_transfer_aggregate_argument_rejected` parity case;
   `kVmSemanticVersion` is 12.
+- A `dyn` value's vtable pointer is a shared module-level block, and `?dyn T`
+  is a niche optional. `Module::vtableSlots` holds one entry per HIR vtable
+  (trait + impl); `runMain` materializes one linear-memory block per entry below
+  all frames and restores `moduleConstantsWatermark` after `runFunction`
+  returns, so the arena-watermark invariant above still holds. `MakeDyn` stores
+  that stable address via `Op::LoadVtable` instead of a fresh per-`MakeDyn`
+  copy, so two `dyn` values built from the same object compare equal like
+  native's shared vtable global. A `?dyn T` `None` uses `Op::LoadNullDyn` (a
+  shared all-zero 16-byte fat pointer = native's null data pointer); `?*T` keeps
+  the `-1` pointer sentinel. The VM's `isNicheOptional` treats `?dyn T` as a
+  niche like native `CodeGenType::lower` (`layoutSize` 16/align 8), and
+  `?dyn ==`/`!=` byte-compares the 16-byte block. `kVirSchemaVersion` is 3
+  (vtable table added to the cached layout) and `kVmSemanticVersion` is 13 (a
+  v12 cache materialized per-`MakeDyn` vtables and must re-lower). Covered by
+  `optional_dyn_niche_present_and_absent`,
+  `optional_dyn_niche_sizeof_and_roundtrip` and `dyn_vtable_identity_equality`
+  in `tests/test-stdlib-parity.cpp`.
 - `tests/test-stdlib-parity.cpp` runs stdlib programs through both `zithc` and
   the VM v2 path and diffs stdout plus exit code. A status-5-only divergence is
   allowed only with a documented reason in the case table, so silent output

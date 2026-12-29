@@ -574,6 +574,41 @@ used `fwrite`/moved the string. Regression:
 `test_run_virtual_machine_preserves_embedded_nul_output` in
 `tests/test-cli-commands.cpp`.
 
+### AG. VM built a tagged layout for the `?dyn T` niche optional
+
+`?dyn T` is a niche optional: shared HIR lowering
+(`HirLowerModern::isNicheOptional` in `src/sema/hir-lower-expr-value.cpp`) and
+native `CodeGenType::lower` (`src/codegen/codegen-type.cpp`) treat the value as
+the fat pointer itself, with `None` its null sentinel, so `@sizeOf(?dyn T)` is
+16. The v2 VM's `isNicheOptional` (`src/vm/hir-to-vm.cpp`) listed only
+`TypeKind::Ptr`, so it built a tagged `{payload, tag}` layout (17 bytes) for
+`?dyn`. The HIR-synthesised `is null` lowers to `Eq(value, MakeNone)`; the VM
+compared two distinct block addresses instead of the sentinel, so a present
+value read as absent (native `75Yn` vs VM `05Yy`) and `@sizeOf(?dyn)` reported
+17. Fix: the VM now treats `?dyn T` as a niche (`isNicheOptional`,
+`layoutSize` 16/align 8, `scalarElementSize` = layout size), represents `None`
+with a shared all-zero fat-pointer block (`Op::LoadNullDyn`, matching native's
+null data pointer), and byte-compares the 16-byte block for `?dyn ==`/`!=`.
+Regressions: `optional_dyn_niche_present_and_absent`,
+`optional_dyn_niche_sizeof_and_roundtrip` in `tests/test-stdlib-parity.cpp`,
+both verified to fail when the fix is reverted.
+
+### AH. VM materialized a fresh vtable per `MakeDyn`, so `dyn ==` diverged
+
+Native shares one vtable global per (trait, impl) pair, so two `dyn` values
+built from the same object compare equal. The v2 VM's `lowerMakeDyn` allocated a
+fresh vtable block per `MakeDyn`, so the fat pointer's vtable word held a
+different address each time and `dyn ==` compared unequal (native `Eo`, VM
+`No`; repro `/tmp/dyn_eq2.zithm` `ABC` vs `AbC`). Fix: the VM now materializes
+one shared module-level vtable block per HIR vtable (`Module::vtableSlots`) and
+`MakeDyn` stores its stable address via the new `Op::LoadVtable`, giving the
+vtable pointer a stable identity like native's vtable global. `?dyn T` `None`
+uses the sibling `Op::LoadNullDyn`. `kVirSchemaVersion` 2->3 (vtable table added
+to the cached layout), `kVmSemanticVersion` 12->13 (a v12 cache materialized
+per-`MakeDyn` vtables and must re-lower). Regression:
+`dyn_vtable_identity_equality` in `tests/test-stdlib-parity.cpp`, verified to
+fail when the fix is reverted.
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on
