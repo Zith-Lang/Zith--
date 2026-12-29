@@ -14,8 +14,10 @@ namespace zith::vm {
 // v2 added the `returnsSlice` function flag to the cached VIR layout.
 inline constexpr uint16_t kVirSchemaVersion = 2;
 // v4 lowers aggregate `==`/`!=` structurally instead of comparing the guest
-// addresses of the two operands, so cached modules from v3 must re-lower.
-inline constexpr uint32_t kVmSemanticVersion = 4;
+// addresses of the two operands; v5 copies a `?[N]T` payload by value instead
+// of storing its base pointer as a scalar. Cached modules from earlier versions
+// must re-lower.
+inline constexpr uint32_t kVmSemanticVersion = 5;
 
 /// Typed value categories used by the v2 execution IR.
 enum class ValueType : uint8_t {

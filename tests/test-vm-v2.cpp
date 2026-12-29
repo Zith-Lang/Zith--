@@ -2096,6 +2096,32 @@ void test_vm_v2_optional_equality_compares_payload_and_tag() {
                 0, "optional None/Some source lowers through the modern pipeline",
                 "v2 VM distinguishes a Some from a None",
                 "v2 VM reports a Some and a None unequal");
+
+    // An array's register holds its element base pointer, so a `?[N]T` payload
+    // must be copied by value into the optional's storage. Storing the pointer
+    // as a scalar word left the payload slot holding an address and `must`
+    // read garbage back.
+    runVmSource("optional-array-payload",
+                "fn main(): i32 {\n"
+                "    var c: ?[2]i32 = [1, 2]\n"
+                "    if (c is null) { return 1; }\n"
+                "    let arr = must c;\n"
+                "    return raw arr[0] + raw arr[1];\n"
+                "}\n",
+                3, "optional array payload source lowers through the modern pipeline",
+                "v2 VM copies an array optional payload by value",
+                "v2 VM reads the array payload back through `must`");
+
+    runVmSource("optional-array-payload-equality",
+                "fn main(): i32 {\n"
+                "    var a: ?[2]i32 = [3, 4]\n"
+                "    var b: ?[2]i32 = [3, 4]\n"
+                "    if (a == b) { return 0; }\n"
+                "    return 1;\n"
+                "}\n",
+                0, "optional array equality source lowers through the modern pipeline",
+                "v2 VM runs optional array equality",
+                "v2 VM reports equal optional array contents equal");
 }
 
 void test_vm_v2_array_index_assignment() {

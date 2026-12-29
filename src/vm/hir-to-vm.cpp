@@ -1793,7 +1793,10 @@ auto lowerMakeSome(LowerState &state, const hir::HirMakeSome &some) -> std::uint
     if (base == kUnassignedReg || inner_size == 0U)
         return kUnassignedReg;
 
-    if (isAggregateType(state.types, optional->inner)) {
+    // An array's register holds its element base pointer, so a `?[N]T` payload
+    // must be copied by value like any other pointer-valued inner rather than
+    // stored as a scalar word.
+    if (isPointerValued(state.types, optional->inner)) {
         const auto source = aggregateAddress(state, some.value);
         if (source == kUnassignedReg)
             return kUnassignedReg;

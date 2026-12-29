@@ -203,6 +203,15 @@ constexpr ParityCase kCases[] = {
      "    return 0;\n"
      "}\n",
      nullptr},
+    {"optional_array_payload_roundtrip",
+     "fn main(): i32 {\n"
+     "    var c: ?[2]i32 = [1, 2]\n"
+     "    if (c is null) { return 1; }\n"
+     "    let arr = must c;\n"
+     "    if (arr != [1, 2]) { return 2; }\n"
+     "    return raw arr[0] + raw arr[1];\n"
+     "}\n",
+     nullptr},
     // Excluded console/allocator cases remain diagnostic, not parity promises.
     {"console_println_literal",
      "from std/io/console\n"

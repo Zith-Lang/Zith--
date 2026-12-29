@@ -74,7 +74,16 @@ that are easy to get wrong when editing that plan.
   Covered by `test_vm_v2_aggregate_equality_compares_contents`,
   `test_vm_v2_optional_equality_compares_payload_and_tag`, and the
   `aggregate_equality_compares_contents` parity case; `kVmSemanticVersion` is
-  bumped to 4 so cached modules re-lower.
+  bumped so cached modules re-lower.
+- A `?[N]T` optional payload is copied by value, not stored as a scalar word.
+  An array's register holds its element base pointer, so `lowerMakeSome` must
+  copy `inner_size` bytes into the payload slot like any other pointer-valued
+  inner. Storing the pointer left the slot holding an address and `must` read
+  garbage back (native `3`, VM `48` for a `?[2]i32` sum). Fixed by widening the
+  copy branch from `isAggregateType` to `isPointerValued`, which includes Array.
+  Covered by `test_vm_v2_optional_equality_compares_payload_and_tag`'s
+  `optional-array-payload`/`optional-array-payload-equality` cases and the
+  `optional_array_payload_roundtrip` parity case; `kVmSemanticVersion` is 5.
 - `fn` and `extern fn` are typed references indexed into a module table, not
   raw C function pointers.
 - Allocators stay above VM primitives (`AllocBytes`/`MallocBytes`/`malloc`).
