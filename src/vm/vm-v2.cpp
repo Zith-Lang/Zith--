@@ -42,6 +42,8 @@ struct RunState {
     LinearMemory *memory = nullptr;
     IoCallbacks io;
     std::vector<std::size_t> stringAddresses;
+    std::vector<std::size_t> vtableAddresses;
+    std::size_t nullDynAddress = 0;
     common::TestOutputBuffer output;
     std::string message;
     std::string_view lastFunction;
@@ -1126,7 +1128,7 @@ auto validateFunctionShape(const Function &fn) -> bool {
         const uint16_t lhs = instr.b;
         const uint16_t rhs = instr.c;
 
-        if (instr.op > Op::NumericCast)
+        if (instr.op > Op::LoadNullDyn)
             return false;
         switch (instr.op) {
         case Op::LoadConstI32:
@@ -1137,6 +1139,8 @@ auto validateFunctionShape(const Function &fn) -> bool {
         case Op::LoadString:
         case Op::LoadFnRef:
         case Op::LoadExternRef:
+        case Op::LoadVtable:
+        case Op::LoadNullDyn:
         case Op::Move:
         case Op::AllocBytes:
         case Op::MallocBytes:
@@ -1390,6 +1394,18 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
                     if (instr.imm >= state.module->externs.size())
                         return {false, 0};
                     if (!setReg(regs, dst, instr.imm))
+                        return {false, 0};
+                    pc++;
+                    break;
+                case Op::LoadVtable:
+                    if (instr.imm >= state.vtableAddresses.size())
+                        return {false, 0};
+                    if (!setReg(regs, dst, static_cast<int64_t>(state.vtableAddresses[instr.imm])))
+                        return {false, 0};
+                    pc++;
+                    break;
+                case Op::LoadNullDyn:
+                    if (!setReg(regs, dst, static_cast<int64_t>(state.nullDynAddress)))
                         return {false, 0};
                     pc++;
                     break;
@@ -2003,6 +2019,11 @@ auto Vm::runMain(const Module &module, IoCallbacks io, const SandboxOptions *san
     state.sandbox = sandbox;
     if (sandbox != nullptr)
         state.deadline = std::chrono::steady_clock::now() + sandbox->timeout;
+    // String and vtable constants are allocated once at the bottom of the
+    // linear memory, below every frame. Restore the pre-run watermark after the
+    // main frame returns so these constants do not break the invariant that a
+    // returned (or trapped) frame leaves the arena empty.
+    const std::size_t moduleConstantsWatermark = memory_.arenaWatermark();
     state.stringAddresses.reserve(module.strings.size());
     for (std::size_t i = 0; i < module.strings.size(); ++i) {
         const std::string_view text = module.strings[i];
@@ -2021,8 +2042,54 @@ auto Vm::runMain(const Module &module, IoCallbacks io, const SandboxOptions *san
         }
         state.stringAddresses.push_back(offset);
     }
+    // Materialize one shared vtable block per module table entry. Every `dyn`
+    // value that names this vtable stores the same address, so `dyn == dyn`
+    // compares identity (matching native's shared vtable global) rather than
+    // two per-`MakeDyn` copies. Each slot holds a function index (a `FnRef`).
+    // The shared all-zero fat-pointer block is the `?dyn T` None sentinel;
+    // allocate it first so it is a valid, readable 16-byte region.
+    {
+        const std::size_t offset = memory_.allocBytes(16U, 8);
+        if (offset == allocationFailure) {
+            result.status  = RunStatus::Oom;
+            result.message = "cannot materialize the null dyn block";
+            return result;
+        }
+        const std::array<std::uint8_t, 16> zeros{};
+        if (!memory_.write(offset, zeros)) {
+            result.status  = RunStatus::Trap;
+            result.message = "cannot zero the null dyn block";
+            return result;
+        }
+        state.nullDynAddress = offset;
+    }
+    state.vtableAddresses.reserve(module.vtableSlots.size());
+    for (const auto &slots : module.vtableSlots) {
+        const auto count = std::max<std::size_t>(slots.size(), 1U) * sizeof(std::uint64_t);
+        const std::size_t offset = memory_.allocBytes(count, 8);
+        if (offset == allocationFailure) {
+            result.status  = RunStatus::Oom;
+            result.message = "cannot materialize vtable constants";
+            return result;
+        }
+        for (std::size_t slot = 0; slot < slots.size(); ++slot) {
+            const std::uint64_t functionIndex = slots[slot];
+            std::array<std::uint8_t, sizeof(functionIndex)> bytes{};
+            for (std::size_t i = 0; i < bytes.size(); ++i)
+                bytes[i] = static_cast<std::uint8_t>(functionIndex >> (i * 8U));
+            if (!memory_.write(offset + slot * sizeof(functionIndex), bytes)) {
+                result.status  = RunStatus::Trap;
+                result.message = "cannot write vtable constant";
+                return result;
+            }
+        }
+        state.vtableAddresses.push_back(offset);
+    }
     std::vector<int64_t> regs(main->regCount, 0);
     const auto outcome = runFunction(state, *main, regs);
+    // Drop the module constants again so `arenaWatermark()` (and `size()`)
+    // reflect only the returned main frame, matching the pre-vtable behavior.
+    memory_.restoreArena(moduleConstantsWatermark);
     result.output      = state.output.take();
     if (!outcome.ok) {
         result.status  = state.status == RunStatus::Ok ? RunStatus::Trap : state.status;

@@ -93,6 +93,8 @@ const char *opName(Op op) {
         ZITH_VM_OP_NAME(Trap);
         ZITH_VM_OP_NAME(Panic);
         ZITH_VM_OP_NAME(NumericCast);
+        ZITH_VM_OP_NAME(LoadVtable);
+        ZITH_VM_OP_NAME(LoadNullDyn);
     }
 #undef ZITH_VM_OP_NAME
     return "Unknown";
@@ -130,6 +132,12 @@ void appendInstruction(std::ostringstream &out, const Instr &instr, size_t pc) {
         break;
     case Op::LoadExternRef:
         out << "dst=r" << instr.a << " extern=#" << instr.imm;
+        break;
+    case Op::LoadVtable:
+        out << "dst=r" << instr.a << " vtable=#" << instr.imm;
+        break;
+    case Op::LoadNullDyn:
+        out << "dst=r" << instr.a;
         break;
     case Op::Move:
         out << "dst=r" << instr.a << " src=r" << instr.b;

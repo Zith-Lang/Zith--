@@ -11,8 +11,10 @@ namespace zith::vm {
 
 // VIR and VM semantics evolve independently from the persisted HIR schema.
 // Bump the semantic version whenever VM execution/lowering semantics change.
-// v2 added the `returnsSlice` function flag to the cached VIR layout.
-inline constexpr uint16_t kVirSchemaVersion = 2;
+// v2 added the `returnsSlice` function flag to the cached VIR layout; v3 added
+// the module-level vtable table (`Module::vtableSlots`) so a `dyn` value's
+// vtable pointer is a stable shared identity.
+inline constexpr uint16_t kVirSchemaVersion = 3;
 // v4 lowers aggregate `==`/`!=` structurally instead of comparing the guest
 // addresses of the two operands; v5 copies a `?[N]T` payload by value instead
 // of storing its base pointer as a scalar; v6 emits a dyn adapter that loads a
@@ -32,8 +34,12 @@ inline constexpr uint16_t kVirSchemaVersion = 2;
 // seen, so a v10 cache must re-lower too; v12 rejects a state `jump` tail
 // transfer that passes a by-value aggregate or array argument, which would read
 // the argument out of the outgoing frame after its arena was reset, so a v11
-// cache that lowered such a transfer must re-lower.
-inline constexpr uint32_t kVmSemanticVersion = 12;
+// cache that lowered such a transfer must re-lower; v13 stores a `dyn`/`?dyn`
+// value's vtable pointer as the address of a shared module-level vtable block
+// (via `LoadVtable`) instead of a fresh copy per `MakeDyn`, so two `dyn` values
+// built from the same object compare equal like native, and a v12 cache that
+// materialized per-`MakeDyn` vtables must re-lower.
+inline constexpr uint32_t kVmSemanticVersion = 13;
 
 /// Typed value categories used by the v2 execution IR.
 enum class ValueType : uint8_t {
@@ -117,6 +123,21 @@ enum class Op : uint8_t {
     /// `Panic` so existing op byte values stay stable; an older reader rejects
     /// it and re-lowers.
     NumericCast,
+    /// Load the guest address of a module-level vtable into `dst`. `imm` is an
+    /// index into `Module::vtableSlots`. A `dyn`/`?dyn` value stores this
+    /// stable per-(trait, impl) address, so two `dyn` values built from the
+    /// same object compare equal (matching native's shared vtable global),
+    /// instead of comparing two per-`MakeDyn` copies. Appended after
+    /// `NumericCast` so existing op byte values stay stable; an older reader
+    /// rejects it and re-lowers.
+    LoadVtable,
+    /// Load the address of the shared all-zero fat-pointer block into `dst`.
+    /// This is the `?dyn T` None sentinel: native represents absence with a
+    /// null data pointer (an all-zero fat pointer), so the VM uses a readable
+    /// zero block instead of the `?*T` `-1` pointer sentinel, letting `is null`
+    /// and `==` byte-compare the block like native. Appended after `LoadVtable`
+    /// so existing op byte values stay stable; an older reader rejects it.
+    LoadNullDyn,
 };
 
 /// One v2 instruction row. `a/b/c/d/e` hold register or immediate indices
@@ -303,10 +324,16 @@ struct Module {
     memory::DynArray<int64_t> i64Constants;
     memory::DynArray<double> f64Constants;
     memory::DynArray<std::string_view> externs;
+    /// One entry per distinct HIR vtable (trait + concrete impl), holding the
+    /// function indices of its slots. The VM materializes one linear-memory
+    /// vtable block per entry, shared by every `dyn` value built from that
+    /// vtable, so the vtable pointer is a stable identity like native's vtable
+    /// global. `LoadVtable` names an entry by index.
+    memory::DynArray<memory::DynArray<uint16_t>> vtableSlots;
 
     explicit Module(memory::Arena &arena)
         : functions(arena), strings(arena), i64Constants(arena), f64Constants(arena),
-          externs(arena) {}
+          externs(arena), vtableSlots(arena) {}
 };
 
 } // namespace zith::vm

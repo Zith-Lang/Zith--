@@ -74,6 +74,10 @@ struct LowerState {
     Module &out;
     const std::vector<std::uint16_t> &functionIndices;
     const std::vector<std::uint16_t> &adapterIndices;
+    /// Module-level vtable table index for each HIR vtable (trait + impl), or
+    /// `kUnassignedReg`. The shared block gives every `dyn` value built from a
+    /// vtable the same address, so equality matches native.
+    const std::vector<std::uint16_t> &vtableIndices;
 
     const hir::HirFunction *hirFn = nullptr;
     Function *fn                  = nullptr;
@@ -120,7 +124,18 @@ auto isNicheOptional(const types::TypeIntern &types, types::TypeId type) -> bool
     if (type == types::kInvalidType || types.kindOf(type) != types::TypeKind::Optional)
         return false;
     const auto *optional = std::get_if<types::TypeOptional>(&types.lookup(type));
-    return optional != nullptr && types.kindOf(optional->inner) == types::TypeKind::Ptr;
+    if (optional == nullptr)
+        return false;
+    // This set must match `HirLowerModern::isNicheOptional` and the native
+    // `CodeGenType::lower`, which treat `?*T` and `?dyn T` as niches: the value
+    // is the pointer/fat pointer itself and `None` is its null sentinel. Listing
+    // only `Ptr` here made the VM build a tagged `{payload, tag}` layout for
+    // `?dyn`, so the HIR-synthesised `is null` (`Eq(value, MakeNone)`) compared
+    // two distinct block addresses instead of the sentinel and read a `Some`
+    // value as absent (native `75Yn` vs VM `05Yy`), and `@sizeOf(?dyn)` reported
+    // 17 instead of 16.
+    const auto inner_kind = types.kindOf(optional->inner);
+    return inner_kind == types::TypeKind::Ptr || inner_kind == types::TypeKind::Dyn;
 }
 
 auto isAggregateType(const types::TypeIntern &types, types::TypeId type) -> bool {
@@ -129,6 +144,17 @@ auto isAggregateType(const types::TypeIntern &types, types::TypeId type) -> bool
     if (isNicheOptional(types, type))
         return false;
     return isAggregateKind(types.kindOf(type));
+}
+
+/// True for a niche `?dyn T` (a fat pointer whose None is the all-zero block).
+/// Such a value is a single register holding the address of a 16-byte
+/// `{data, vtable}` block, so `==`/`!=` must compare the block's contents, not
+/// the register addresses.
+auto isNicheDynOptional(const types::TypeIntern &types, types::TypeId type) -> bool {
+    if (type == types::kInvalidType || types.kindOf(type) != types::TypeKind::Optional)
+        return false;
+    const auto *optional = std::get_if<types::TypeOptional>(&types.lookup(type));
+    return optional != nullptr && types.kindOf(optional->inner) == types::TypeKind::Dyn;
 }
 
 /// Scalar values are stored in linear memory like aggregates so that taking
@@ -442,10 +468,19 @@ auto layoutSize(const types::TypeIntern &types, types::TypeId type, std::size_t 
         const auto *optional = std::get_if<types::TypeOptional>(&types.lookup(type));
         if (optional == nullptr)
             return 0U;
-        // Optional pointers use the null sentinel and carry no flag slot.
-        if (types.kindOf(optional->inner) == types::TypeKind::Ptr) {
+        // Optional pointers and `?dyn T` are niches: the pointer or two-word
+        // fat pointer is the representation itself and None is its null
+        // sentinel, so there is no tag slot. This must match `isNicheOptional`
+        // and native `CodeGenType::lower`; `?dyn` reports 16 bytes, not the
+        // tagged `{payload, tag}` size.
+        const auto inner_kind = types.kindOf(optional->inner);
+        if (inner_kind == types::TypeKind::Ptr) {
             align = 8U;
             return 8U;
+        }
+        if (inner_kind == types::TypeKind::Dyn) {
+            align = 8U;
+            return 16U;
         }
         std::size_t inner_align = 1U;
         const auto inner_size   = layoutSize(types, optional->inner, inner_align);
@@ -723,7 +758,12 @@ auto scalarElementSize(const types::TypeIntern &types, types::TypeId type) -> st
     case types::TypeKind::Enum:
         return sizeof(std::int64_t);
     default:
-        return isNicheOptional(types, type) ? sizeof(std::int64_t) : 0U;
+        // A niche `?*T`/`?dyn T` stores a single 8-byte pointer/fat-pointer
+        // address in its slot, but its declared layout size is the whole niche
+        // (`?*T` 8, `?dyn T` 16). Using the layout size as the element stride
+        // keeps array/aggregate `@sizeOf` in step with native; the value itself
+        // is still one address word with trailing padding.
+        return isNicheOptional(types, type) ? typeSize(types, type) : 0U;
     }
 }
 
@@ -1538,7 +1578,20 @@ auto emitAggregateEquality(LowerState &state, std::uint16_t lhs, std::uint16_t r
     }
     case types::TypeKind::Optional: {
         // `?*T` keeps the pointer value as the whole optional, so it compares as
-        // a scalar. Every other optional is a payload followed by a 1-byte tag.
+        // a scalar. `?dyn T` is a two-word fat pointer whose None is the
+        // all-zero block; `lhs`/`rhs` point at the stored block *address*, so
+        // load both addresses and compare the 16-byte blocks. Every other
+        // optional is a payload followed by a 1-byte tag.
+        if (isNicheDynOptional(state.types, type)) {
+            const auto size = typeSize(state.types, type);
+            if (size == 0U || size > 0xFFFFU)
+                return kUnassignedReg;
+            const auto lhs_block = newTypedReg(state, ValueType::Ptr);
+            const auto rhs_block = newTypedReg(state, ValueType::Ptr);
+            emit(state, Instr::simple(Op::LoadI64, lhs_block, lhs, 0));
+            emit(state, Instr::simple(Op::LoadI64, rhs_block, rhs, 0));
+            return emitByteWiseEquality(state, lhs_block, rhs_block, size);
+        }
         if (isNicheOptional(state.types, type))
             return emitScalarEquality(state, lhs, rhs, type);
         const auto *optional = std::get_if<types::TypeOptional>(&state.types.lookup(type));
@@ -1578,16 +1631,11 @@ auto emitAggregateEquality(LowerState &state, std::uint16_t lhs, std::uint16_t r
     }
 }
 
-auto functionIndexForSymbol(LowerState &state, hir::HirFunctionId function_id) -> std::uint16_t {
-    if (function_id < state.adapterIndices.size() &&
-        state.adapterIndices[function_id] != kUnassignedReg)
-        return state.adapterIndices[function_id];
-    if (function_id < state.functionIndices.size() &&
-        state.functionIndices[function_id] != kUnassignedReg)
-        return state.functionIndices[function_id];
-    state.result->ok      = false;
-    state.result->message = "vtable slot references a function outside the reachable VM module";
-    return kUnassignedReg;
+auto hirVtableIndex(const hir::HirModule &hir, memory::InternedId name) -> std::size_t {
+    for (std::size_t i = 0; i < hir.getVTableCount(); ++i)
+        if (hir.getVTable(i).name == name)
+            return i;
+    return static_cast<std::size_t>(-1);
 }
 
 auto lowerMakeDyn(LowerState &state, const hir::HirMakeDyn &make) -> std::uint16_t {
@@ -1597,20 +1645,14 @@ auto lowerMakeDyn(LowerState &state, const hir::HirMakeDyn &make) -> std::uint16
         return kUnassignedReg;
     }
 
-    const hir::HirVTable *vtable = nullptr;
-    for (std::size_t i = 0; i < state.hir.getVTableCount(); ++i) {
-        const auto &candidate = state.hir.getVTable(i);
-        if (candidate.name == make.vtable_name) {
-            vtable = &candidate;
-            break;
-        }
-    }
-    if (vtable == nullptr) {
+    const auto vtable_index = hirVtableIndex(state.hir, make.vtable_name);
+    if (vtable_index == static_cast<std::size_t>(-1)) {
         state.result->ok      = false;
         state.result->message = "missing HIR vtable in v2 lowering";
         return kUnassignedReg;
     }
-    if (vtable->slots.size() > 0xFFFFU / sizeof(std::uint64_t)) {
+    const auto &vtable = state.hir.getVTable(vtable_index);
+    if (vtable.slots.size() > 0xFFFFU / sizeof(std::uint64_t)) {
         state.result->ok      = false;
         state.result->message = "vtable exceeds the v2 linear-memory limit";
         return kUnassignedReg;
@@ -1645,33 +1687,29 @@ auto lowerMakeDyn(LowerState &state, const hir::HirMakeDyn &make) -> std::uint16
     if (data == kUnassignedReg)
         return kUnassignedReg;
 
-    const auto dyn        = allocateGuestBytes(state, typeSize(state.types, make.dyn_type));
-    const auto vtableData = allocateGuestBytes(
-        state, std::max<std::size_t>(vtable->slots.size(), 1U) * sizeof(std::uint64_t));
-    if (dyn == kUnassignedReg || vtableData == kUnassignedReg)
+    const auto dyn = allocateGuestBytes(state, typeSize(state.types, make.dyn_type));
+    if (dyn == kUnassignedReg)
         return kUnassignedReg;
 
     const auto dataField = newTypedReg(state, ValueType::Ptr);
     emit(state, Instr{Op::FieldPtr, dataField, dyn, 0, 0});
     emit(state, Instr::simple(Op::StoreI64, dataField, data));
 
+    // Store the module-level vtable address, not a fresh per-`MakeDyn` copy, so
+    // the fat pointer's second word is a stable identity for this (trait, impl)
+    // pair. Two `dyn` values built from the same object then compare equal,
+    // matching native's shared vtable global.
+    const auto vtableIndex = state.vtableIndices[vtable_index];
+    if (vtableIndex == kUnassignedReg) {
+        state.result->ok      = false;
+        state.result->message = "missing module vtable in v2 lowering";
+        return kUnassignedReg;
+    }
+    const auto vtableRef = newTypedReg(state, ValueType::Ptr);
+    emit(state, Instr::withImm(Op::LoadVtable, vtableRef, vtableIndex));
     const auto vtableField = newTypedReg(state, ValueType::Ptr);
     emit(state, Instr{Op::FieldPtr, vtableField, dyn, 0, 8});
-    emit(state, Instr::simple(Op::StoreI64, vtableField, vtableData));
-
-    for (std::size_t slot = 0; slot < vtable->slots.size(); ++slot) {
-        const auto functionIndex = functionIndexForSymbol(state, vtable->slots[slot]);
-        if (functionIndex == kUnassignedReg)
-            return kUnassignedReg;
-        const auto functionRef = newTypedReg(state, ValueType::FnRef);
-        emit(state, Instr::withImm(Op::LoadFnRef, functionRef, functionIndex));
-        const auto slotAddress = newTypedReg(state, ValueType::Ptr);
-        emit(state, Instr{Op::FieldPtr, slotAddress, vtableData, 0,
-                          u16(slot * sizeof(std::uint64_t), state.result)});
-        if (!state.result->ok)
-            return kUnassignedReg;
-        emit(state, Instr::simple(Op::StoreI64, slotAddress, functionRef));
-    }
+    emit(state, Instr::simple(Op::StoreI64, vtableField, vtableRef));
     return dyn;
 }
 
@@ -1883,9 +1921,20 @@ auto lowerMakeNone(LowerState &state, const hir::HirMakeNone &none) -> std::uint
         state.result->message = "HirMakeNone has a non-optional type in v2 lowering";
         return kUnassignedReg;
     }
-    if (types::TypeKind::Ptr == state.types.kindOf(optional->inner)) {
-        // Guest offset zero is valid, so reserve -1 as the optional-pointer
-        // sentinel rather than conflating a live pointer with None.
+    // Niche optionals carry no tag slot.
+    // `?*T` uses the -1 sentinel: guest offset zero is a valid allocation, so
+    // -1 (not 0) is the safe absent marker, matching the native null pointer.
+    // `?dyn T` uses a shared all-zero fat-pointer block, matching native's null
+    // data pointer; the 16-byte block lets `is null` and `==` compare the whole
+    // fat pointer like native instead of the `-1` pointer sentinel, which would
+    // not be a readable 16-byte region.
+    const auto inner_kind = state.types.kindOf(optional->inner);
+    if (inner_kind == types::TypeKind::Dyn) {
+        const auto result = newReg(state, none.type);
+        emit(state, Instr::simple(Op::LoadNullDyn, result, 0, 0));
+        return result;
+    }
+    if (inner_kind == types::TypeKind::Ptr) {
         const auto index = u16(state.out.i64Constants.size(), state.result);
         if (!state.result->ok)
             return kUnassignedReg;
@@ -1922,7 +1971,10 @@ auto lowerMakeSome(LowerState &state, const hir::HirMakeSome &some) -> std::uint
     const auto value = lowerOperand(state, some.value);
     if (value == kUnassignedReg)
         return kUnassignedReg;
-    if (types::TypeKind::Ptr == state.types.kindOf(optional->inner))
+    // A niche `?*T`/`?dyn T` Some is the representation itself: the pointer, or
+    // the guest address of the two-word fat pointer. No tag slot is written.
+    const auto inner_kind = state.types.kindOf(optional->inner);
+    if (inner_kind == types::TypeKind::Ptr || inner_kind == types::TypeKind::Dyn)
         return value;
 
     std::size_t inner_align = 1U;
@@ -2259,6 +2311,26 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                          Instr::simple(Op::Eq, len_equal, static_cast<std::uint16_t>(lhs_pair + 1U),
                                        static_cast<std::uint16_t>(rhs_pair + 1U)));
                     auto equal = emitAndRegs(state, ptr_equal, len_equal);
+                    if (bin.op == hir::HirBinaryOp::Ne)
+                        equal = emitNotReg(state, equal);
+                    return equal;
+                }
+                // A `?dyn T` value is a single register holding the address of a
+                // 16-byte `{data, vtable}` block. Compare the block contents,
+                // not the register addresses, so two fat pointers built from the
+                // same object (or two Nones) compare equal like native.
+                if ((bin.op == hir::HirBinaryOp::Eq || bin.op == hir::HirBinaryOp::Ne) &&
+                    isNicheDynOptional(state.types, operand_type)) {
+                    const auto lhs_block = lowerOperand(state, bin.lhs);
+                    const auto rhs_block = lowerOperand(state, bin.rhs);
+                    if (lhs_block == kUnassignedReg || rhs_block == kUnassignedReg)
+                        return kUnassignedReg;
+                    const auto size = typeSize(state.types, operand_type);
+                    if (size == 0U || size > 0xFFFFU)
+                        return kUnassignedReg;
+                    auto equal = emitByteWiseEquality(state, lhs_block, rhs_block, size);
+                    if (equal == kUnassignedReg)
+                        return kUnassignedReg;
                     if (bin.op == hir::HirBinaryOp::Ne)
                         equal = emitNotReg(state, equal);
                     return equal;
@@ -3440,6 +3512,40 @@ auto lowerModule(const hir::HirModule &hir, const memory::StringInterner &intern
         }
     }
 
+    // Materialize one shared vtable entry per HIR vtable. Each slot resolves to
+    // the adapter function (for a by-value scalar receiver) or the concrete
+    // method. Every `dyn` value built from this vtable stores the same block
+    // address, so `dyn == dyn` compares the identity like native's shared
+    // vtable global instead of two per-`MakeDyn` copies.
+    std::vector<std::uint16_t> vtableIndices(hir.getVTableCount(), kUnassignedReg);
+    for (std::size_t tableIndex = 0; tableIndex < hir.getVTableCount(); ++tableIndex) {
+        const auto &vtable = hir.getVTable(tableIndex);
+        memory::DynArray<std::uint16_t> slots(arena);
+        bool resolvable = true;
+        for (const auto function_id : vtable.slots) {
+            std::uint16_t index = kUnassignedReg;
+            if (function_id < adapterIndices.size() &&
+                adapterIndices[function_id] != kUnassignedReg)
+                index = adapterIndices[function_id];
+            else if (function_id < functionIndices.size() &&
+                     functionIndices[function_id] != kUnassignedReg)
+                index = functionIndices[function_id];
+            if (index == kUnassignedReg) {
+                // An unreferenced vtable may name an unreachable function; it is
+                // simply absent from the pool. A referenced one resolves fully.
+                resolvable = false;
+                break;
+            }
+            slots.push(index);
+        }
+        if (!resolvable)
+            continue;
+        vtableIndices[tableIndex] = u16(out.vtableSlots.size(), &result);
+        if (!result.ok)
+            return result;
+        (void)out.vtableSlots.emplace(static_cast<memory::DynArray<std::uint16_t> &&>(slots));
+    }
+
     for (std::size_t i = out.functions.size(); i < nextFunctionIndex; ++i)
         (void)out.functions.emplace(arena);
 
@@ -3463,6 +3569,7 @@ auto lowerModule(const hir::HirModule &hir, const memory::StringInterner &intern
                          out,
                          functionIndices,
                          adapterIndices,
+                         vtableIndices,
                          &hirFn,
                          &fn,
                          memory::DynArray<std::uint16_t>(arena),

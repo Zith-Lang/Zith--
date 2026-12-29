@@ -56,6 +56,17 @@ bool encodeCachedModule(const Module &module, std::vector<uint8_t> &payload) {
         writer.writeBlob(value);
     }
 
+    if (!fitsU32(module.vtableSlots.size()))
+        return false;
+    writer.writeU32(static_cast<uint32_t>(module.vtableSlots.size()));
+    for (const auto &slots : module.vtableSlots) {
+        if (!fitsU32(slots.size()))
+            return false;
+        writer.writeU32(static_cast<uint32_t>(slots.size()));
+        for (const auto slot : slots)
+            writer.writeU16(slot);
+    }
+
     writer.writeU32(static_cast<uint32_t>(module.functions.size()));
     for (const auto &function : module.functions) {
         if (!fitsU32(function.name.size()) || !fitsU32(function.regTypes.size()) ||
@@ -137,6 +148,22 @@ bool decodeCachedModule(std::span<const uint8_t> payload, uint16_t section_schem
         decoded.externs.push(interner.lookup(interner.intern(value)));
     }
 
+    if (!reader.readU32(count) || !reader.canReadU32Count(count, sizeof(uint16_t)))
+        return false;
+    for (uint32_t index = 0; index < count; ++index) {
+        uint32_t slot_count = 0;
+        if (!reader.readU32(slot_count) ||
+            !reader.canReadU32Count(slot_count, sizeof(uint16_t)))
+            return false;
+        auto &slots = decoded.vtableSlots.emplace(arena);
+        for (uint32_t slot = 0; slot < slot_count; ++slot) {
+            uint16_t function_index = 0;
+            if (!reader.readU16(function_index))
+                return false;
+            slots.push(function_index);
+        }
+    }
+
     if (!reader.readU32(count) || !reader.canReadU32Count(count, 19U))
         return false;
     for (uint32_t index = 0; index < count; ++index) {
@@ -171,7 +198,7 @@ bool decodeCachedModule(std::span<const uint8_t> payload, uint16_t section_schem
         for (uint32_t item = 0; item < item_count; ++item) {
             Instr instruction;
             uint8_t op = 0;
-            if (!reader.readU8(op) || op > static_cast<uint8_t>(Op::NumericCast) ||
+            if (!reader.readU8(op) || op > static_cast<uint8_t>(Op::LoadNullDyn) ||
                 !reader.readU16(instruction.a) || !reader.readU16(instruction.b) ||
                 !reader.readU16(instruction.c) || !reader.readU16(instruction.imm) ||
                 !reader.readU16(instruction.d) || !reader.readU16(instruction.e))

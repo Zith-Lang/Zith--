@@ -509,9 +509,87 @@ constexpr ParityCase kCases[] = {
      "enum Color: i8 { Red = 3, Green = 42 }\n"
      "implement Color as Tag { fn code(self: Color): i32 { return self as i32; } }\n"
      "fn main(): i32 {\n"
-     "    var c: Color = Color.Green;\n"
-     "    var a: dyn Tag = c;\n"
-     "    if (a.code() != 42) { return 1; }\n"
+    "    var c: Color = Color.Green;\n"
+    "    var a: dyn Tag = c;\n"
+    "    if (a.code() != 42) { return 1; }\n"
+    "    return 0;\n"
+    "}\n",
+    nullptr},
+    // `?dyn Trait` is a niche: the representation is the two-word fat pointer
+    // itself and `null` is a null data pointer, exactly like native. The VM
+    // used to build a tagged `{payload, tag}` layout (17 bytes), so the
+    // HIR-synthesised `is null` (`Eq(value, MakeNone)`) compared two distinct
+    // block addresses and reported a present value as absent.
+    {"optional_dyn_niche_present_and_absent",
+     "trait Counter { fn get(self): i32; }\n"
+     "struct Cell { v: i32 }\n"
+     "implement Cell as Counter { fn get(self): i32 { return self.v; } }\n"
+     "fn read(c: ?dyn Counter): i32 {\n"
+     "    if (c is null) { return 7; }\n"
+     "    return c.get();\n"
+     "}\n"
+     "fn main(): i32 {\n"
+     "    var none: ?dyn Counter = null;\n"
+     "    if (read(none) != 7) { return 1; }\n"
+     "    if not (none is null) { return 2; }\n"
+     "    var c: Cell = Cell { v: 5 };\n"
+     "    var d: ?dyn Counter = c;\n"
+     "    if (d is null) { return 3; }\n"
+     "    if (read(d) != 5) { return 4; }\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
+    // `@sizeOf(?dyn Trait)` equals `@sizeOf(dyn Trait)` (16 bytes), the
+    // documented niche layout, and a concrete value round-trips through a
+    // `?dyn` binding and a struct field.
+    {"optional_dyn_niche_sizeof_and_roundtrip",
+     "trait Counter { fn get(self): i32; }\n"
+     "struct Cell { v: i32 }\n"
+     "implement Cell as Counter { fn get(self): i32 { return self.v; } }\n"
+     "struct Holder { c: ?dyn Counter }\n"
+     "fn read(c: ?dyn Counter): i32 {\n"
+     "    if (c is null) { return 7; }\n"
+     "    return c.get();\n"
+     "}\n"
+     "fn main(): i32 {\n"
+     "    if (@sizeOf(?dyn Counter) != @sizeOf(dyn Counter)) { return 1; }\n"
+     "    if (@sizeOf(?dyn Counter) != 16u64) { return 2; }\n"
+     "    var c: Cell = Cell { v: 3 };\n"
+     "    var h: Holder = Holder { c: c };\n"
+     "    if (read(h.c) != 3) { return 3; }\n"
+     "    var none: ?dyn Counter = null;\n"
+     "    var h2: Holder = Holder { c: none };\n"
+     "    if (read(h2.c) != 7) { return 4; }\n"
+     "    var s: ?dyn Counter = c;\n"
+     "    var t: ?dyn Counter = s;\n"
+     "    if (read(t) != 3) { return 5; }\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
+    // Two `dyn` values built from the same object must compare equal. Native
+    // shares one vtable global, so the fat pointer's vtable word is a stable
+    // identity; the VM used to materialize a fresh vtable copy per `MakeDyn`,
+    // so `a == b` compared two distinct addresses and returned false. The VM
+    // now shares one module-level vtable block per (trait, impl).
+    {"dyn_vtable_identity_equality",
+     "trait Counter { fn get(self): i32; }\n"
+     "struct Cell { v: i32 }\n"
+     "implement Cell as Counter { fn get(self): i32 { return self.v; } }\n"
+     "fn main(): i32 {\n"
+     "    var c: Cell = Cell { v: 5 };\n"
+     "    var a: dyn Counter = c;\n"
+     "    var b: dyn Counter = c;\n"
+     "    if (a != a) { return 1; }\n"
+     "    if (a != b) { return 2; }\n"
+     "    var d: dyn Counter = a;\n"
+     "    if (a != d) { return 3; }\n"
+     "    var none: ?dyn Counter = null;\n"
+     "    var none2: ?dyn Counter = null;\n"
+     "    if (none != none2) { return 4; }\n"
+     "    var some: ?dyn Counter = c;\n"
+     "    if (some == none) { return 5; }\n"
+     "    var some2: ?dyn Counter = c;\n"
+     "    if (some != some2) { return 6; }\n"
      "    return 0;\n"
      "}\n",
      nullptr},
