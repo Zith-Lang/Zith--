@@ -5896,6 +5896,66 @@ static void test_failed_let_initializer_reports_emission_error() {
     CHECK(reported, "failed let initializer produces a codegen diagnostic");
 }
 
+// An integer literal whose mathematical value does not fit the integer type it
+// was finally inferred to have used to reach LLVM's APInt constructor, whose
+// `isIntN`/`isUIntN` assertion aborts the compiler (exit 6). Sema now rejects
+// such literals with a diagnostic before lowering. `-128`/`127` (i8) and the
+// in-range forms must still compile.
+static void test_integer_literal_out_of_range_is_rejected() {
+    const char *rejected[] = {
+        "fn main(): i32 { var e: i8 = 200; return 0; }",
+        "fn main(): i32 { var a: u8 = 300; return 0; }",
+        "fn main(): i32 { var e: i16 = 40000; return 0; }",
+        "fn main(): i32 { var x: i32 = 5000000000; return 0; }",
+        "fn main(): i32 { var x = 5000000000; return 0; }",
+        "fn main(): i32 { var x = 128i8; return 0; }",
+        "fn main(): i32 { var e: i8 = -129; return 0; }",
+        "fn main(): i32 { var e: i8 = -200; return 0; }",
+        "fn f(x: u8): i32 { return 0; } fn main(): i32 { return f(300); }",
+        "fn f(): i8 { return 200; } fn main(): i32 { return 0; }",
+        "fn main(): i32 { var x = 300u8; return 0; }",
+        "fn main(): i32 { for (i in 0u8..300u8) { } return 0; }",
+    };
+    for (const char *source : rejected) {
+        ModernFileCodegenTest t;
+        t.write("main.zithm", source);
+        const auto r = t.run();
+        CHECK(!r.ok && r.errorCount > 0,
+              "an out-of-range integer literal is rejected instead of aborting codegen");
+        CHECK(r.hasMessage("does not fit"), "the diagnostic names the failing literal");
+    }
+}
+
+// The accepted boundary forms and the radix bit-pattern spellings must keep
+// compiling and produce the right bit pattern at run time: a hex/binary/octal
+// literal may use the target's full unsigned width even for a signed target
+// (`0xFFFFFFFF` as i32 is -1), while a decimal must fit the range exactly.
+static void test_integer_literal_boundaries_and_bit_patterns() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm",
+            "fn main(): i32 {\n"
+            "    var a: i32 = 0xFFFFFFFF;\n"
+            "    var b: i8 = -128;\n"
+            "    var c: u8 = 0xFF;\n"
+            "    var d: i16 = 0xFFFF;\n"
+            "    var e: i8 = 127;\n"
+            "    var f: u32 = 0xFFFFFFFF;\n"
+            "    var g: i64 = 0xFFFFFFFFFFFFFFFF;\n"
+            "    if (a != -1) { return 1; }\n"
+            "    if (b != -128) { return 2; }\n"
+            "    if (c != 255) { return 3; }\n"
+            "    if (d != -1) { return 4; }\n"
+            "    if (e != 127) { return 5; }\n"
+            "    if (f != 4294967295u32) { return 6; }\n"
+            "    if (g != -1i64) { return 7; }\n"
+            "    return 0;\n"
+            "}\n");
+
+    const auto r = t.run();
+    CHECK(r.ok, "in-range and radix bit-pattern literals compile, link and run");
+    CHECK_EQ(r.exitCode, 0, "the radix bit-pattern literals keep their low-bit value");
+}
+
 static void test_codegen() {
     setbuf(stdout, NULL);
     printf("Running test_return_literal\n");
@@ -6104,6 +6164,10 @@ static void test_codegen() {
     test_dyn_payload_spill_does_not_grow_stack();
     printf("Running test_aggregate_address_spill_does_not_grow_stack\n");
     test_aggregate_address_spill_does_not_grow_stack();
+    printf("Running test_integer_literal_out_of_range_is_rejected\n");
+    test_integer_literal_out_of_range_is_rejected();
+    printf("Running test_integer_literal_boundaries_and_bit_patterns\n");
+    test_integer_literal_boundaries_and_bit_patterns();
     printf("Running test_local_state_machine_executes\n");
     test_local_state_machine_executes();
     printf("Running test_defer_reverse_order_before_return\n");

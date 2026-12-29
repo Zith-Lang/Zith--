@@ -524,7 +524,15 @@ llvm::Value *CodeGenEmit::emitLiteral(const hir::HirLiteral &lit) {
                 bool is_signed = types::isSignedWidth(int_t.width);
                 return llvm::ConstantInt::get(
                     builder_.getContext(),
-                    llvm::APInt(bits, static_cast<uint64_t>(lit.i), is_signed));
+                    // `implicitTrunc` keeps the low `bits` of the literal as its
+                    // bit pattern, so a signed value such as `-128` (i8) or a hex
+                    // mask such as `0xFFFFFFFF` (i32) lowers to the right constant
+                    // instead of tripping the APInt `isIntN`/`isUIntN` assertion.
+                    // Sema rejects the literals whose mathematical value does not
+                    // fit the target, so the truncation only ever realises an
+                    // accepted bit pattern.
+                    llvm::APInt(bits, static_cast<uint64_t>(lit.i), is_signed,
+                                /*implicitTrunc=*/true));
             },
             [&](const types::TypeBool &) -> llvm::Value * {
                 return llvm::ConstantInt::get(builder_.getContext(), llvm::APInt(1, lit.b ? 1 : 0));

@@ -55,6 +55,7 @@ bool PerModuleSema::checkExpressions() {
     checkZithDeclarations();
     checkReturnsAndCalls();
     checkComponentMethods();
+    checkIntegerLiteralRanges();
     return !hasErrors();
 }
 

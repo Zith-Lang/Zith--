@@ -275,6 +275,14 @@ private:
     void lowerDeclarationTypes();
     void checkComponentDeclarations();
     void checkComponentMethods();
+    /// Rejects integer literals whose mathematical value cannot be represented
+    /// by the integer type they were finally inferred to have. Runs after all
+    /// inference so a literal retargeted by a binding/cast/call is checked
+    /// against its final type. Radix-prefixed literals (`0x`/`0b`/`0c`) keep a
+    /// value that fits the target's unsigned bit width as a bit pattern, so
+    /// masks such as `0xFFFFFFFF` stay accepted; decimal literals must fit the
+    /// signed/unsigned range exactly.
+    void checkIntegerLiteralRanges();
     [[nodiscard]] bool isPureComponentMethodExpr(frontend::ExprId id,
                                                  const frontend::Declaration &method) const;
     void checkComponentFields(const frontend::Declaration &decl, TypeId type,

@@ -2,7 +2,9 @@
 #include "sema/sema-modern.hpp"
 #include "support/int-literal.hpp"
 #include <algorithm>
+#include <cstdint>
 #include <string>
+#include <unordered_set>
 
 namespace zith::sema::modern {
 
@@ -107,6 +109,47 @@ bool rangeIntegerLiteralFits(const support::ParsedIntegerLiteral &value,
         return true;
     const std::uint64_t sign_bit = std::uint64_t{1} << (target.bits - 1U);
     return value.negative ? value.magnitude <= sign_bit : value.magnitude < sign_bit;
+}
+
+/// True when `text` uses an explicit radix prefix (`0x`/`0b`/`0c`), which the
+/// literal-range check treats as a bit-pattern spelling: such a value may use
+/// the target's full unsigned width even for a signed target, so masks like
+/// `0xFFFFFFFF` survive. A decimal literal must fit the target's range exactly.
+bool hasRadixPrefix(std::string_view text) noexcept {
+    std::size_t i = 0;
+    if (!text.empty() && (text[0] == '-' || text[0] == '+'))
+        i = 1;
+    return text.size() - i >= 2U && text[i] == '0' &&
+           (text[i + 1U] == 'x' || text[i + 1U] == 'X' || text[i + 1U] == 'b' ||
+            text[i + 1U] == 'B' || text[i + 1U] == 'c' || text[i + 1U] == 'C');
+}
+
+/// Range test used by the final literal check. A non-negative value fits a
+/// signed target when it is at most the unsigned maximum and `bit_pattern_ok`
+/// (a radix-prefixed literal); otherwise it must be within the signed maximum.
+/// Negative values must fit the signed minimum, and never fit an unsigned
+/// target. Widths above 64 bits are always representable here (the parser has
+/// already rejected literals wider than 64 bits).
+bool integerLiteralFitsFinal(const support::ParsedIntegerLiteral &value, const IntegerType &target,
+                             bool bit_pattern_ok) noexcept {
+    if (target.bits == 0U)
+        return false;
+    if (target.bits > 64U)
+        return true;
+    const std::uint64_t unsigned_max =
+        target.bits == 64U ? ~std::uint64_t{0} : ((std::uint64_t{1} << target.bits) - 1U);
+    if (value.negative) {
+        if (!target.isSigned)
+            return value.magnitude == 0U;
+        const std::uint64_t min_magnitude = std::uint64_t{1} << (target.bits - 1U);
+        return value.magnitude <= min_magnitude;
+    }
+    if (value.magnitude > unsigned_max)
+        return false;
+    if (!target.isSigned || bit_pattern_ok)
+        return true;
+    const std::uint64_t signed_max = (std::uint64_t{1} << (target.bits - 1U)) - 1U;
+    return value.magnitude <= signed_max;
 }
 
 } // namespace
@@ -1201,6 +1244,94 @@ void PerModuleSema::reportCoercionFailure(frontend::TextSpan span, TypeId target
         return;
     }
     report(span, std::string(context), fallback_code);
+}
+
+void PerModuleSema::checkIntegerLiteralRanges() {
+    // A literal written as the operand of a unary `-` has its sign supplied by
+    // that operator, so the mathematical value checked here is the negation.
+    // `snapshot.expressions()` is a tree, so at most one unary `-` directly
+    // negates any literal.
+    std::unordered_set<uint32_t> negated_literals;
+    for (const auto &expr : snapshot.expressions()) {
+        if (expr.kind != frontend::ExprKind::Unary || expr.text != "-" ||
+            expr.operands.size() != 1U)
+            continue;
+        const frontend::ExprId operand = expr.operands[0];
+        if (!operand || operand.value > snapshot.expressions().size())
+            continue;
+        if (snapshot.expressions()[operand.value - 1U].kind == frontend::ExprKind::Literal)
+            negated_literals.insert(operand.value);
+    }
+
+    // Range bounds and enum discriminants already have a dedicated, more
+    // specific range diagnostic (with their own wording and code). Skip those
+    // literals here so the generic check does not double-report them.
+    std::unordered_set<uint32_t> handled;
+    const auto mark_literal = [&](frontend::ExprId id) {
+        if (!id || id.value > snapshot.expressions().size())
+            return;
+        const auto &node = snapshot.expressions()[id.value - 1U];
+        if (node.kind == frontend::ExprKind::Literal) {
+            handled.insert(id.value);
+        } else if (node.kind == frontend::ExprKind::Unary && node.text == "-" &&
+                   node.operands.size() == 1U) {
+            const frontend::ExprId operand = node.operands[0];
+            if (operand && operand.value <= snapshot.expressions().size() &&
+                snapshot.expressions()[operand.value - 1U].kind == frontend::ExprKind::Literal)
+                handled.insert(operand.value);
+        }
+    };
+    for (const auto &expr : snapshot.expressions()) {
+        if (expr.kind != frontend::ExprKind::Range)
+            continue;
+        for (const frontend::ExprId bound : expr.operands) {
+            // Only the unsuffixed bound is validated by the range rule; a
+            // suffixed bound such as `300u8` is not, so let the generic check
+            // handle it.
+            if (!bound || bound.value > snapshot.expressions().size())
+                continue;
+            const auto &node                    = snapshot.expressions()[bound.value - 1U];
+            const frontend::Expression *literal = &node;
+            if (node.kind == frontend::ExprKind::Unary && node.text == "-" &&
+                node.operands.size() == 1U && node.operands[0] &&
+                node.operands[0].value <= snapshot.expressions().size())
+                literal = &snapshot.expressions()[node.operands[0].value - 1U];
+            if (literal->kind == frontend::ExprKind::Literal &&
+                support::integerSuffix(literal->text).empty())
+                mark_literal(bound);
+        }
+    }
+    for (const auto &decl : snapshot.declarations()) {
+        if (decl.kind != frontend::DeclKind::Enum)
+            continue;
+        for (const auto &variant : decl.parameters)
+            mark_literal(variant.defaultValue);
+    }
+
+    for (const auto &expr : snapshot.expressions()) {
+        if (expr.kind != frontend::ExprKind::Literal || snapshot.isMacroTemplateExpr(expr.id) ||
+            expr.isAttributeValue || handled.contains(expr.id.value))
+            continue;
+        const TypeId type = typeOfExpr(expr.id);
+        if (!type || type == error_type || type == invalid_type)
+            continue;
+        const auto *integer = type_table.integer(resolve(type_table.stripQualifiers(type)));
+        if (integer == nullptr || integer->bits == 0U)
+            continue;
+        support::ParsedIntegerLiteral value;
+        if (support::parseIntegerLiteralValue(expr.text, value) != support::IntLiteralStatus::Ok)
+            continue;
+        if (negated_literals.contains(expr.id.value) && value.magnitude != 0U)
+            value.negative = !value.negative;
+        if (integerLiteralFitsFinal(value, *integer, hasRadixPrefix(expr.text)))
+            continue;
+        const std::string sign = value.negative ? "-" : "";
+        report(expr.span,
+               "integer literal '" + sign + std::to_string(value.magnitude) +
+                   "' does not fit in target type '" +
+                   type_table.typeToString(type_table.stripQualifiers(type)) + "'",
+               diagnostics::err::InvalidCast);
+    }
 }
 
 } // namespace zith::sema::modern

@@ -206,6 +206,31 @@ union-cast storage in both `emitAddrOf` and the `HirUnionCast` case of
 segfaulted for the same reason. Fix: all four sites use `emitHoistedAlloca`.
 Regression: `test_aggregate_address_spill_does_not_grow_stack`.
 
+### K. Out-of-range integer literals aborted the compiler on an `APInt` assertion
+
+`emitLiteral` (`src/codegen/codegen-emit-expr.cpp`) built the constant for an
+integer literal with `llvm::APInt(bits, static_cast<uint64_t>(lit.i), is_signed)`
+and no `implicitTrunc`. When the literal's mathematical value did not fit the
+target width the constructor's `isIntN`/`isUIntN` check asserted and aborted the
+compiler (exit 6). Triggers included `var e: i8 = 200`, `var a: u8 = 300`,
+`var x: i32 = 5000000000`, `var x: i32 = 0xFFFFFFFF` (an idiomatic hex mask),
+and suffixed forms such as `128i8`.
+
+Two-part fix. (1) Codegen hardening: the `APInt` constructor now passes
+`/*implicitTrunc=*/true`, so it keeps the low `bits` of the literal as its bit
+pattern and can never assert. (2) Sema now rejects the genuinely-invalid
+literals up front: a post-inference pass `PerModuleSema::checkIntegerLiteralRanges`
+(`src/sema/sema-cast-coerce.cpp`, declared in `sema-modern.hpp`, called from
+`checkExpressions` in `sema-modern.cpp`) checks each integer literal against the
+type it finally inferred. Decimal literals must fit the target's signed/unsigned
+range exactly. Radix-prefixed literals (`0x`/`0b`/`0c`) are treated as
+bit-pattern spellings, so they may use the target's full unsigned width: `0xFFFFFFFF`
+as i32 is -1, `0xFFFF` as i16 is -1, `0xFF` as u8 is 255. A literal directly under
+a unary `-` gets that sign. Literals already covered by the range-bound and
+enum-discriminant diagnostics are skipped so nothing is double-reported.
+Regressions: `test_integer_literal_out_of_range_is_rejected`,
+`test_integer_literal_boundaries_and_bit_patterns`.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return
