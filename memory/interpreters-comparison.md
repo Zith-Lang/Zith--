@@ -609,6 +609,25 @@ per-`MakeDyn` vtables and must re-lower). Regression:
 `dyn_vtable_identity_equality` in `tests/test-stdlib-parity.cpp`, verified to
 fail when the fix is reverted.
 
+### AI. VM `printf`/`snprintf` `%g` used `std::to_string`, not C `%g`
+
+Native lowers `printf`/`snprintf` to the libc call, so `%g` renders with C's
+default general format (precision 6, trailing zeros trimmed, shortest of
+fixed/scientific: `3.5`, `1e+06`, `0.00001`, `123457`). The v2 VM formatted the
+argument with `std::to_string(double)`, which always emits six fixed decimals,
+so `printf("%g", 3.5)` printed `3.500000` (native `3.5`). Fix: a new
+`formatGeneralDouble` helper in `src/vm/vm-v2.cpp` delegates to
+`std::snprintf("%g")`, used by both the `formatVariadic` (`printf`) path and
+`externSnprintf`. Regression: `printf_general_format_matches_libc` in
+`tests/test-stdlib-parity.cpp`.
+
+The remaining VM variadic gaps are loud, not silent: `%s` traps (unsupported
+format specifier) and `%d`/`%u` are 64-bit only, so a 32-bit `i32` argument
+prints its sign/zero-extended 64-bit value (`-1i32` as `%u` gives
+`18446744073709551615`) where native's libc reads the low 32 bits. Those are
+the documented width-only variadic limitation (the VM has no sub-64-bit
+variadic promotion), not a miscompile of well-typed code.
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on

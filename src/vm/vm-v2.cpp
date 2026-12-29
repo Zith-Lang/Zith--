@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <span>
@@ -760,6 +761,19 @@ auto invalidJumpTarget(const Function &fn, const Instr &instr) -> bool {
     return instr.imm >= fn.body.size();
 }
 
+/// Render a double the way C's default `%g` does (precision 6, trailing zeros
+/// trimmed, shortest of fixed/scientific). `std::to_string` always emits six
+/// fixed decimals, so `printf("%g", 3.5)` printed `3.500000` in the VM while
+/// native printed `3.5`. `std::snprintf` is the exact reference, so delegate to
+/// it rather than reimplementing the exponent/tie rules.
+auto formatGeneralDouble(double value) -> std::string {
+    char buffer[64];
+    const int written = std::snprintf(buffer, sizeof(buffer), "%g", value);
+    if (written <= 0)
+        return std::string();
+    return std::string(buffer, static_cast<std::size_t>(written));
+}
+
 auto formatVariadic(std::string_view format, std::span<const int64_t> args,
                     std::size_t firstArgument, std::string &output) -> bool {
     std::size_t nextArgument = firstArgument;
@@ -784,7 +798,7 @@ auto formatVariadic(std::string_view format, std::span<const int64_t> args,
         } else if (format[i] == 'g') {
             double floating = 0;
             std::memcpy(&floating, &value, sizeof(floating));
-            output += std::to_string(floating);
+            output += formatGeneralDouble(floating);
         } else {
             return false;
         }
@@ -897,7 +911,7 @@ auto externSnprintf(RunState &state, const ExternCall &args, std::int64_t &resul
     } else if (text.find("%g") != std::string_view::npos) {
         double floating = 0;
         std::memcpy(&floating, &args.arg3, sizeof(floating));
-        formatted = std::to_string(floating);
+        formatted = formatGeneralDouble(floating);
     } else {
         formatted = std::string(text);
     }

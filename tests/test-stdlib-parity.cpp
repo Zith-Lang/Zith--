@@ -621,6 +621,20 @@ constexpr ParityCase kCases[] = {
      "    return 0;\n"
      "}\n",
      nullptr},
+    // `%g` must render like C's default `%g` (precision 6, trailing zeros
+    // trimmed, shortest of fixed/scientific). The VM used `std::to_string`,
+    // which always emits six fixed decimals, so `printf("%g", 3.5)` printed
+    // `3.500000` while native printed `3.5`.
+    {"printf_general_format_matches_libc",
+     "extern fn printf(fmt: *char, ...): i32\n"
+     "fn main(): i32 {\n"
+     "    _ = printf(\"%g\\n\", 3.5);\n"
+     "    _ = printf(\"%g\\n\", 0.00001);\n"
+     "    _ = printf(\"%g\\n\", 1000000.0);\n"
+     "    _ = printf(\"%g\\n\", 123456.789);\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
 };
 
 std::string readFile(const fs::path &path) {
