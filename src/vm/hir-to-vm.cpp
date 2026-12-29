@@ -197,6 +197,85 @@ auto valueTypeOf(const types::TypeIntern &types, types::TypeId type) -> ValueTyp
     }
 }
 
+/// True when `type` is an integer-shaped value with an unsigned interpretation.
+/// `Enum` resolves through its underlying width. Non-integer kinds (float,
+/// pointer, aggregates) return false, so only Div/Rem/Shr and the ordered
+/// comparisons need to consult this before choosing a signed or unsigned op.
+auto isUnsignedIntType(const types::TypeIntern &types, types::TypeId type) -> bool {
+    switch (types.kindOf(type)) {
+    case types::TypeKind::Char:
+        return true;
+    case types::TypeKind::Enum:
+        return isUnsignedIntType(types, types.getEnumDef(type).underlying);
+    case types::TypeKind::Int: {
+        const auto *int_type = std::get_if<types::TypeInt>(&types.lookup(type));
+        return int_type != nullptr && !types::isSignedWidth(int_type->width);
+    }
+    default:
+        return false;
+    }
+}
+
+/// Operand width in bits for an integer-shaped type, used to mask/truncate a
+/// narrowing cast back to its declared width. `Literal` width has no fixed size
+/// and falls back to the register width (64).
+auto intWidthOf(const types::TypeIntern &types, types::TypeId type) -> unsigned {
+    switch (types.kindOf(type)) {
+    case types::TypeKind::Bool:
+    case types::TypeKind::Char:
+        return 8;
+    case types::TypeKind::Enum:
+        return intWidthOf(types, types.getEnumDef(type).underlying);
+    case types::TypeKind::Int: {
+        const auto *int_type = std::get_if<types::TypeInt>(&types.lookup(type));
+        if (int_type == nullptr)
+            return 64;
+        const auto bits = types::intWidthBits(int_type->width);
+        return bits == 0 ? 64U : bits;
+    }
+    default:
+        return 64;
+    }
+}
+
+/// Pack an integer/float kind into the 16-bit descriptor the `NumericCast`
+/// opcode reads: low byte is the width in bits, bit 8 marks a signed integer
+/// and bit 9 marks a float. Non-integer, non-float kinds (pointers, aggregates)
+/// return 0, which the lowering treats as "not a numeric cast".
+auto castDescriptor(const types::TypeIntern &types, types::TypeId type) -> std::uint16_t {
+    switch (types.kindOf(type)) {
+    case types::TypeKind::Bool:
+    case types::TypeKind::Char:
+    case types::TypeKind::Int:
+    case types::TypeKind::Enum: {
+        std::uint16_t desc = static_cast<std::uint16_t>(intWidthOf(types, type) & 0xFFU);
+        if (!isUnsignedIntType(types, type))
+            desc |= 0x100U;
+        return desc;
+    }
+    case types::TypeKind::Float: {
+        const auto *float_type = std::get_if<types::TypeFloat>(&types.lookup(type));
+        std::uint16_t bits     = 64U;
+        if (float_type != nullptr) {
+            switch (float_type->width) {
+            case types::FloatWidth::F32:
+                bits = 32U;
+                break;
+            case types::FloatWidth::F128:
+                bits = 128U;
+                break;
+            case types::FloatWidth::F64:
+                bits = 64U;
+                break;
+            }
+        }
+        return static_cast<std::uint16_t>((bits & 0xFFU) | 0x200U);
+    }
+    default:
+        return 0;
+    }
+}
+
 auto alignUp(std::size_t value, std::size_t alignment) -> std::size_t {
     if (alignment <= 1U)
         return value;
@@ -392,17 +471,24 @@ auto taggedUnionTagOffset(const types::TypeIntern &types, types::TypeId type) ->
     return alignUp(payload_size, payload_align);
 }
 
-auto emitI64Constant(LowerState &state, std::int64_t value) -> std::uint16_t {
-    const auto reg = newTypedReg(state, ValueType::I64);
+/// Emit a constant load into an existing register. The instruction `imm` field
+/// is only 16 bits, so any value that does not fit routes through the i64
+/// constant pool instead of being truncated to its low 16 bits.
+auto emitI64ConstantInto(LowerState &state, std::uint16_t reg, std::int64_t value) -> void {
     if (value >= 0 && static_cast<std::uint64_t>(value) <= 0xFFFFU) {
         emit(state, Instr::withImm(Op::LoadConstI64, reg, static_cast<std::uint16_t>(value)));
-        return reg;
+        return;
     }
     const auto index = u16(state.out.i64Constants.size(), state.result);
     if (!state.result->ok)
-        return kUnassignedReg;
+        return;
     state.out.i64Constants.push(value);
     emit(state, Instr::withImm(Op::LoadConstI64FromPool, reg, index));
+}
+
+auto emitI64Constant(LowerState &state, std::int64_t value) -> std::uint16_t {
+    const auto reg = newTypedReg(state, ValueType::I64);
+    emitI64ConstantInto(state, reg, value);
     return reg;
 }
 
@@ -593,7 +679,14 @@ auto lowerLiteral(LowerState &state, const hir::HirLiteral &lit) -> std::uint16_
     case types::TypeKind::Bool:
     case types::TypeKind::Char:
     case types::TypeKind::Int:
-        emit(state, Instr::withImm(Op::LoadConstI32, reg, static_cast<std::uint16_t>(lit.i)));
+        // The literal value can exceed 16 bits (any `i32`/`u64` literal above
+        // 65535). Values that fit stay on `LoadConstI32`; larger ones route
+        // through the i64 constant pool instead of being truncated to 16 bits.
+        if (lit.i >= 0 && static_cast<std::uint64_t>(lit.i) <= 0xFFFFU) {
+            emit(state, Instr::withImm(Op::LoadConstI32, reg, static_cast<std::uint16_t>(lit.i)));
+        } else {
+            emitI64ConstantInto(state, reg, lit.i);
+        }
         break;
     case types::TypeKind::Float: {
         const auto rawIndex = state.out.f64Constants.size();
@@ -1871,7 +1964,29 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                     return kUnassignedReg;
                 }
                 const auto dst = newReg(state, bin.type);
-                emit(state, Instr::simple(op, dst, lhs, rhs));
+                Instr instr = Instr::simple(op, dst, lhs, rhs);
+                // Division, remainder, right shift and the ordered comparisons
+                // are signedness-sensitive. The register model stores every
+                // integer as int64, so the operand type's signedness is carried
+                // in bit 0 of `e`; without it a `u64`/`u32` division or `<`
+                // ran with signed semantics and disagreed with native code.
+                const auto signed_type =
+                    bin.operand_type != types::kInvalidType ? bin.operand_type : bin.type;
+                switch (op) {
+                case Op::Div:
+                case Op::Rem:
+                case Op::Shr:
+                case Op::Lt:
+                case Op::Le:
+                case Op::Gt:
+                case Op::Ge:
+                    if (isUnsignedIntType(state.types, signed_type))
+                        instr.e = 1U;
+                    break;
+                default:
+                    break;
+                }
+                emit(state, instr);
                 return dst;
             },
             [&](const hir::HirUnary &un) -> std::uint16_t {
@@ -2088,6 +2203,27 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                 const auto value = lowerOperand(state, cast.value);
                 if (value == kUnassignedReg)
                     return kUnassignedReg;
+                // A numeric `as` between integer/float kinds changes the bit
+                // pattern (int<->float, and any width or signedness change), so
+                // it needs a real conversion. Reusing the source register
+                // silently reinterpreted the bits (e.g. `3.9 as i32` kept the
+                // f64 bit pattern, `300 as u8` stayed 300). Pointer/aggregate
+                // `as` and identity casts stay a plain move.
+                const auto from_desc    = castDescriptor(state.types, cast.from);
+                const auto to_desc      = castDescriptor(state.types, cast.to);
+                const bool from_numeric = from_desc != 0;
+                const bool to_numeric   = to_desc != 0;
+                if (from_numeric && to_numeric && cast.from != cast.to) {
+                    const auto dst = newReg(state, cast.to);
+                    Instr instr;
+                    instr.op  = Op::NumericCast;
+                    instr.a   = dst;
+                    instr.b   = value;
+                    instr.imm = from_desc;
+                    instr.d   = to_desc;
+                    emit(state, instr);
+                    return dst;
+                }
                 return value;
             },
             [&](const hir::HirIndex &index) -> std::uint16_t {

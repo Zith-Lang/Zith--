@@ -91,6 +91,12 @@ enum class Op : uint8_t {
     /// `R10003`) lowers to a single op. Appended last so existing op byte
     /// values stay stable; an older reader rejects it and re-lowers.
     Panic,
+    /// Numeric `as` conversion between int/char/enum/float values. `imm` is a
+    /// packed source descriptor and `d` a packed destination descriptor; each
+    /// descriptor is `width_bits | (signed << 8) | (float << 9)`. Appended after
+    /// `Panic` so existing op byte values stay stable; an older reader rejects
+    /// it and re-lowers.
+    NumericCast,
 };
 
 /// One v2 instruction row. `a/b/c/d/e` hold register or immediate indices

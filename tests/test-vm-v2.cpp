@@ -2442,6 +2442,77 @@ void test_vm_v2_pointer_dynamic_index() {
                 "v2 VM runs dynamic pointer indexing", "v2 VM reads the selected pointer element");
 }
 
+void test_vm_v2_large_integer_literals() {
+    // Integer literals above 65535 do not fit the 16-bit `imm` field of the
+    // constant-load opcodes. The lowering must route them through the i64
+    // constant pool instead of truncating them to their low 16 bits, or any
+    // program using a large literal silently computes the wrong value.
+    runVmSource("large-integer-literals",
+                "fn main(): i32 {\n"
+                "    var a: i32 = 100000\n"
+                "    if (a == 34464) { return 1; }\n"
+                "    if (a != 100000) { return 2; }\n"
+                "    var b: i64 = 4294967296\n"
+                "    if (b == 0) { return 3; }\n"
+                "    if (b != 4294967296) { return 4; }\n"
+                "    var c: u64 = 18446744073709551615\n"
+                "    if (c != 18446744073709551615) { return 5; }\n"
+                "    return 0;\n"
+                "}\n",
+                0, "large-literal source lowers into the v2 VM",
+                "v2 VM runs a function with large integer literals",
+                "v2 VM preserves integer literals above 16 bits");
+}
+
+void test_vm_v2_unsigned_operators() {
+    // The register model stores integers as int64, so Div/Rem/Shr and the
+    // ordered comparisons must consult the operand type's signedness. Using
+    // signed semantics for `u64` values above 2^63 (or unsigned `>>`) silently
+    // diverged from native code.
+    runVmSource("unsigned-operators",
+                "fn main(): i32 {\n"
+                "    var a: u64 = 18446744073709551615\n"
+                "    if (a < 1) { return 1; }\n"
+                "    if (not (a > 1)) { return 2; }\n"
+                "    var half: u64 = a >> 1\n"
+                "    if (half != 9223372036854775807) { return 3; }\n"
+                "    var d: u64 = a / 2\n"
+                "    if (d != 9223372036854775807) { return 4; }\n"
+                "    var m: u64 = a % 10\n"
+                "    if (m != 5) { return 5; }\n"
+                "    return 0;\n"
+                "}\n",
+                0, "unsigned-operator source lowers into the v2 VM",
+                "v2 VM runs unsigned division, shift and comparison",
+                "v2 VM uses unsigned semantics for u64 operators");
+}
+
+void test_vm_v2_numeric_casts() {
+    // A numeric `as` that changes the representation (int<->float, or any
+    // width/signedness change) must emit a real conversion. The earlier lowering
+    // reused the source register, so `3.9 as i32` kept the f64 bit pattern and
+    // `300 as u8` stayed 300.
+    runVmSource("numeric-casts",
+                "fn main(): i32 {\n"
+                "    var f: f64 = 3.9\n"
+                "    if (f as i32 != 3) { return 1; }\n"
+                "    var neg: f64 = -3.9\n"
+                "    if (neg as i32 != -3) { return 2; }\n"
+                "    var n: i32 = 300\n"
+                "    if (n as u8 != 44) { return 3; }\n"
+                "    var big: i64 = 4294967296\n"
+                "    if (big as i32 != 0) { return 4; }\n"
+                "    var i: i32 = 7\n"
+                "    if ((i as f64) != 7.0) { return 5; }\n"
+                "    var u: u64 = 18446744073709551615\n"
+                "    if (u as i64 != -1) { return 6; }\n"
+                "    return 0;\n"
+                "}\n",
+                0, "numeric-cast source lowers into the v2 VM",
+                "v2 VM runs int<->float and narrowing casts",
+                "v2 VM converts numeric casts instead of reinterpreting bits");
+}
+
 void test_vm_v2_hir_control_flow_and_dynamic_array_index() {
     const auto root = std::filesystem::temp_directory_path() / "zith-vm-v2-cfg-array-tests";
     std::filesystem::remove_all(root);
@@ -2616,6 +2687,9 @@ void test_vm_v2() {
     test_vm_v2_float_arithmetic();
     test_vm_v2_slice_return_by_value();
     test_vm_v2_pointer_dynamic_index();
+    test_vm_v2_large_integer_literals();
+    test_vm_v2_unsigned_operators();
+    test_vm_v2_numeric_casts();
     test_vm_v2_hir_control_flow_and_dynamic_array_index();
     test_vm_v2_dynamic_array_index_traps();
 }

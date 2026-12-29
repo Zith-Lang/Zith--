@@ -206,6 +206,58 @@ auto setReg(std::vector<int64_t> &regs, uint16_t index, int64_t value) -> bool {
     return true;
 }
 
+/// Sign-extend (signed) or zero-extend (unsigned) the low `width` bits of `bits`
+/// into an int64, producing the value a narrower integer type would hold.
+auto normalizeIntBits(uint64_t bits, unsigned width, bool is_signed) -> int64_t {
+    if (width == 0U || width >= 64U)
+        return static_cast<int64_t>(bits);
+    const auto mask = (uint64_t{1} << width) - 1U;
+    const auto low  = bits & mask;
+    if (is_signed && (low & (uint64_t{1} << (width - 1U))) != 0U)
+        return static_cast<int64_t>(low | ~mask);
+    return static_cast<int64_t>(low);
+}
+
+/// Apply the `NumericCast` opcode's packed source/destination descriptors.
+/// Integers are normalized to their declared width (so a narrowing `as` masks
+/// and re-signs), floats go through `static_cast`, and int<->float uses the
+/// signedness bit so `u64 -> f64` and `f64 -> u32` convert rather than
+/// reinterpreting the register bits.
+auto applyNumericCast(int64_t input, uint16_t from_desc, uint16_t to_desc) -> int64_t {
+    const bool from_float     = (from_desc & 0x200U) != 0U;
+    const bool to_float       = (to_desc & 0x200U) != 0U;
+    const bool from_signed    = (from_desc & 0x100U) != 0U;
+    const bool to_signed      = (to_desc & 0x100U) != 0U;
+    const unsigned from_width = from_desc & 0xFFU;
+    const unsigned to_width   = to_desc & 0xFFU;
+
+    // The v2 register model widens every float to `f64` (`valueTypeOf` maps
+    // F32/F64 alike to `ValueType::F64`), so float storage is always the double
+    // bit pattern regardless of the declared width.
+    if (from_float && to_float)
+        return input;
+    if (from_float) {
+        double value = 0;
+        std::memcpy(&value, &input, sizeof(value));
+        if (to_signed) {
+            const auto converted = static_cast<int64_t>(value);
+            return normalizeIntBits(static_cast<uint64_t>(converted), to_width, true);
+        }
+        const auto converted = static_cast<uint64_t>(value);
+        return normalizeIntBits(converted, to_width, false);
+    }
+    if (to_float) {
+        const auto normalized =
+            normalizeIntBits(static_cast<uint64_t>(input), from_width, from_signed);
+        const double result = from_signed ? static_cast<double>(normalized)
+                                          : static_cast<double>(static_cast<uint64_t>(normalized));
+        int64_t bits        = 0;
+        std::memcpy(&bits, &result, sizeof(bits));
+        return bits;
+    }
+    return normalizeIntBits(static_cast<uint64_t>(input), to_width, to_signed);
+}
+
 auto isNativeSimpleOpcode(Op op) -> bool {
     switch (op) {
     case Op::LoadConstI32:
@@ -511,12 +563,23 @@ auto executeNativeSimple(NativeSimpleContext &context, int32_t expectedOpcode) -
             const int64_t left  = getReg(regs, lhs);
             const int64_t right = getReg(regs, rhs);
             int64_t result      = 0;
+            // Bit 0 of `e` marks an unsigned operand type for the
+            // signedness-sensitive ops; the register model is int64, so the
+            // operation itself must reinterpret the bits.
+            const bool is_unsigned = (instr.e & 1U) != 0U;
             if (op == Op::Div || op == Op::Rem) {
                 if (right == 0) {
                     ok = false;
                     break;
                 }
-                result = op == Op::Div ? left / right : left % right;
+                if (is_unsigned) {
+                    const auto uleft  = static_cast<uint64_t>(left);
+                    const auto uright = static_cast<uint64_t>(right);
+                    result = static_cast<int64_t>(op == Op::Div ? uleft / uright
+                                                                : uleft % uright);
+                } else {
+                    result = op == Op::Div ? left / right : left % right;
+                }
             } else if (op == Op::Add) {
                 result = left + right;
             } else if (op == Op::Sub) {
@@ -531,6 +594,8 @@ auto executeNativeSimple(NativeSimpleContext &context, int32_t expectedOpcode) -
                 result = left ^ right;
             } else if (op == Op::Shl) {
                 result = left << (right & 63);
+            } else if (is_unsigned) {
+                result = static_cast<int64_t>(static_cast<uint64_t>(left) >> (right & 63));
             } else {
                 result = left >> (right & 63);
             }
@@ -583,6 +648,9 @@ auto executeNativeSimple(NativeSimpleContext &context, int32_t expectedOpcode) -
         } else {
             const int64_t left  = getReg(regs, lhs);
             const int64_t right = getReg(regs, rhs);
+            const bool is_unsigned = (instr.e & 1U) != 0U;
+            const auto uleft  = static_cast<uint64_t>(left);
+            const auto uright = static_cast<uint64_t>(right);
             switch (op) {
             case Op::Eq:
                 result = left == right;
@@ -591,16 +659,16 @@ auto executeNativeSimple(NativeSimpleContext &context, int32_t expectedOpcode) -
                 result = left != right;
                 break;
             case Op::Lt:
-                result = left < right;
+                result = is_unsigned ? uleft < uright : left < right;
                 break;
             case Op::Le:
-                result = left <= right;
+                result = is_unsigned ? uleft <= uright : left <= right;
                 break;
             case Op::Gt:
-                result = left > right;
+                result = is_unsigned ? uleft > uright : left > right;
                 break;
             case Op::Ge:
-                result = left >= right;
+                result = is_unsigned ? uleft >= uright : left >= right;
                 break;
             default:
                 break;
@@ -1045,7 +1113,7 @@ auto validateFunctionShape(const Function &fn) -> bool {
         const uint16_t lhs = instr.b;
         const uint16_t rhs = instr.c;
 
-        if (instr.op > Op::Panic)
+        if (instr.op > Op::NumericCast)
             return false;
         switch (instr.op) {
         case Op::LoadConstI32:
@@ -1208,6 +1276,10 @@ auto validateFunctionShape(const Function &fn) -> bool {
         case Op::NullDeref:
         case Op::Trap:
         case Op::Panic:
+            break;
+        case Op::NumericCast:
+            if (missingRegister(fn, dst, false) || missingRegister(fn, lhs, false))
+                return false;
             break;
         }
     }
@@ -1507,10 +1579,18 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
                         const int64_t left  = getReg(regs, lhs);
                         const int64_t right = getReg(regs, rhs);
                         int64_t result      = 0;
+                        const bool is_unsigned = (instr.e & 1U) != 0U;
                         if (instr.op == Op::Div || instr.op == Op::Rem) {
                             if (right == 0)
                                 return {false, 0};
-                            result = instr.op == Op::Div ? left / right : left % right;
+                            if (is_unsigned) {
+                                const auto uleft  = static_cast<uint64_t>(left);
+                                const auto uright = static_cast<uint64_t>(right);
+                                result = static_cast<int64_t>(
+                                    instr.op == Op::Div ? uleft / uright : uleft % uright);
+                            } else {
+                                result = instr.op == Op::Div ? left / right : left % right;
+                            }
                         } else if (instr.op == Op::Add) {
                             result = left + right;
                         } else if (instr.op == Op::Sub) {
@@ -1525,6 +1605,9 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
                             result = left ^ right;
                         } else if (instr.op == Op::Shl) {
                             result = left << (right & 63);
+                        } else if (is_unsigned) {
+                            result =
+                                static_cast<int64_t>(static_cast<uint64_t>(left) >> (right & 63));
                         } else {
                             result = left >> (right & 63);
                         }
@@ -1588,6 +1671,9 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
                     } else {
                         const int64_t left  = getReg(regs, lhs);
                         const int64_t right = getReg(regs, rhs);
+                        const bool is_unsigned = (instr.e & 1U) != 0U;
+                        const auto uleft  = static_cast<uint64_t>(left);
+                        const auto uright = static_cast<uint64_t>(right);
                         switch (instr.op) {
                         case Op::Eq:
                             result = left == right;
@@ -1596,16 +1682,16 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
                             result = left != right;
                             break;
                         case Op::Lt:
-                            result = left < right;
+                            result = is_unsigned ? uleft < uright : left < right;
                             break;
                         case Op::Le:
-                            result = left <= right;
+                            result = is_unsigned ? uleft <= uright : left <= right;
                             break;
                         case Op::Gt:
-                            result = left > right;
+                            result = is_unsigned ? uleft > uright : left > right;
                             break;
                         case Op::Ge:
-                            result = left >= right;
+                            result = is_unsigned ? uleft >= uright : left >= right;
                             break;
                         default:
                             break;
@@ -1821,6 +1907,11 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
                 case Op::Panic:
                     state.message = "R" + std::to_string(instr.imm);
                     return {false, 0};
+                case Op::NumericCast:
+                    if (!setReg(regs, dst, applyNumericCast(getReg(regs, lhs), instr.imm, instr.d)))
+                        return {false, 0};
+                    pc++;
+                    break;
                 case Op::Trap:
                     return {false, 0};
                 }
