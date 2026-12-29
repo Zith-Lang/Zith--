@@ -561,6 +561,34 @@ operand keeps width class 0, so the mask is a no-op. Regression:
 
 ## Known issue (not fixed)
 
+### Function references used as first-class values are not lowered by the VM
+
+A named function used as a value rather than called directly
+(`var g: fn(i32): i32 = dbl; g(21)`, or passing `f` to a `fn(): R` parameter)
+lowers natively: `emitVar` (`src/codegen/codegen-emit-expr.cpp`) resolves the
+HIR `HirVar`'s linkage name to the module function and hands back its address,
+which the indirect-call path then invokes. The v2 VM lowering of `HirVar`
+(`lowerOperand` in `src/vm/hir-to-vm.cpp`) only recognises parameter names, so a
+function-name reference hits the "unsupported HIR variable in v2 lowering"
+diagnostic and the program fails loudly (exit 1) instead of running. This is a
+missing feature, not a silent miscompile, and it also affects function literals
+(`fn (params): R { ... }`), which lower to a synthesized local function whose
+address is taken. Fixing it needs the VM to emit a `LoadFnRef` for a
+function-valued `HirVar` and to route indirect calls through `CallFnRef`.
+
+### Shift counts at or above the operand width diverge across engines
+
+`x << s` / `x >> s` with `s >= bitwidth(x)` is undefined behaviour in LLVM IR
+(the shift yields a poison value), and the C++ HIR interpreter
+(`src/interp/hir-interpreter.cpp`) shifts the raw int64 without masking, so all
+three engines pick their own answer. Native (x86) lowers the shift to a machine
+`shl`/`shr`, which masks the count by the register width and produced `i32`
+`1 << 40 == 256` and `i8 1 << 10 == 4`; the v2 VM masks the count by 63
+(`right & 63`) regardless of the operand's declared width and then wraps, so
+`i32 1 << 40 == 0` and `i32 256 >> 40 == 0`. For counts below the width all
+three agree. There is no spec'd behaviour to match, so this was left as a
+documented divergence rather than pinned to one engine's UB.
+
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return
 
 `fn make(n: i32): dyn Speak { return Cat { n: n }; }` returns a fat pointer
