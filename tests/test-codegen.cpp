@@ -27,6 +27,31 @@
 
 using namespace zith;
 
+namespace {
+
+// Collects the error diagnostics from a finished session, printing each one with
+// the given tag so the two codegen test helpers share one implementation.
+struct DiagnosticSummary {
+    size_t errorCount = 0;
+    std::vector<std::string> messages;
+};
+
+DiagnosticSummary collectErrors(const session::CompilationSession &session, const char *tag) {
+    DiagnosticSummary summary;
+    for (const auto &d : session.diags().all()) {
+        if (d.severity != diagnostics::Severity::Error)
+            continue;
+        summary.errorCount++;
+        summary.messages.push_back(d.message);
+        std::printf("    [%s] Code: %u, Message: %s\n", tag, d.code, d.message.c_str());
+        for (const auto &suggestion : d.suggestions)
+            std::printf("    [%sDetail] %s\n", tag, suggestion.c_str());
+    }
+    return summary;
+}
+
+} // namespace
+
 struct CodegenTest {
     memory::Arena arena;
     Options opts;
@@ -55,19 +80,10 @@ struct CodegenTest {
         session.setAlwaysEmitObject(true);
         session.setContent(std::string(input));
 
-        bool ok     = session.run();
-        const bool runOk = ok;
-        size_t errs = 0;
-        std::vector<std::string> messages;
-        for (const auto &d : session.diags().all()) {
-            if (d.severity == diagnostics::Severity::Error) {
-                errs++;
-                messages.push_back(d.message);
-                std::printf("    [Diag] Code: %u, Message: %s\n", d.code, d.message.c_str());
-                for (const auto &suggestion : d.suggestions)
-                    std::printf("    [DiagDetail] %s\n", suggestion.c_str());
-            }
-        }
+        bool ok           = session.run();
+        const bool runOk  = ok;
+        auto diags        = collectErrors(session, "Diag");
+        const size_t errs = diags.errorCount;
 
         if (!runOk)
             std::printf("    [CodegenTest] compilation pipeline failed\n");
@@ -83,7 +99,7 @@ struct CodegenTest {
         if (!ok && !output.empty())
             std::printf("    [CodegenTestOutput]\n%s", output.c_str());
         return {ok && errs == 0, errs, session.childExitCode(), std::move(output),
-                std::move(messages)};
+                std::move(diags.messages)};
     }
 };
 
@@ -135,19 +151,9 @@ struct ModernFileCodegenTest {
         session.setBuffered(true);
         session.setAlwaysEmitObject(true);
 
-        bool ok     = session.run();
-        size_t errs = 0;
-        std::vector<std::string> messages;
-        for (const auto &d : session.diags().all()) {
-            if (d.severity == diagnostics::Severity::Error) {
-                errs++;
-                messages.push_back(d.message);
-                std::printf("    [ModernCodegenDiag] Code: %u, Message: %s\n", d.code,
-                            d.message.c_str());
-                for (const auto &suggestion : d.suggestions)
-                    std::printf("    [ModernCodegenDiagDetail] %s\n", suggestion.c_str());
-            }
-        }
+        bool ok           = session.run();
+        auto diags        = collectErrors(session, "ModernCodegenDiag");
+        const size_t errs = diags.errorCount;
 
         if (ok && errs == 0)
             ok = session.linkAndExec();
@@ -160,7 +166,7 @@ struct ModernFileCodegenTest {
                 session.cacheMetrics().hits,
                 session.childExitCode(),
                 std::move(output),
-                std::move(messages)};
+                std::move(diags.messages)};
     }
 };
 

@@ -77,6 +77,16 @@ struct CliCapture {
         return std::to_string(result.exitCode) + "\n" +
                (stream == "stdout" ? result.stdoutText : result.stderrText);
     }
+
+    // Writes a `main.zithm` under this capture's temp root and returns its path,
+    // so each subprocess test does not repeat the create/write dance.
+    std::filesystem::path writeSource(const std::string &text) const {
+        std::filesystem::create_directories(root);
+        const auto path = root / "main.zithm";
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        output << text;
+        return path;
+    }
 };
 
 // ── Options parsing validation ────────────────────────────────────
@@ -276,12 +286,7 @@ static void test_virtual_machine_flag_parse_and_stage() {
 static void test_run_emit_vir_still_executes_program() {
 #ifdef ZITHC_BINARY
     CliCapture capture;
-    std::filesystem::create_directories(capture.root);
-    const auto source = capture.root / "main.zithm";
-    {
-        std::ofstream output(source, std::ios::binary | std::ios::trunc);
-        output << "fn main(): i32 { return 7; }\n";
-    }
+    const auto source = capture.writeSource("fn main(): i32 { return 7; }\n");
 
 #ifdef ZITH_HAS_VM
     const auto result = capture.run("run --emit-vir --no-cache \"" + source.string() + "\"");
@@ -304,12 +309,7 @@ static void test_run_emit_vir_still_executes_program() {
 static void test_run_virtual_machine_executes_program() {
 #ifdef ZITHC_BINARY
     CliCapture capture;
-    std::filesystem::create_directories(capture.root);
-    const auto source = capture.root / "main.zithm";
-    {
-        std::ofstream output(source, std::ios::binary | std::ios::trunc);
-        output << "fn main(): i32 { return 9; }\n";
-    }
+    const auto source = capture.writeSource("fn main(): i32 { return 9; }\n");
 
 #ifdef ZITH_HAS_VM
     // --no-cache keeps the run on the cold lowering path, matching the other
@@ -341,12 +341,7 @@ static void test_run_virtual_machine_executes_program() {
 static void test_build_emit_flags_do_not_link() {
 #ifdef ZITHC_BINARY
     CliCapture capture;
-    std::filesystem::create_directories(capture.root);
-    const auto source = capture.root / "main.zithm";
-    {
-        std::ofstream output(source, std::ios::binary | std::ios::trunc);
-        output << "fn main(): i32 { return 5; }\n";
-    }
+    const auto source = capture.writeSource("fn main(): i32 { return 5; }\n");
 
     // The frontend-only emit flags stop before an object exists, so `build`
     // must not try to link and fail on the missing object.
@@ -627,12 +622,7 @@ static void test_docs_parse_and_import_error_policy() {
 static void test_docs_stdout_file_and_index_outputs() {
 #ifdef ZITHC_BINARY
     CliCapture capture;
-    std::filesystem::create_directories(capture.root);
-    const auto source = capture.root / "main.zithm";
-    {
-        std::ofstream output(source, std::ios::binary | std::ios::trunc);
-        output << "pub fn documented(): i32 { return 7; }\n";
-    }
+    const auto source = capture.writeSource("pub fn documented(): i32 { return 7; }\n");
 
     const auto terminalResult = capture.run("docs \"" + source.string() + "\"");
     CHECK_EQ(terminalResult.exitCode, 0, "docs succeeds for a valid standalone source file");

@@ -918,9 +918,13 @@ auto externMemcpy(RunState &state, const ExternCall &args, std::int64_t &result)
     return true;
 }
 
-/// Byte-wise comparison used by the stdlib input parsers. The comparison stops
-/// at the first difference or at a NUL byte within `count` bytes.
-auto externStrncmp(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
+/// Byte-wise comparison of two buffers over `count` (arg2) bytes, returning a
+/// negative, zero, or positive value in `result`. Stops at the first difference
+/// and, when `stopAtNul` is set, at a NUL byte within the range (`strncmp`);
+/// otherwise it compares the whole range (`memcmp`). Returns false when a read
+/// fails.
+auto compareBytes(RunState &state, const ExternCall &args, bool stopAtNul, std::int64_t &result)
+    -> bool {
     const std::size_t lhsOffset = static_cast<std::size_t>(args.arg0);
     const std::size_t rhsOffset = static_cast<std::size_t>(args.arg1);
     const std::size_t count     = static_cast<std::size_t>(args.arg2);
@@ -935,11 +939,17 @@ auto externStrncmp(RunState &state, const ExternCall &args, std::int64_t &result
             result = lhs < rhs ? -1 : 1;
             return true;
         }
-        if (lhs == 0)
+        if (stopAtNul && lhs == 0)
             break;
     }
     result = 0;
     return true;
+}
+
+/// Byte-wise comparison used by the stdlib input parsers. The comparison stops
+/// at the first difference or at a NUL byte within `count` bytes.
+auto externStrncmp(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
+    return compareBytes(state, args, /*stopAtNul=*/true, result);
 }
 
 /// Copy the NUL-terminated string at `src` (arg1) into `dst` (arg0), including
@@ -978,23 +988,7 @@ auto externStrcmp(RunState &state, const ExternCall &args, std::int64_t &result)
 /// Byte-wise comparison of two buffers over `count` (arg2) bytes. Unlike
 /// `strncmp` this never stops at a NUL byte, matching `memcmp`.
 auto externMemcmp(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
-    const std::size_t lhsOffset = static_cast<std::size_t>(args.arg0);
-    const std::size_t rhsOffset = static_cast<std::size_t>(args.arg1);
-    const std::size_t count     = static_cast<std::size_t>(args.arg2);
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto left  = state.memory->read(lhsOffset + i, 1);
-        const auto right = state.memory->read(rhsOffset + i, 1);
-        if (left.size() != 1 || right.size() != 1)
-            return false;
-        const auto lhs = static_cast<unsigned char>(left[0]);
-        const auto rhs = static_cast<unsigned char>(right[0]);
-        if (lhs != rhs) {
-            result = lhs < rhs ? -1 : 1;
-            return true;
-        }
-    }
-    result = 0;
-    return true;
+    return compareBytes(state, args, /*stopAtNul=*/false, result);
 }
 
 /// Without a reader, `getchar` reports EOF. Host callbacks may instead deliver

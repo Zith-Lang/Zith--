@@ -4,6 +4,25 @@
 
 namespace zith::cli::commands {
 
+namespace {
+
+// Shell completion vocabulary shared by the bash and zsh scripts. Kept here so
+// the two scripts cannot drift apart. The fish script spells each entry on its
+// own `complete` line and therefore does not use these.
+constexpr const char *kShellCommands =
+    "build run execute check fmt create deps test docs repl clean completion info";
+constexpr const char *kShellOptions =
+    "-h --help --version -m --mode -o --output -I --include --c-source-dir -L -l -D -A --assets "
+    "--check -i --in-place --emit --target --sysroot --runner --c-driver --no-system-includes "
+    "--no-cache --filter --emit-tokens --emit-cst --emit-ast --emit-hir --emit-vir --emit-ir "
+    "--emit-asm --emit-all --interface --spec --index --error --force --out --interpreted "
+    "--virtual-machine --sandbox --sandbox-max-instructions --sandbox-max-output "
+    "--sandbox-timeout-ms --opt-level --debug-level -s --strict --lto --strip-debug -c --color -v "
+    "--verbose --debug-sema";
+constexpr const char *kDepsSubcommands = "list add remove resolve publish unpublish update";
+
+} // namespace
+
 int completion(const Options &opts) {
     const std::string &shell = opts.subcommandStr;
 
@@ -22,9 +41,9 @@ _zithc() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    cmds="build run execute check fmt create deps test docs repl clean completion info"
+    cmds="%s"
 
-    opts="-h --help --version -m --mode -o --output -I --include --c-source-dir -L -l -D -A --assets --check -i --in-place --emit --target --sysroot --runner --c-driver --no-system-includes --no-cache --filter --emit-tokens --emit-cst --emit-ast --emit-hir --emit-vir --emit-ir --emit-asm --emit-all --interface --spec --index --error --force --out --interpreted --virtual-machine --sandbox --sandbox-max-instructions --sandbox-max-output --sandbox-timeout-ms --opt-level --debug-level -s --strict --lto --strip-debug -c --color -v --verbose --debug-sema"
+    opts="%s"
 
     # Specific option completions
     case "$prev" in
@@ -67,7 +86,7 @@ _zithc() {
         if [[ -z "$cmd_found" ]]; then
             COMPREPLY=( $(compgen -W "$cmds" -- "$cur") )
         elif [[ "$cmd_found" == "deps" ]]; then
-            COMPREPLY=( $(compgen -W "list add remove resolve publish unpublish update" -- "$cur") )
+            COMPREPLY=( $(compgen -W "%s" -- "$cur") )
         else
             # We are inside a command, e.g. "zithc build <file>".
             # Provide file/directory completion
@@ -81,7 +100,8 @@ _zithc() {
 }
 
 complete -F _zithc zithc
-)###");
+)###",
+                    kShellCommands, kShellOptions, kDepsSubcommands);
         return 0;
     } else if (shell == "zsh") {
         std::printf(R"###(# zsh completion for zithc
@@ -95,9 +115,9 @@ _zithc() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    cmds="build run execute check fmt create deps test docs repl clean completion info"
+    cmds="%s"
 
-    opts="-h --help --version -m --mode -o --output -I --include --c-source-dir -L -l -D -A --assets --check -i --in-place --emit --target --sysroot --runner --c-driver --no-system-includes --no-cache --filter --emit-tokens --emit-cst --emit-ast --emit-hir --emit-vir --emit-ir --emit-asm --emit-all --interface --spec --index --error --force --out --interpreted --virtual-machine --sandbox --sandbox-max-instructions --sandbox-max-output --sandbox-timeout-ms --opt-level --debug-level -s --strict --lto --strip-debug -c --color -v --verbose --debug-sema"
+    opts="%s"
 
     case "$prev" in
         -m|--mode)
@@ -133,7 +153,7 @@ _zithc() {
         if [[ -z "$cmd_found" ]]; then
             COMPREPLY=( $(compgen -W "$cmds" -- "$cur") )
         elif [[ "$cmd_found" == "deps" ]]; then
-            COMPREPLY=( $(compgen -W "list add remove resolve publish unpublish update" -- "$cur") )
+            COMPREPLY=( $(compgen -W "%s" -- "$cur") )
         else
             COMPREPLY=( $(compgen -f -- "$cur") )
         fi
@@ -141,7 +161,8 @@ _zithc() {
 }
 
 complete -F _zithc zithc
-)###");
+)###",
+                    kShellCommands, kShellOptions, kDepsSubcommands);
         return 0;
     } else if (shell == "fish") {
         std::printf(R"###(# fish completion for zithc

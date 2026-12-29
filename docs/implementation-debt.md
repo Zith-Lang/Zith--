@@ -1,6 +1,6 @@
 # Zith Implementation Debt
 
-> Last updated: 2026-11-11.
+> Last updated: 2026-12-29.
 
 Documento de gestão da dívida de implementação. Distingue propositadamente:
 
@@ -502,6 +502,26 @@ reportar erro explícito e o `test-vm-v2` a saltar.
   `-Wformat=2 -Werror` (compila limpo), é falso positivo.
 
 ---
+
+## Duplicação removida na limpeza de 2026-12-29
+
+Limpezas seguras de duplicação assinaladas pela sonda jscpd (read-only), todas
+sem alteração de comportamento. Verificação: `test-codegen` 796/0,
+`test-cli-commands` 279/0, `test-vm-v2` 356/0, e a saída de
+`zithc completion {bash,zsh,fish}` comparada byte a byte antes e depois.
+
+- `src/vm/vm-v2.cpp`: o laço byte-a-byte partilhado por `strncmp` e `memcmp`
+  foi extraído para `compareBytes(state, args, stopAtNul, result)`. Os dois
+  handlers passaram a ser wrappers de uma linha.
+- `src/cli/cmd/completion.cpp`: as listas de vocabulário (comandos, opções e
+  subcomandos de `deps`) foram içadas para constantes de ficheiro, usadas pelos
+  scripts bash e zsh através de `%s`. A sintaxe própria de cada shell ficou
+  intacta (ver “Não-dívidas”).
+- `tests/test-cli-commands.cpp`: o par create-directories/write de `main.zithm`
+  passou a `CliCapture::writeSource`, usado em 4 testes.
+- `tests/test-codegen.cpp`: a recolha de diagnósticos de erro foi extraída para
+  `collectErrors(session, tag)`, partilhada pelos helpers `CodegenTest` e
+  `ModernFileCodegenTest`.
 
 ## Próximos passos para rever
 
