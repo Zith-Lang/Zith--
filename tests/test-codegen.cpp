@@ -2806,6 +2806,38 @@ static void test_numeric_cast_codegen() {
     CHECK(r.output.find("fptosi") != std::string::npos, "f64 -> i32 emits fptosi");
 }
 
+// `char` and `enum` are integer-shaped but are distinct type kinds. The
+// int<->float cast branches used to test only `Int`, so `c as f64` and
+// `e as f64` fell through unconverted and stored an i8/iN into a double slot
+// (and `f64 as char` stored a double into an i8 slot). Both are silent
+// miscompiles: the value is reinterpreted rather than converted.
+static void test_char_and_enum_float_cast_runtime() {
+    ModernFileCodegenTest t;
+    t.opts.flags.emitIr(true);
+    t.write("main.zithm", "enum E { A = 3, B = 5 }\n"
+                         "fn main(): i32 {\n"
+                         "    var c: char = 'A';\n"
+                         "    var cf: f64 = c as f64;\n"
+                         "    if (cf != 65.0) { return 1; }\n"
+                         "    var e: E = E.B;\n"
+                         "    var ef: f64 = e as f64;\n"
+                         "    if (ef != 5.0) { return 2; }\n"
+                         "    var fv: f64 = 66.9;\n"
+                         "    var down: char = fv as char;\n"
+                         "    if (down != 'B') { return 3; }\n"
+                         "    return 0;\n"
+                         "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "char/enum float casts use the modern codegen pipeline");
+    CHECK(r.ok, "char and enum float casts compile, link, and run");
+    CHECK_EQ(r.errorCount, 0u, "the char/enum float cast module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 0, "char and enum convert to and from f64 instead of being reinterpreted");
+    CHECK(r.output.find("sitofp") != std::string::npos, "char/enum -> f64 emits sitofp");
+    CHECK(r.output.find("fptoui") != std::string::npos,
+          "f64 -> char emits fptoui (char is unsigned)");
+}
+
 static void test_narrowing_numeric_cast_literal_diagnostics() {
     ModernFileCodegenTest t;
 
@@ -6335,6 +6367,8 @@ static void test_codegen() {
     test_float_literal_suffix_and_exponent();
     printf("Running test_numeric_cast_codegen\n");
     test_numeric_cast_codegen();
+    printf("Running test_char_and_enum_float_cast_runtime\n");
+    test_char_and_enum_float_cast_runtime();
     printf("Running test_narrowing_numeric_cast_literal_diagnostics\n");
     test_narrowing_numeric_cast_literal_diagnostics();
     printf("Running test_narrowing_numeric_cast_const_diagnostics\n");

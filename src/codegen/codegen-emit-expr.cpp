@@ -347,11 +347,16 @@ llvm::Value *CodeGenEmit::emitExpr(hir::HirExprId id, const hir::HirModule &mod)
                     return to_bits < from_bits ? builder_.CreateFPTrunc(value, to_type)
                                                : builder_.CreateFPExt(value, to_type);
                 }
-                if (from_kind == types::TypeKind::Int && to_kind == types::TypeKind::Float) {
+                // `from_int`/`to_int` cover Char and Enum as well as Int, so a
+                // `char as f64` or `enum as f64` (and the reverse `f64 as char`)
+                // is converted rather than silently reusing the raw integer
+                // bit pattern. Restricting these to `Int` stored an i8/iN into a
+                // float slot and left the value unconverted.
+                if (from_int && to_kind == types::TypeKind::Float) {
                     return from_signed ? builder_.CreateSIToFP(value, to_type)
                                        : builder_.CreateUIToFP(value, to_type);
                 }
-                if (from_kind == types::TypeKind::Float && to_kind == types::TypeKind::Int) {
+                if (from_kind == types::TypeKind::Float && to_int) {
                     return to_signed ? builder_.CreateFPToSI(value, to_type)
                                      : builder_.CreateFPToUI(value, to_type);
                 }

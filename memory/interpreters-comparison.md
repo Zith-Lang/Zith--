@@ -308,6 +308,23 @@ lowers to a non-`Ptr` kind) now calls `lowerExpr(base_id)` so the concrete value
 is passed. The pointer/optional/arrow paths are unchanged. Regression:
 `test_direct_by_value_receiver_call_runtime`.
 
+### Q. `char`/`enum` <-> float casts fell through unconverted (silent miscompile)
+
+`var f: f64 = c as f64` for a `char` (and the same for an `enum`), and the
+reverse `var c: char = f as char`, dropped the conversion entirely. In
+`CodeGenEmit`'s `HirCast` branch (`src/codegen/codegen-emit-expr.cpp`) the
+int<->float arms tested `from_kind == TypeKind::Int` / `to_kind ==
+TypeKind::Int`, which excludes `Char` and `Enum` even though the int<->int arm
+already treated all three as integers. A `char as f64` therefore reached the
+fall-through `return value` and the emitted IR stored an `i8` into a `double`
+slot (`store i8 %3, ptr %1` with `%1 = alloca double`), reinterpreting the bit
+pattern instead of converting it; `f64 as char` stored a `double` into an `i8`
+slot. The VM v2 path computed both correctly, so native and VM disagreed. Fix:
+the two float arms now key on the existing `from_int`/`to_int` predicates
+(`Int | Char | Enum`), so `char`/`enum` participate in `sitofp`/`uitofp` and
+`fptosi`/`fptoui`. `char` is unsigned, so `f64 as char` emits `fptoui`.
+Regression: `test_char_and_enum_float_cast_runtime`.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return
