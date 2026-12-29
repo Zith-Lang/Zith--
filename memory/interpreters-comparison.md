@@ -502,6 +502,23 @@ zero-extended. Sema still rejects magnitudes at or above `2^64` (`E0004`), so
 the truncation only ever realises an accepted bit pattern. Regression:
 `test_128_bit_literal_sign_extension_runtime` in `tests/test-codegen.cpp`.
 
+### AB. Scalar `as` cast into a tagged union dropped the member tag (silent wrong answer)
+
+A non-union member cast into a tagged union (`let u: U = x as U`, where `x` is
+one of `U`'s members) lowered in `HirLowerModern::lowerCast`
+(`src/sema/hir-lower-expr-value.cpp`) to a `HirUnionCast` that never recorded
+its member index. The `U{x}` constructor path in `lowerStructLiteral`
+(`src/sema/hir-lower-expr-agg.cpp`) sets `cast.member_index` via
+`taggedMemberIndex`, but the `as` path left it at the `~0U` default. Codegen
+then wrote tag `0` (coincidentally member 0) and the VM wrote `~0U`, which
+matches no member, so `u is <member>` disagreed: `let x: bool = true; let u: U
+= x as U; if (u is bool)` was true natively and false in the VM (and the
+reverse for a member at index 0, which native reported as member 0 regardless
+of the real source member). Fix: set `cast.member_index = taggedMemberIndex(type,
+from)` when the target is a union and the source is not, mirroring the
+constructor path. Regressions: `test_tagged_union_member_cast_sets_tag_runtime`
+in `tests/test-codegen.cpp` (index 2 member and index 1 member).
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return

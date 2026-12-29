@@ -1374,6 +1374,44 @@ static void test_tagged_union_pointer_is_type_runtime() {
           "the narrowed tagged value is passed to printf");
 }
 
+static void test_tagged_union_member_cast_sets_tag_runtime() {
+    // Regression: a scalar member cast into a tagged union (`x as U`) lowered
+    // to a `HirUnionCast` that never recorded its member index. Codegen then
+    // left the tag at member 0 and the VM stored `~0U` (matching no member),
+    // so `u is <member>` disagreed between the native and VM backends. The
+    // `U{x}` constructor path set the index correctly, which is why only the
+    // `as` form was affected.
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "union U { i32, f64, bool }\n"
+                         "fn main(): i32 {\n"
+                         "    let x: bool = true;\n"
+                         "    let u: U = x as U;\n"
+                         "    if (u is bool) { return 0; }\n"
+                         "    if (u is i32) { return 10; }\n"
+                         "    if (u is f64) { return 11; }\n"
+                         "    return 1;\n"
+                         "}\n");
+
+    auto r = t.run();
+    CHECK(r.ok, "a scalar `as` cast into a tagged union compiles and runs");
+    CHECK_EQ(r.exitCode, 0, "the member cast records the member tag it was built from");
+
+    // A middle member (index 1) must not be tagged as member 0.
+    t.write("mid.zithm", "union U { i32, f64, bool }\n"
+                        "fn main(): i32 {\n"
+                        "    let x: f64 = 2.5;\n"
+                        "    let u: U = x as U;\n"
+                        "    if (u is i32) { return 10; }\n"
+                        "    if not (u is f64) { return 1; }\n"
+                        "    let got: f64 = raw u as f64;\n"
+                        "    if (got == 2.5) { return 0; }\n"
+                        "    return 2;\n"
+                        "}\n");
+    auto mid = t.run("mid.zithm");
+    CHECK(mid.ok, "a non-first member cast into a tagged union compiles and runs");
+    CHECK_EQ(mid.exitCode, 0, "the middle member keeps its own tag and value");
+}
+
 static void test_qualified_receiver_mutation_runtime() {
     ModernFileCodegenTest t;
     t.write("main.zithm", "struct Sample {\n"
@@ -6409,6 +6447,7 @@ static void test_codegen() {
     test_when_pattern_alternatives_runtime();
     test_when_default_must_be_last();
     test_tagged_union_pointer_is_type_runtime();
+    test_tagged_union_member_cast_sets_tag_runtime();
     test_qualified_receiver_mutation_runtime();
     test_free_borrow_parameter_runtime();
     test_borrow_slice_parameter_index_runtime();

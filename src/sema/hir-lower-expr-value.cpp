@@ -1006,9 +1006,17 @@ hir::HirExprId HirLowerModern::lowerCast(const frontend::Expression &expr,
     if (types_.kindOf(from) == types::TypeKind::Union ||
         types_.kindOf(type) == types::TypeKind::Union) {
         hir::HirUnionCast cast;
-        cast.value  = value;
-        cast.from   = from;
-        cast.to     = type;
+        cast.value = value;
+        cast.from  = from;
+        cast.to    = type;
+        // A non-union member cast into a tagged union (`x as U`) must record
+        // the member index so the tag is written. Without it codegen defaulted
+        // the tag to member 0 and the VM stored `~0U` (matching no member), so
+        // `u is <member>` disagreed between the two backends. The `U{x}`
+        // constructor sets this in `lowerStructLiteral`; mirror it here.
+        if (types_.kindOf(type) == types::TypeKind::Union &&
+            types_.kindOf(from) != types::TypeKind::Union)
+            cast.member_index = taggedMemberIndex(type, from);
         cast.safety = hir::HirSafetyMode::Intrinsic;
         return addExpr(std::move(cast));
     }
