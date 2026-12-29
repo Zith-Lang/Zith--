@@ -34,6 +34,15 @@ llvm::Value *CodeGenEmit::emitExpr(hir::HirExprId id, const hir::HirModule &mod)
                         : nullptr;
                 if (!global)
                     return nullptr;
+                // A constant-initializer context has no insertion point to
+                // load at, and a load is not an `llvm::Constant`. A `const` is
+                // immutable, so a reference to another top-level `const`
+                // resolves to that global's own constant initializer.
+                if (constantContext_) {
+                    if (auto *init = global->getInitializer())
+                        return init;
+                    return nullptr;
+                }
                 return builder_.CreateLoad(typeGen_.lower(load.type), global);
             },
             [&](const hir::HirExternalGlobalAddr &address) -> llvm::Value * {

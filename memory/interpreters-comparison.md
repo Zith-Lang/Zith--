@@ -231,6 +231,27 @@ enum-discriminant diagnostics are skipped so nothing is double-reported.
 Regressions: `test_integer_literal_out_of_range_is_rejected`,
 `test_integer_literal_boundaries_and_bit_patterns`.
 
+### L. A `const` initialized from another `const` crashed codegen (null IRBuilder)
+
+`const B: i32 = A;` (also a chain `const C = B`, a struct/array literal field
+such as `const P0: P = P { x: A }`, and `const F2: bool = F`) segfaulted the
+compiler. `emitConstGlobals` (`src/codegen/codegen.cpp`) builds each global's
+initializer with an `llvm::IRBuilder` that has **no insertion point**, and the
+`HirGlobalConstLoad` branch of `emitExpr` (`codegen-emit-expr.cpp`) emitted
+`builder_.CreateLoad(...)`, which dereferences the null block via
+`getDataLayout()`. A load is also not an `llvm::Constant`, so it could never be
+an initializer anyway. Only a *direct* reference crashed; forms that hit a
+different emitter (cast, `@sizeOf`, enum value) were already rejected earlier by
+the "const initializer must be a constant expression" check.
+
+Fix: `CodeGenEmit::setConstantContext(true)` is set for the const-initializer
+pass; the `HirGlobalConstLoad` branch then returns the referenced global's own
+`getInitializer()` (a `const` is immutable) instead of loading. References that
+appear *before* the referenced const's declaration (`const B = A; const A = 3;`)
+still diagnose cleanly (`E5001 const initializer ... is not a constant
+expression`) rather than crash, since the referenced global has no initializer
+yet. Regression: `test_const_global_referencing_another_const`.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return

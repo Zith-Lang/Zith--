@@ -51,6 +51,13 @@ public:
     void setModule(llvm::Module *module) {
         module_ = module;
     }
+    /// Emit in constant-initializer context: a reference to another top-level
+    /// `const` resolves to that global's constant initializer instead of a
+    /// runtime load. `emitConstGlobals` has no insertion point, and a load is
+    /// not an `llvm::Constant`, so a load would crash or be rejected there.
+    void setConstantContext(bool constant) {
+        constantContext_ = constant;
+    }
 
     llvm::Value *emitExpr(hir::HirExprId id, const hir::HirModule &mod);
     llvm::Value *emitBody(const hir::HirFunction &fn, const hir::HirModule &mod);
@@ -105,6 +112,7 @@ private:
     const std::vector<llvm::BasicBlock *> *blocks_ = nullptr;
     llvm::BasicBlock *entryBlock_                  = nullptr;
     llvm::Module *module_                          = nullptr;
+    bool constantContext_                          = false;
 };
 
 } // namespace zith::codegen

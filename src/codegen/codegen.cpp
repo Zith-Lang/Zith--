@@ -407,6 +407,7 @@ void CodeGen::emitConstGlobals(hir::HirModule &hirModule) {
         llvm::IRBuilder<> builder(module_->getContext());
         CodeGenEmit emit(builder, typeGen, interner_, types_);
         emit.setModule(module_.get());
+        emit.setConstantContext(true);
         auto *initializer =
             llvm::dyn_cast_or_null<llvm::Constant>(emit.emitExpr(global.init, hirModule));
         if (initializer == nullptr) {

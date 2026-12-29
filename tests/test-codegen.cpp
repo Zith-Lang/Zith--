@@ -3431,6 +3431,33 @@ static void test_const_global_runtime() {
     CHECK_EQ(r.exitCode, 3, "Reading a const global returns its stored value");
 }
 
+// A top-level `const` initialized from another `const` (directly, through a
+// struct/array literal, or a chain) used to crash codegen: `emitConstGlobals`
+// runs with an `IRBuilder` that has no insertion point, so the
+// `HirGlobalConstLoad` branch's `CreateLoad` dereferenced a null block, and a
+// load is not an `llvm::Constant` anyway. The reference must resolve to the
+// referenced global's constant initializer in that context.
+static void test_const_global_referencing_another_const() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "const A: i32 = 3;\n"
+                          "const B: i32 = A;\n"
+                          "const C: i32 = B;\n"
+                          "struct P { x: i32, y: i32 }\n"
+                          "const P0: P = P { x: A, y: B };\n"
+                          "const FLAG: bool = true;\n"
+                          "const FLAG2: bool = FLAG;\n"
+                          "fn main(): i32 {\n"
+                          "    if (not FLAG2) { return 90; }\n"
+                          "    return C + P0.x + P0.y;\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "const-from-const uses the modern codegen pipeline");
+    CHECK(r.ok, "a const initialized from another const compiles and runs");
+    CHECK_EQ(r.errorCount, 0u, "the const-from-const module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 9, "each const reference resolves to the referenced const's value");
+}
+
 static void test_const_global_array_of_string_pointers() {
     ModernFileCodegenTest t;
     t.write("main.zithm", "const keywords: [4]*char = [\n"
@@ -6200,6 +6227,8 @@ static void test_codegen() {
     test_modern_file_pipeline_executes_program();
     printf("Running test_const_global_runtime\n");
     test_const_global_runtime();
+    printf("Running test_const_global_referencing_another_const\n");
+    test_const_global_referencing_another_const();
     test_const_global_array_of_string_pointers();
     printf("Running test_const_global_array_of_states\n");
     test_const_global_array_of_states();
