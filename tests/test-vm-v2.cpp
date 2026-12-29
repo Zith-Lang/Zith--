@@ -1196,6 +1196,57 @@ void test_vm_v2_ffi_strcpy_strcat_strcmp_memcmp() {
     }
 }
 
+void test_vm_v2_ffi_comparisons_return_byte_difference() {
+    // C's strcmp/strncmp/memcmp return the byte difference of the first
+    // differing bytes, not a sign-only -1/1. Native lowers these to libc, so a
+    // VM that returns -1/1 diverges from native whenever a caller reads the
+    // magnitude (a very common idiom in hand-written C). "a" vs "c" must be
+    // 97 - 99 = -2, and "z" vs "a" must be 122 - 97 = 25.
+    const auto runCompare = [](std::string_view name, std::string_view lhs, std::string_view rhs,
+                               bool withCount) {
+        memory::Arena arena;
+        vm::Module module(arena);
+        module.strings.push(lhs);
+        module.strings.push(rhs);
+        module.externs.push(name);
+
+        auto &main      = module.functions.emplace(arena);
+        main.name       = "main";
+        main.paramCount = 0;
+        main.returnType = vm::ValueType::I32;
+        main.regCount   = 4;
+        main.body.push(vm::Instr::withImm(vm::Op::LoadString, 0, 0));
+        main.body.push(vm::Instr::withImm(vm::Op::LoadString, 1, 1));
+        if (withCount) {
+            main.body.push(vm::Instr::withImm(vm::Op::LoadConstI32, 2, 3));
+            main.body.push(vm::Instr::callExtern(vm::Op::CallExtern, 3, 0, 1, 0, 2));
+        } else {
+            main.body.push(vm::Instr::callExtern(vm::Op::CallExtern, 3, 0, 1, 0));
+        }
+        main.body.push(vm::Instr{vm::Op::Ret, 3, 0, 0, 0});
+
+        vm::Vm vm;
+        const auto result = vm.runMain(module);
+        return result;
+    };
+
+    const auto strcmp_neg = runCompare("strcmp", "a", "c", /*withCount=*/false);
+    CHECK(strcmp_neg.status == vm::RunStatus::Ok, "strcmp magnitude call succeeds");
+    CHECK_EQ(strcmp_neg.exitCode, -2, "strcmp returns the byte difference (97 - 99 = -2)");
+
+    const auto strcmp_pos = runCompare("strcmp", "z", "a", /*withCount=*/false);
+    CHECK(strcmp_pos.status == vm::RunStatus::Ok, "strcmp positive-magnitude call succeeds");
+    CHECK_EQ(strcmp_pos.exitCode, 25, "strcmp returns the byte difference (122 - 97 = 25)");
+
+    const auto strncmp_neg = runCompare("strncmp", "a", "c", /*withCount=*/true);
+    CHECK(strncmp_neg.status == vm::RunStatus::Ok, "strncmp magnitude call succeeds");
+    CHECK_EQ(strncmp_neg.exitCode, -2, "strncmp returns the byte difference (97 - 99 = -2)");
+
+    const auto memcmp_neg = runCompare("memcmp", "a", "c", /*withCount=*/true);
+    CHECK(memcmp_neg.status == vm::RunStatus::Ok, "memcmp magnitude call succeeds");
+    CHECK_EQ(memcmp_neg.exitCode, -2, "memcmp returns the byte difference (97 - 99 = -2)");
+}
+
 void test_vm_v2_ffi_unsupported_extern_names() {
     memory::Arena arena;
     vm::Module module(arena);
@@ -3195,6 +3246,7 @@ void test_vm_v2() {
     test_vm_v2_ffi_getchar_reports_eof();
     test_vm_v2_byte_io_callbacks();
     test_vm_v2_ffi_strcpy_strcat_strcmp_memcmp();
+    test_vm_v2_ffi_comparisons_return_byte_difference();
     test_vm_v2_ffi_unsupported_extern_names();
 #ifdef ZITH_ENABLE_C_INTEROP
     test_vm_v2_external_global_fallback();

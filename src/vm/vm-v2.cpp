@@ -967,7 +967,11 @@ auto compareBytes(RunState &state, const ExternCall &args, bool stopAtNul, std::
         const auto lhs = static_cast<unsigned char>(left[0]);
         const auto rhs = static_cast<unsigned char>(right[0]);
         if (lhs != rhs) {
-            result = lhs < rhs ? -1 : 1;
+            // C's `strncmp`/`memcmp` return the byte difference
+            // `(unsigned char)a - (unsigned char)b`, not a sign-only -1/1, so
+            // callers that read the magnitude (common in hand-written C code)
+            // must see the same value as native. A sign-only result diverged.
+            result = static_cast<std::int64_t>(lhs) - static_cast<std::int64_t>(rhs);
             return true;
         }
         if (stopAtNul && lhs == 0)
@@ -1007,12 +1011,31 @@ auto externStrcat(RunState &state, const ExternCall &args, std::int64_t &result)
 }
 
 /// Lexicographic comparison of two NUL-terminated strings, returning a
-/// negative, zero, or positive value. Used by `soon/string` equality helpers.
+/// negative, zero, or positive value. C's `strcmp` returns the difference of
+/// the first differing bytes (`(unsigned char)a - (unsigned char)b`, or the
+/// final NUL comparison for a prefix), so the magnitude matches native libc.
+/// Used by `soon/string` equality helpers.
 auto externStrcmp(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
     const std::string_view lhs = state.memory->cstring(static_cast<std::size_t>(args.arg0));
     const std::string_view rhs = state.memory->cstring(static_cast<std::size_t>(args.arg1));
-    const int comparison       = lhs.compare(rhs);
-    result                     = comparison < 0 ? -1 : (comparison > 0 ? 1 : 0);
+    const std::size_t n        = std::min(lhs.size(), rhs.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto left  = static_cast<unsigned char>(lhs[i]);
+        const auto right = static_cast<unsigned char>(rhs[i]);
+        if (left != right) {
+            result = static_cast<std::int64_t>(left) - static_cast<std::int64_t>(right);
+            return true;
+        }
+    }
+    // Equal over the shared prefix: the shorter string ends first, so its NUL
+    // terminator is compared against the longer string's next byte, giving
+    // `0 - rhs[n]` or `lhs[n] - 0` exactly as glibc does.
+    if (lhs.size() < rhs.size())
+        result = -static_cast<std::int64_t>(static_cast<unsigned char>(rhs[n]));
+    else if (lhs.size() > rhs.size())
+        result = static_cast<std::int64_t>(static_cast<unsigned char>(lhs[n]));
+    else
+        result = 0;
     return true;
 }
 
