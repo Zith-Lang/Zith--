@@ -283,6 +283,17 @@ receiver (fat-pointer rebuild) and pointer/`value_is_address` cases are
 unchanged. Regressions: `test_dyn_trait_by_value_struct_receiver_dispatch_runtime`,
 `test_dyn_trait_by_value_char_and_enum_receiver_runtime`.
 
+### O. Scalar float `!=` used an ordered comparison, so `NaN != NaN` was false
+
+`NaN != NaN` is true under IEEE-754, and the aggregate path (`not(fcmp oeq)`)
+and the VM (`!(l <= r && l >= r)`) both agree. The scalar path in
+`CodeGenEmit::emitBinary` (`src/codegen/codegen-emit-expr.cpp`) used
+`builder_.CreateFCmpONE` for `Ne`, which is *ordered* and therefore false when
+either operand is NaN, so a bare `f32`/`f64` `a != a` returned false while a
+float nested in a struct returned true. Fix: `Ne` now emits `CreateFCmpUNE`
+(unordered-or-not-equal), matching the aggregate path and the VM. Regression:
+`test_float_nan_comparison_runtime`.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return

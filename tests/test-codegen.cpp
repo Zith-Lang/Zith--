@@ -433,6 +433,34 @@ static void test_structural_equality_runtime() {
     CHECK_EQ(r.exitCode, 0, "== / != compare every field, element and optional discriminant");
 }
 
+// `NaN != NaN` must be true (IEEE-754) and `NaN == NaN` false, for scalar
+// floats as well as for a float nested in an aggregate. The scalar path used
+// `fcmp one` ("ordered and not equal"), which is false when either operand is
+// NaN, so it disagreed with the aggregate path (`not(fcmp oeq)`) and the VM.
+static void test_float_nan_comparison_runtime() {
+    ModernFileCodegenTest t;
+    t.opts.flags.emitIr(true);
+    t.write("main.zithm", "struct P { x: f64 }\n"
+                          "fn main(): i32 {\n"
+                          "    let a: f64 = 0.0 / 0.0;\n"
+                          "    if (a == a) { return 1; }\n"
+                          "    if (not (a != a)) { return 2; }\n"
+                          "    let pa: P = P { x: 0.0 / 0.0 };\n"
+                          "    let pb: P = P { x: 0.0 / 0.0 };\n"
+                          "    if (pa == pb) { return 3; }\n"
+                          "    if (not (pa != pb)) { return 4; }\n"
+                          "    return 0;\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "float NaN comparisons use the modern codegen pipeline");
+    CHECK(r.ok, "scalar and aggregate NaN comparisons compile, link and run");
+    CHECK_EQ(r.errorCount, 0u, "the NaN comparison module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 0, "NaN is never equal and always unequal to itself");
+    CHECK(r.output.find("fcmp une") != std::string::npos,
+          "scalar float != lowers to an unordered comparison");
+}
+
 // Ordering operators lower to a single `icmp`/`fcmp`, which LLVM rejects for
 // aggregates. Sema must reject them before codegen aborts the process.
 static void test_aggregate_ordering_is_rejected() {
@@ -6187,6 +6215,8 @@ static void test_codegen() {
     test_optional_aggregate_narrowing_runtime();
     printf("Running test_structural_equality_runtime\n");
     test_structural_equality_runtime();
+    printf("Running test_float_nan_comparison_runtime\n");
+    test_float_nan_comparison_runtime();
     printf("Running test_aggregate_ordering_is_rejected\n");
     test_aggregate_ordering_is_rejected();
     printf("Running test_aggregate_arithmetic_is_rejected\n");

@@ -702,7 +702,10 @@ llvm::Value *CodeGenEmit::emitBinary(const hir::HirBinary &bin, const hir::HirMo
     case hir::HirBinaryOp::Eq:
         return isFloat ? builder_.CreateFCmpOEQ(lhs, rhs) : builder_.CreateICmpEQ(lhs, rhs);
     case hir::HirBinaryOp::Ne:
-        return isFloat ? builder_.CreateFCmpONE(lhs, rhs) : builder_.CreateICmpNE(lhs, rhs);
+        // Unordered-or-not-equal so `NaN != NaN` is true (IEEE-754), matching
+        // the aggregate path (`not(FCmpOEQ)`) and the VM. `FCmpONE` is
+        // ordered-only and returned false when either operand was NaN.
+        return isFloat ? builder_.CreateFCmpUNE(lhs, rhs) : builder_.CreateICmpNE(lhs, rhs);
     case hir::HirBinaryOp::Lt:
         if (isFloat)
             return builder_.CreateFCmpOLT(lhs, rhs);
