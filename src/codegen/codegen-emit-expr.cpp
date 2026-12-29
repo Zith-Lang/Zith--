@@ -929,8 +929,11 @@ llvm::Value *CodeGenEmit::emitMakeDyn(const hir::HirMakeDyn &make, const hir::Hi
     // Keep a stable address for the concrete aggregate. HIR uses memory slots
     // for normal locals already, but literals and call/load expressions may be
     // register values; spill them here so the data pointer outlives the call.
+    // The spill is a frame slot (one per make node, allocated in the entry
+    // block), not a per-iteration alloca: a `dyn` built inside a loop would
+    // otherwise walk the stack pointer down on every iteration.
     auto *source_type = typeGen_.lower(make.source_type);
-    auto *storage     = builder_.CreateAlloca(source_type ? source_type : value->getType());
+    auto *storage     = emitHoistedAlloca(source_type ? source_type : value->getType());
     builder_.CreateStore(value, storage);
     auto *data = builder_.CreateBitCast(storage, llvm::PointerType::get(builder_.getContext(), 0));
 
@@ -988,8 +991,9 @@ llvm::Value *CodeGenEmit::emitMakeOpaque(const hir::HirMakeOpaque &make,
     if (!value)
         return nullptr;
 
+    // Frame slot, not a per-iteration alloca (see emitMakeDyn).
     auto *source_type = typeGen_.lower(make.source_type);
-    auto *storage     = builder_.CreateAlloca(source_type ? source_type : value->getType());
+    auto *storage     = emitHoistedAlloca(source_type ? source_type : value->getType());
     builder_.CreateStore(value, storage);
     auto *data = builder_.CreateBitCast(storage, llvm::PointerType::get(builder_.getContext(), 0));
 

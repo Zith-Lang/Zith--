@@ -2988,6 +2988,43 @@ static void test_loop_local_binding_does_not_grow_stack() {
               "loop-local stack storage is hoisted out of the loop blocks");
 }
 
+// A `dyn` value built from a concrete temporary inside a loop body must not
+// allocate fresh stack storage on every iteration. The payload spill is a
+// frame slot, not a per-iteration alloca; otherwise a long loop walks the
+// stack pointer down until it faults. Regression for the point-of-use
+// CreateAlloca in emitMakeDyn/emitMakeOpaque.
+static void test_dyn_payload_spill_does_not_grow_stack() {
+    ModernFileCodegenTest t;
+    t.opts.flags.emitIr(true);
+    t.write("main.zithm", "interface Speak {\n"
+                         "    fn value(self): i32;\n"
+                         "}\n"
+                         "struct Cat {\n"
+                         "    n: i32,\n"
+                         "    fn value(self): i32 { self.n * 2 }\n"
+                         "}\n"
+                         "fn bump(d: dyn Speak): i32 { return d.value(); }\n"
+                         "fn main(): i32 {\n"
+                         "    var total: i32 = 0;\n"
+                         "    var i: i32 = 0;\n"
+                         "    for (i < 1000000) {\n"
+                         "        total = total + bump(Cat { n: 1 });\n"
+                         "        i = i + 1;\n"
+                         "    }\n"
+                         "    return total - 2000000;\n"
+                         "}\n");
+
+    const auto result = t.run();
+    CHECK(result.ok, "a dyn value built in a loop compiles and runs");
+    CHECK_EQ(result.exitCode, 0,
+             "a million-iteration dyn loop completes without walking the stack down");
+    const auto loop_block = result.output.find("bb1:");
+    CHECK(loop_block != std::string::npos, "the emitted function contains its loop block");
+    if (loop_block != std::string::npos)
+        CHECK(result.output.find("alloca", loop_block) == std::string::npos,
+              "the dyn payload spill is hoisted out of the loop blocks");
+}
+
 static void test_local_state_machine_executes() {
     ModernFileCodegenTest t;
     t.write("main.zithm", "fn machine(): i32 {\n"
@@ -6034,6 +6071,8 @@ static void test_codegen() {
     test_state_loop_does_not_grow_stack();
     printf("Running test_loop_local_binding_does_not_grow_stack\n");
     test_loop_local_binding_does_not_grow_stack();
+    printf("Running test_dyn_payload_spill_does_not_grow_stack\n");
+    test_dyn_payload_spill_does_not_grow_stack();
     printf("Running test_local_state_machine_executes\n");
     test_local_state_machine_executes();
     printf("Running test_defer_reverse_order_before_return\n");
