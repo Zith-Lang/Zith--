@@ -1172,6 +1172,26 @@ auto lowerCall(LowerState &state, const hir::HirCall &call, bool tailTransfer = 
                     return kUnassignedReg;
                 }
 
+                // A by-value aggregate or array argument is a pointer into the
+                // *current* frame, but a tail transfer resets the frame arena
+                // before the target runs. The callee's prologue then copies the
+                // aggregate out of freed (and possibly reused) storage, so the
+                // argument reads back as garbage. A normal call keeps the
+                // caller's frame alive, so only the tail transfer is unsafe.
+                // Reject it loudly instead of miscompiling; the native path
+                // copies the aggregate into the outgoing argument area.
+                if (tailTransfer) {
+                    for (const auto param : hirFn.params) {
+                        if (isPointerValued(state.types, param)) {
+                            state.result->ok = false;
+                            state.result->message =
+                                "state tail transfer with a by-value aggregate argument is not "
+                                "supported in v2 lowering";
+                            return kUnassignedReg;
+                        }
+                    }
+                }
+
                 std::vector<std::size_t> argumentWidths;
                 argumentWidths.reserve(call.args.size());
                 std::size_t argCount = 0;

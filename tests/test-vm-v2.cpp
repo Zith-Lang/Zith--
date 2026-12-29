@@ -2118,6 +2118,73 @@ void test_vm_v2_struct_param_and_return() {
                 "v2 VM passes and returns structs by value", "v2 VM returns the by-value sum");
 }
 
+void test_vm_v2_rejects_state_tail_transfer_with_aggregate_argument() {
+    // A state `jump` is a tail transfer: the outgoing frame's arena is reset
+    // before the target runs. A by-value aggregate or array argument is a
+    // pointer into that frame, so the callee's prologue would copy the argument
+    // out of freed storage and read garbage (native copies it into the outgoing
+    // argument area and returns 10). The lowering must reject it loudly instead
+    // of miscompiling.
+    const auto root = std::filesystem::temp_directory_path() / "zith-vm-v2-state-tail-agg";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+
+    const auto lowerSource = [&](std::string_view name, std::string_view body,
+                                 vm::LowerResult &lowered) -> bool {
+        const auto source = root / (std::string(name) + ".zithm");
+        {
+            std::ofstream output(source, std::ios::binary | std::ios::trunc);
+            output << body;
+        }
+        memory::Arena arena;
+        Options options(arena);
+        options.targetStage = session::Stage::HirLowered;
+        session::CompilationSession session(options, source.string());
+        session.setBuffered(true);
+        if (!session.runTo(session::Stage::HirLowered))
+            return false;
+        memory::Arena vmArena;
+        vm::Module module(vmArena);
+        lowered = vm::lowerModule(session.hirModule(), session.interner(), session.types(), vmArena,
+                                  module);
+        return true;
+    };
+
+    constexpr std::string_view kMessage =
+        "state tail transfer with a by-value aggregate argument is not supported in v2 lowering";
+
+    vm::LowerResult structArg;
+    CHECK(lowerSource("tail-agg-struct",
+                      "struct Big { a: i64, b: i64 }\n"
+                      "state S(n: i32, b: Big): i32 {\n"
+                      "    if (n == 0) { return b.a as i32; }\n"
+                      "    jump S(n - 1, b);\n"
+                      "}\n"
+                      "fn main(): i32 {\n"
+                      "    var b: Big = Big { a: 10, b: 32 };\n"
+                      "    return dock S(1, b);\n"
+                      "}\n",
+                      structArg),
+          "a state tail transfer with a struct argument reaches the VM lowering stage");
+    CHECK(!structArg.ok, "a state tail transfer with a by-value struct is rejected");
+    CHECK(structArg.message == kMessage, "the struct tail-transfer rejection reports the message");
+
+    vm::LowerResult arrayArg;
+    CHECK(lowerSource("tail-agg-array",
+                      "state S(n: i32, a: [2]i32): i32 {\n"
+                      "    if (n == 0) { return raw a[0]; }\n"
+                      "    jump S(n - 1, a);\n"
+                      "}\n"
+                      "fn main(): i32 {\n"
+                      "    var a: [2]i32 = [10, 32];\n"
+                      "    return dock S(1, a);\n"
+                      "}\n",
+                      arrayArg),
+          "a state tail transfer with an array argument reaches the VM lowering stage");
+    CHECK(!arrayArg.ok, "a state tail transfer with a by-value array is rejected");
+    CHECK(arrayArg.message == kMessage, "the array tail-transfer rejection reports the message");
+}
+
 void test_vm_v2_struct_mixed_field_offsets() {
     // A char between two i32 fields forces a non-zero field offset for `z`, so
     // the layout helper and the VM field pointer must agree.
@@ -3044,6 +3111,7 @@ void test_vm_v2() {
     test_vm_v2_empty_struct_storage();
     test_vm_v2_struct_nested_field();
     test_vm_v2_struct_param_and_return();
+    test_vm_v2_rejects_state_tail_transfer_with_aggregate_argument();
     test_vm_v2_struct_mixed_field_offsets();
     test_vm_v2_aggregate_equality_compares_contents();
     test_vm_v2_optional_equality_compares_payload_and_tag();

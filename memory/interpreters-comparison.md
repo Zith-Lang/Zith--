@@ -465,6 +465,26 @@ Regression: the `wide-sizeof`/`wide-sizeof-struct` cases in
 `test_vm_v2_rejects_128_bit_integers` and the
 `wide_integer_layout_query_rejected` parity case.
 
+### Y. VM state tail transfer lost a by-value aggregate argument (silent wrong answer)
+
+A `state` handler that ends in `jump S(...)` is a tail transfer: the VM resets
+the outgoing frame's arena watermark before the target runs. A by-value
+aggregate or array argument is a guest pointer into that frame (the VM's
+aggregate ABI passes a base pointer, and the callee's prologue `MemCopy`s the
+bytes out), so the target read the argument from storage that had already been
+freed and possibly reused. Repro: `struct Big { a: i64, b: i64 }`, a state
+`S(n, b)` that `jump S(n - 1, b)`s, `dock S(1, b)` from `main` with `b = {a:10,
+b:32}` returned 42 natively and 0 in the VM (`b.a as i32` read 0). An array
+argument diverged the same way; a `dock` (a normal, non-tail call) is fine
+because the caller's frame stays live, and slices are fine because their
+`{ptr, len}` pair points into caller-owned storage. Fix: `lowerCall` rejects a
+tail transfer whose callee has any by-value aggregate or array parameter, with
+status 5 and `state tail transfer with a by-value aggregate argument is not
+supported in v2 lowering`, instead of miscompiling. `kVmSemanticVersion` is 12.
+Regression:
+`test_vm_v2_rejects_state_tail_transfer_with_aggregate_argument` and the
+`state_tail_transfer_aggregate_argument_rejected` parity case.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return

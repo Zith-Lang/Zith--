@@ -226,6 +226,18 @@ that are easy to get wrong when editing that plan.
   now rejected too. Covered by the `wide-sizeof`/`wide-sizeof-struct` cases and
   the `wide_integer_layout_query_rejected` parity case; `kVmSemanticVersion`
   is 11.
+- A state `jump S(...)` is a tail transfer: the outgoing frame's arena watermark
+  is reset before the target runs. A by-value aggregate or array argument is a
+  guest pointer into that frame (the aggregate ABI passes a base pointer that
+  the callee's prologue `MemCopy`s), so the target read the argument from freed
+  storage (native copies it and returns the right value). `lowerCall` now
+  rejects a tail transfer whose callee has any by-value aggregate or array
+  parameter, with status 5. A `dock` (non-tail) and a slice argument are
+  unaffected: the caller's frame stays live, and a slice `{ptr, len}` points
+  into caller-owned storage. Covered by
+  `test_vm_v2_rejects_state_tail_transfer_with_aggregate_argument` and the
+  `state_tail_transfer_aggregate_argument_rejected` parity case;
+  `kVmSemanticVersion` is 12.
 - `tests/test-stdlib-parity.cpp` runs stdlib programs through both `zithc` and
   the VM v2 path and diffs stdout plus exit code. A status-5-only divergence is
   allowed only with a documented reason in the case table, so silent output

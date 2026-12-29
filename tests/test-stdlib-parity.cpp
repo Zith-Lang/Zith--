@@ -385,6 +385,20 @@ constexpr ParityCase kCases[] = {
      "excluded: @sizeOf(u128) is a layout query whose result type is u64, but the "
      "queried 128-bit type has no VM slot; VM lowering rejects it with status 5 "
      "(native reports 16, the VM layout model would report 8)"},
+    {"state_tail_transfer_aggregate_argument_rejected",
+     "struct Big { a: i64, b: i64 }\n"
+     "state S(n: i32, b: Big): i32 {\n"
+     "    if (n == 0) { return b.a as i32; }\n"
+     "    jump S(n - 1, b);\n"
+     "}\n"
+     "fn main(): i32 {\n"
+     "    var b: Big = Big { a: 10, b: 32 };\n"
+     "    return dock S(1, b);\n"
+     "}\n",
+     "excluded: a state `jump` tail transfer with a by-value aggregate/array "
+     "argument passes a pointer into the outgoing frame, whose arena is reset "
+     "before the target runs; VM lowering rejects it with status 5 (native "
+     "copies the aggregate and returns 10)"},
     {"slice_return_by_value",
      "fn head(a: *char, n: u64): []char {\n"
      "    raw a[0u64..n]\n"

@@ -29,8 +29,11 @@ inline constexpr uint16_t kVirSchemaVersion = 2;
 // v11 extends that rejection to `@sizeOf`/`@alignOf`/`@offsetOf` layout queries
 // on a 128-bit type (whose result is `u64` but whose queried type has no VM
 // slot), and walks the whole expression graph so nested layout constants are
-// seen, so a v10 cache must re-lower too.
-inline constexpr uint32_t kVmSemanticVersion = 11;
+// seen, so a v10 cache must re-lower too; v12 rejects a state `jump` tail
+// transfer that passes a by-value aggregate or array argument, which would read
+// the argument out of the outgoing frame after its arena was reset, so a v11
+// cache that lowered such a transfer must re-lower.
+inline constexpr uint32_t kVmSemanticVersion = 12;
 
 /// Typed value categories used by the v2 execution IR.
 enum class ValueType : uint8_t {
