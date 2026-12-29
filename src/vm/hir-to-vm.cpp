@@ -2991,8 +2991,8 @@ auto lowerModule(const hir::HirModule &hir, const memory::StringInterner &intern
                 continue;
             const auto receiverKind = types.kindOf(target.params[0]);
             if (receiverKind != types::TypeKind::Slice && receiverKind != types::TypeKind::Bool &&
-                receiverKind != types::TypeKind::Int &&
-                receiverKind != types::TypeKind::Float)
+                receiverKind != types::TypeKind::Int && receiverKind != types::TypeKind::Float &&
+                receiverKind != types::TypeKind::Char && receiverKind != types::TypeKind::Enum)
                 continue;
             adapterIndices[function_id] = u16(nextFunctionIndex++, &result);
             if (!result.ok)

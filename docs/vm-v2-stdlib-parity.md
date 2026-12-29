@@ -48,6 +48,8 @@ The VM and the native path agree on stdout and exit code for these programs.
 | `runtime_state_transition` | the state transition returns the terminal value |
 | `aggregate_equality_compares_contents` | `==`/`!=` on structs, arrays, and optionals compares contents |
 | `optional_array_payload_roundtrip` | a `?[N]T` payload survives `must` and array equality |
+| `dyn_char_receiver_value` | a `dyn` dispatch to a by-value `char` receiver loads the value from the data pointer |
+| `dyn_enum_receiver_value` | a `dyn` dispatch to a by-value `enum` receiver loads the value from the data pointer |
 
 ## Excluded or conditional cases
 

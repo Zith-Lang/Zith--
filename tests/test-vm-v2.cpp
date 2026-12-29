@@ -2617,6 +2617,40 @@ void test_vm_v2_numeric_casts() {
                 "v2 VM converts numeric casts instead of reinterpreting bits");
 }
 
+void test_vm_v2_dyn_by_value_char_and_enum_receiver() {
+    // A `char`/`enum` receiver is a narrow by-value scalar, so the vtable slot
+    // hands the method a data pointer and the concrete ABI wants the value in a
+    // register. The dynamic adapter must load the value back from the pointer.
+    // Without that adapter the method read the pointer's low byte, so `'A'`
+    // (65) came back as 32 and an enum discriminant collapsed to 0.
+    runVmSource("dyn-char-receiver",
+                "trait Ch { fn code(self): i32; }\n"
+                "implement char as Ch { fn code(self: char): i32 { return self as i32; } }\n"
+                "fn main(): i32 {\n"
+                "    var c: char = 'A';\n"
+                "    var a: dyn Ch = c;\n"
+                "    if (a.code() != 65) { return 1; }\n"
+                "    return 0;\n"
+                "}\n",
+                0, "dyn char receiver source lowers into the v2 VM",
+                "v2 VM runs dyn dispatch on a by-value char receiver",
+                "v2 VM loads the char receiver value from the dyn data pointer");
+
+    runVmSource("dyn-enum-receiver",
+                "trait Tag { fn code(self): i32; }\n"
+                "enum Color: i8 { Red = 3, Green = 42 }\n"
+                "implement Color as Tag { fn code(self: Color): i32 { return self as i32; } }\n"
+                "fn main(): i32 {\n"
+                "    var c: Color = Color.Green;\n"
+                "    var a: dyn Tag = c;\n"
+                "    if (a.code() != 42) { return 1; }\n"
+                "    return 0;\n"
+                "}\n",
+                0, "dyn enum receiver source lowers into the v2 VM",
+                "v2 VM runs dyn dispatch on a by-value enum receiver",
+                "v2 VM loads the enum receiver value from the dyn data pointer");
+}
+
 void test_vm_v2_narrow_arithmetic_wraps() {
     // Native arithmetic on a narrow integer wraps the result to the declared
     // width (i8 100 * 100 -> -56, i16 32767 + 1 -> -32768, i32 65536 * 65536 ->
@@ -2846,6 +2880,7 @@ void test_vm_v2() {
     test_vm_v2_large_integer_literals();
     test_vm_v2_unsigned_operators();
     test_vm_v2_numeric_casts();
+    test_vm_v2_dyn_by_value_char_and_enum_receiver();
     test_vm_v2_narrow_arithmetic_wraps();
     test_vm_v2_layout_intrinsics();
     test_vm_v2_hir_control_flow_and_dynamic_array_index();

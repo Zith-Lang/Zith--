@@ -15,9 +15,11 @@ namespace zith::vm {
 inline constexpr uint16_t kVirSchemaVersion = 2;
 // v4 lowers aggregate `==`/`!=` structurally instead of comparing the guest
 // addresses of the two operands; v5 copies a `?[N]T` payload by value instead
-// of storing its base pointer as a scalar. Cached modules from earlier versions
-// must re-lower.
-inline constexpr uint32_t kVmSemanticVersion = 5;
+// of storing its base pointer as a scalar; v6 emits a dyn adapter that loads a
+// by-value `char`/`enum` receiver from the vtable data pointer instead of
+// passing the pointer itself. Cached modules from earlier versions must
+// re-lower.
+inline constexpr uint32_t kVmSemanticVersion = 6;
 
 /// Typed value categories used by the v2 execution IR.
 enum class ValueType : uint8_t {

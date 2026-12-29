@@ -354,6 +354,22 @@ failure path, so `verifyWholeModule()` short-circuits and only the precise
 diagnostic is reported. Regressions: `test_forward_const_reference_reports_one_ice`,
 `test_forward_const_in_aggregate_reports_one_ice`.
 
+### T. VM `dyn` adapter skipped by-value `char`/`enum` receivers (silent wrong answer)
+
+The VM v2 analog of bug N. In `lowerModule` (`src/vm/hir-to-vm.cpp`) the
+dynamic-adapter eligibility check emitted an adapter only when the receiver
+kind was `Slice`, `Bool`, `Int`, or `Float`. A `char` or `enum` receiver is
+also a narrow by-value scalar whose concrete ABI wants the value in the
+receiver register, while the vtable slot always hands over a *data pointer*.
+With no adapter the concrete method received the pointer's low byte, so
+`'A'` (65) came back as 32 and an enum discriminant collapsed to 0 (native was
+correct, the VM was silently wrong). Fix: `Char` and `Enum` are now in the
+adapter eligibility list, so the generated adapter loads the value from the
+data pointer exactly like native `emitVtables`'s `default:` branch.
+`kVmSemanticVersion` is 6. Regressions:
+`test_vm_v2_dyn_by_value_char_and_enum_receiver` and the
+`dyn_char_receiver_value`/`dyn_enum_receiver_value` parity cases.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return

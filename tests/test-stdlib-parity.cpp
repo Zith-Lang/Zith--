@@ -413,6 +413,31 @@ constexpr ParityCase kCases[] = {
      "    return 0;\n"
      "}\n",
      nullptr},
+    // A `char` or `enum` receiver is a narrow by-value scalar, so the vtable
+    // slot passes a data pointer and the concrete method needs an adapter that
+    // loads the value back. Without the adapter the method read the pointer's
+    // low byte (`'A'` = 65 became 32). Native and VM must agree.
+    {"dyn_char_receiver_value",
+     "trait Ch { fn code(self): i32; }\n"
+     "implement char as Ch { fn code(self: char): i32 { return self as i32; } }\n"
+     "fn main(): i32 {\n"
+     "    var c: char = 'A';\n"
+     "    var a: dyn Ch = c;\n"
+     "    if (a.code() != 65) { return 1; }\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
+    {"dyn_enum_receiver_value",
+     "trait Tag { fn code(self): i32; }\n"
+     "enum Color: i8 { Red = 3, Green = 42 }\n"
+     "implement Color as Tag { fn code(self: Color): i32 { return self as i32; } }\n"
+     "fn main(): i32 {\n"
+     "    var c: Color = Color.Green;\n"
+     "    var a: dyn Tag = c;\n"
+     "    if (a.code() != 42) { return 1; }\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
 };
 
 std::string readFile(const fs::path &path) {

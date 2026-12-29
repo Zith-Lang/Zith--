@@ -157,6 +157,18 @@ that are easy to get wrong when editing that plan.
     `kUnassignedReg`.
 - `realloc` preserves live allocation contents through the allocator's block
   tracking.
+- A `dyn` vtable slot always passes the receiver as a data pointer, so a
+  concrete method whose `self` is a by-value scalar needs an adapter that loads
+  the value back from that pointer. The adapter eligibility check in
+  `lowerModule` (`src/vm/hir-to-vm.cpp`) originally listed only `Slice`, `Bool`,
+  `Int`, and `Float`; `Char` and `Enum` are also narrow by-value scalars, so
+  without an adapter the concrete `char`/`enum` method received the data
+  pointer's low byte (`'A'` = 65 became 32, an enum discriminant collapsed to
+  0). `Char`/`Enum` are now in the list, mirroring native `emitVtables`'s
+  `default:` branch that loads the by-value receiver from the slot. Covered by
+  `test_vm_v2_dyn_by_value_char_and_enum_receiver` and the
+  `dyn_char_receiver_value`/`dyn_enum_receiver_value` parity cases;
+  `kVmSemanticVersion` is 6.
 - `tests/test-stdlib-parity.cpp` runs stdlib programs through both `zithc` and
   the VM v2 path and diffs stdout plus exit code. A status-5-only divergence is
   allowed only with a documented reason in the case table, so silent output
