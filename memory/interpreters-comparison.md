@@ -485,6 +485,23 @@ Regression:
 `test_vm_v2_rejects_state_tail_transfer_with_aggregate_argument` and the
 `state_tail_transfer_aggregate_argument_rejected` parity case.
 
+### AA. i128/u128 literal in [2^63, 2^64) sign-extended instead of zero-extended
+
+`CodeGenEmit::emitLiteral` (`src/codegen/codegen-emit-expr.cpp`) built the LLVM
+constant with `llvm::APInt(bits, static_cast<uint64_t>(lit.i), is_signed,
+implicitTrunc=true)` where `is_signed` was the *target* width's signedness.
+`HirLiteral.i` holds the literal's **magnitude** (a `-` is a separate unary node
+over a positive magnitude literal), so sign-extending the 64-bit magnitude to a
+128-bit target corrupts every literal whose magnitude lands in `[2^63, 2^64)`.
+Repro: `let a: i128 = 9223372036854775808;` became negative; and
+`let a: i128 = -9223372036854775809;` (unary `-` over the magnitude
+`9223372036854775809`) flipped sign once the operand was negated. Widths `<= 64`
+were unaffected because `implicitTrunc` keeps the low 64 bits, so both
+extensions agree there. Fix: pass `isSigned=false` so the magnitude is
+zero-extended. Sema still rejects magnitudes at or above `2^64` (`E0004`), so
+the truncation only ever realises an accepted bit pattern. Regression:
+`test_128_bit_literal_sign_extension_runtime` in `tests/test-codegen.cpp`.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return
@@ -503,10 +520,9 @@ patched.
 
 ## Other probes (no defect)
 
-- `i128`/`u128` literals whose value fits in 64 bits still sign/zero-extend
-  correctly on the native path (the `IntWidth::Literal` branch uses
-  `static_cast<uint64_t>(lit.i)` with the operand's signedness). In the VM the
-  whole module is now rejected (bug X), because the register model cannot hold
+- `i128`/`u128` literals are now zero-extended from the 64-bit magnitude (bug
+  AA fixed the sign-extension trap for magnitudes in `[2^63, 2^64)`). In the VM
+  the whole module is rejected (bug X), because the register model cannot hold
   the result of any 128-bit operation.
 - Structural `==`/`!=` on nested struct/array fields, non-niche optionals,
   tagged-union payloads and `?dyn`/`dyn` all agree with the reference.
