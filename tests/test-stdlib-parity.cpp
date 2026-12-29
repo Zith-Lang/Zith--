@@ -658,6 +658,23 @@ constexpr ParityCase kCases[] = {
      "    return 0;\n"
      "}\n",
      nullptr},
+    // strcmp/strncmp/memcmp must return the byte difference of the first
+    // differing bytes, not a sign-only -1/1. Native calls libc; the VM used to
+    // return the sign, which diverged whenever the magnitude was read.
+    {"extern_comparison_magnitudes_match_libc",
+     "extern fn strcmp(a: *char, b: *char): i32\n"
+     "extern fn strncmp(a: *char, b: *char, n: u64): i32\n"
+     "extern fn memcmp(a: *char, b: *char, n: u64): i32\n"
+     "fn main(): i32 {\n"
+     "    if (strcmp(\"a\", \"c\") != -2) { return 1; }\n"
+     "    if (strcmp(\"z\", \"a\") != 25) { return 2; }\n"
+     "    if (strcmp(\"abc\", \"abc\") != 0) { return 3; }\n"
+     "    if (strcmp(\"ab\", \"abc\") != -99) { return 4; }\n"
+     "    if (strncmp(\"a\", \"c\", 2u64) != -2) { return 5; }\n"
+     "    if (memcmp(\"z\", \"a\", 2u64) != 25) { return 6; }\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
 };
 
 std::string readFile(const fs::path &path) {

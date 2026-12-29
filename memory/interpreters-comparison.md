@@ -665,6 +665,20 @@ stale on-disk artifacts are rejected and rebuilt instead of read back wrong.
 Regression: `test_empty_string_literal_round_trip` in `tests/test-cache.cpp`,
 plus the parity case above (its empty literals now hydrate correctly).
 
+### AL. VM `strcmp`/`strncmp`/`memcmp` returned a sign, not the byte difference
+
+C's `strcmp`/`strncmp`/`memcmp` return `(unsigned char)a - (unsigned char)b`
+of the first differing bytes (or the terminating-NUL comparison for a prefix),
+not a normalised -1/1. Native lowers the calls to libc, so a caller that reads
+the magnitude (a common hand-written-C idiom) saw `-1`/`1` from the VM where
+native gives e.g. `strcmp("a","c") == -2`, `strcmp("z","a") == 25`,
+`strcmp("ab","abc") == -99`, `strcmp("","a") == -97`. Fix in
+`src/vm/vm-v2.cpp`: `compareBytes` (`strncmp`/`memcmp`) and `externStrcmp`
+return the byte difference, including the NUL-terminator case for a prefix.
+Regression: `extern_comparison_magnitudes_match_libc` in
+`tests/test-stdlib-parity.cpp` and
+`test_vm_v2_ffi_comparisons_return_byte_difference` in `tests/test-vm-v2.cpp`.
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on
