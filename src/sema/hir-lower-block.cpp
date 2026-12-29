@@ -263,11 +263,13 @@ hir::HirExprId HirLowerModern::lowerIf(const frontend::Expression &expr, const t
             const auto else_cond = lowerCondition(expr.operands[2]);
             if (else_cond != hir::kInvalidHirExpr) {
                 current_fn_->blocks[current_block_].insts.push(else_cond);
-                hir::HirBranch else_branch;
-                else_branch.cond       = else_cond;
-                else_branch.then_block = static_cast<hir::HirBlockId>(merge_block);
-                else_branch.else_block = static_cast<hir::HirBlockId>(merge_block);
-                setTerminator(addExpr(std::move(else_branch)));
+                // A leaf `else (cond) { body }` guards the body with the else
+                // condition. Branching to merge on both arms would terminate
+                // the block here and lower the body as dead code, so route the
+                // true arm to a dedicated body block and the false arm to merge.
+                const auto else_body_block = newBlock();
+                emitCondBranch(else_cond, else_body_block, merge_block);
+                beginBlock(else_body_block);
             }
         }
         const auto else_value = lowerExpr(else_value_id);
