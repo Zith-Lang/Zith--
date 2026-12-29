@@ -39,6 +39,21 @@ release gate. No issue or label was published.
 - [Define dynamic trait requirement visibility](trait-dynamic-requirement-visibility.md):
   Step 2 visibility decision.
 
+## Confirmed Defects
+
+Found while running the ABI/identity acceptance track (worktree
+`abi-acceptance`); both reproduce on the main checkout binary (`16557267`), so
+they are pre-existing. Each still needs an owner decision on the resolution
+rule, but the defect is established.
+
+- [Homonym type identity](homonym-type-identity.md): two same-named types from
+  two modules share one canonical id, so a generic call through the shadowed
+  owner runs the wrong implementation. The stdlib repeats type names across
+  modules.
+- [Imported enum value hang](imported-enum-value-hang.md): reading an imported
+  enum variant into an unannotated local hangs codegen at ~99% CPU. The stdlib
+  uses this pattern.
+
 ## Resolved Locally
 
 - [Reconcile plain named-block exits](named-block-break-contract.md):

@@ -1,0 +1,3 @@
+pub trait Conv { fn go<U>(self, v: U): i32 }
+pub struct S { pub x: i32 }
+implement S as Conv { fn go<U>(self, v: U): i32 { return 11; } }

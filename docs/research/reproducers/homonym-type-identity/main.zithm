@@ -1,0 +1,7 @@
+import liba
+import libb
+fn main(): i32 {
+    let a = liba.S { x: 1 };
+    let b = libb.S { x: 2 };
+    return a.go<f64>(0.0) + b.go<f64>(0.0);
+}

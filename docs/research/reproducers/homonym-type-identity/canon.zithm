@@ -1,0 +1,6 @@
+import liba
+import libb
+fn main(): i32 {
+    if (@canonicalType(liba.S) == @canonicalType(libb.S)) { return 1; }
+    return 0;
+}

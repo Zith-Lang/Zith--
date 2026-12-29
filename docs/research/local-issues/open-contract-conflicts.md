@@ -2,11 +2,19 @@
 
 Date: 2026-12-27
 
-This register contains the six local issues that still need an owner decision.
+This register contains the local issues that still need an owner decision.
 It is an index, not a language decision or a release-candidate audit. The
 compiler probes cited by the dossiers used a dirty worktree and do not
 establish behavior on an approved beta candidate. No entry by itself
 authorizes a contract change or compiler implementation.
+
+Two entries below are **confirmed defects**, not open contract questions:
+[homonym type identity](#homonym-type-identity) and
+[imported enum value hang](#imported-enum-value-hang). They were found while
+running the ABI/identity acceptance track on the `abi-acceptance` worktree and
+are reproduced on the main checkout binary (revision `16557267`), so they are
+pre-existing. Each still needs an owner decision on the resolution rule, but
+its defect status is already established.
 
 ## Alias-Qualified Trait Bounds
 
@@ -99,6 +107,44 @@ valid local/imported cases and prove unrelated loaded modules cannot supply
 dynamic requirements or vtable methods.
 
 **Dossier:** [Dynamic trait requirement visibility](trait-dynamic-requirement-visibility.md).
+
+## Homonym Type Identity
+
+**Question:** When two loaded modules export the same type name, does a bare
+reference resolve, refuse, or stay module-qualified?
+
+**Evidence:** Confirmed defect. Two same-named public structs in two modules
+collapse to one canonical id, so a generic call through the shadowed owner runs
+the wrong implementation (`a.go<f64>(0.0) + b.go<f64>(0.0)` returns `22`, not
+`33`) and `@canonicalType` reports the two types equal. Reproduced on the main
+checkout binary (`16557267`); the stdlib itself repeats type names across
+modules (`HashMap`/`Entry`, `IoError`, `Result`).
+
+**Decision:** Choose the resolution rule for a same-named type from two
+modules. The compiler already refuses the analogous value case with `E2002:
+duplicate binding`; the type case must refuse or stay module-qualified, never
+silently pick one. Then add regression coverage that two same-named types get
+distinct canonical ids.
+
+**Dossier:** [Homonym type identity](homonym-type-identity.md).
+
+## Imported Enum Value Hang
+
+**Question:** None (confirmed defect). Fix the non-terminating compile before
+any contract question.
+
+**Evidence:** `let c = lib.Color.Red;` with `Color` imported from another
+module hangs `zithc build`/`run` at ~99% CPU; `zithc check` passes. Annotating
+(`let c: lib.Color = …`), discarding (`_ = …`), or declaring the enum in the
+same module avoids it. Reproduced on the main checkout binary (`16557267`). The
+stdlib uses this pattern (`IoError.Ok` read into unannotated locals in
+`std/io/console.zithm`).
+
+**Decision:** Make the compile terminate; decide separately whether an
+ambiguous imported enum type is an error. Regression coverage must run the CLI
+under a timeout so a hang fails instead of hanging the suite.
+
+**Dossier:** [Imported enum value hang](imported-enum-value-hang.md).
 
 The resolved named-block exit decision is not part of this register. See
 [`named-block-break-contract.md`](named-block-break-contract.md) for the
