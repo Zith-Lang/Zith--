@@ -46,19 +46,31 @@ llvm::Value *CodeGenEmit::emitAddrOf(hir::HirExprId id, const hir::HirModule &mo
     if (auto *union_cast = std::get_if<hir::HirUnionCast>(&operandExpr)) {
         if (types_.kindOf(union_cast->from) != types::TypeKind::Union &&
             types_.kindOf(union_cast->to) == types::TypeKind::Union) {
-            auto *storage = emitHoistedAlloca(typeGen_.lower(union_cast->to));
-            builder_.CreateStore(llvm::ConstantAggregateZero::get(typeGen_.lower(union_cast->to)),
-                                 storage);
+            auto *union_ll = typeGen_.lower(union_cast->to);
+            auto *storage  = emitHoistedAlloca(union_ll);
+            builder_.CreateStore(llvm::ConstantAggregateZero::get(union_ll), storage);
             auto *value = emitExpr(union_cast->value, mod);
             if (value == nullptr)
                 return nullptr;
             auto *bytes = builder_.CreateStructGEP(
-                typeGen_.lower(union_cast->to),
+                union_ll,
                 builder_.CreateBitCast(storage, llvm::PointerType::get(builder_.getContext(), 0)),
                 0U);
             builder_.CreateStore(
                 value,
                 builder_.CreateBitCast(bytes, llvm::PointerType::get(builder_.getContext(), 0)));
+            // A member cast into a tagged union must also write the member tag,
+            // exactly as the value path (`HirUnionCast` in emitExpr) does.
+            // Without it `&(x as U)` produced a union whose tag stayed 0, so a
+            // later `is <member>` read the wrong member for any index but 0.
+            const auto *ud  = std::get_if<types::TypeUnion>(&types_.lookup(union_cast->to));
+            const auto *def = ud != nullptr ? types_.lookupUnionDef(ud->def_id) : nullptr;
+            if (def != nullptr && def->is_tagged && union_cast->member_index != ~0U) {
+                auto *tag_type = llvm::cast<llvm::IntegerType>(union_ll->getStructElementType(1));
+                auto *tag      = builder_.CreateStructGEP(union_ll, storage, 1U);
+                auto *tag_val  = llvm::ConstantInt::get(tag_type, union_cast->member_index);
+                builder_.CreateStore(tag_val, tag);
+            }
             return storage;
         }
     }

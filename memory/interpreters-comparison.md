@@ -519,6 +519,18 @@ from)` when the target is a union and the source is not, mirroring the
 constructor path. Regressions: `test_tagged_union_member_cast_sets_tag_runtime`
 in `tests/test-codegen.cpp` (index 2 member and index 1 member).
 
+### AC. Addressing a member cast into a tagged union dropped the member tag
+
+The address path of the same cast (`let p: *U = &(x as U)`) lowered through
+`CodeGenEmit::emitAddrOf` (`src/codegen/codegen-emit-agg.cpp`), which wrote the
+payload into the union storage but not the member tag, unlike the value path
+(`HirUnionCast` in `emitExpr`). A later `is <member>` through the pointer read
+member 0 for any source member, so `let x: bool = true; let p: *U = &(x as U);
+let v: U = raw p[0]; if (v is bool)` was false. Fix: `emitAddrOf` now writes the
+member tag exactly as the value path does, gated on a tagged union and a set
+`member_index`. Regression: the `addr.zithm` case added to
+`test_tagged_union_member_cast_sets_tag_runtime` in `tests/test-codegen.cpp`.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return

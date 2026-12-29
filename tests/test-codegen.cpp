@@ -1410,6 +1410,22 @@ static void test_tagged_union_member_cast_sets_tag_runtime() {
     auto mid = t.run("mid.zithm");
     CHECK(mid.ok, "a non-first member cast into a tagged union compiles and runs");
     CHECK_EQ(mid.exitCode, 0, "the middle member keeps its own tag and value");
+
+    // Taking the address of a member cast (`&(x as U)`) goes through
+    // `emitAddrOf`, which wrote the payload but not the tag. A later `is`
+    // through the pointer then read member 0 regardless of the source member.
+    t.write("addr.zithm", "union U { i32, f64, bool }\n"
+                        "fn main(): i32 {\n"
+                        "    let x: bool = true;\n"
+                        "    let p: *U = &(x as U);\n"
+                        "    let v: U = raw p[0];\n"
+                        "    if (v is bool) { return 0; }\n"
+                        "    if (v is i32) { return 10; }\n"
+                        "    return 1;\n"
+                        "}\n");
+    auto addr = t.run("addr.zithm");
+    CHECK(addr.ok, "the address of a member cast into a tagged union compiles and runs");
+    CHECK_EQ(addr.exitCode, 0, "addressing a member cast writes the member tag");
 }
 
 static void test_qualified_receiver_mutation_runtime() {
