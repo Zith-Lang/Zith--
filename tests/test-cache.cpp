@@ -841,6 +841,12 @@ static void test_canonical_fingerprint_is_order_independent() {
     CHECK(forward.canonicalFingerprint() != 0u, "a non-empty listing has a non-zero fingerprint");
     CHECK_EQ(forward.canonicalFingerprint(), backward.canonicalFingerprint(),
              "two clean builds in opposite orders produce the same tag-listing fingerprint");
+    // Independent D5 oracle: sorted (hi, lo) records receive tags 1, 2, 3.
+    // Serialize each (hi, lo, tag) as three little-endian 64-bit words,
+    // then apply the published FNV-1a-64 offset basis and prime byte by byte.
+    // This fixed vector was calculated independently from the Store code.
+    CHECK_EQ(forward.canonicalFingerprint(), 0xB9CEED9D01A6DD05ULL,
+             "D5 matches the independent FNV-1a-64 reference vector");
 
     // A different listing (one more type) must produce a different fingerprint.
     Store extended(forward_root.string(), sharedHirProfile());

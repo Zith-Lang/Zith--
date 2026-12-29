@@ -1040,6 +1040,44 @@ static void test_project_root_stops_at_vcs_boundary() {
           "project lookup walks up to a manifest when no VCS boundary intervenes");
 }
 
+static void test_clean_preserves_compiler_assigned_identity_tags() {
+#ifdef ZITHC_BINARY
+    namespace fs = std::filesystem;
+    CliCapture capture;
+    const auto projectRoot = capture.root / "identity-clean-project";
+    fs::create_directories(projectRoot);
+    const auto source = projectRoot / "main.zithm";
+    {
+        std::ofstream module(source, std::ios::binary);
+        module << "struct Durable { value: i32, }\n"
+                  "fn consume(value: opaque): i32 { return 0; }\n"
+                  "fn main(): i32 { let item = Durable { value: 1 }; return consume(item); }\n";
+    }
+    CurrentDirectory currentDirectory(projectRoot);
+    const auto firstBuild = capture.run("run \"" + source.string() + "\"");
+    CHECK_EQ(firstBuild.exitCode, 0, "zithc compiles and runs a module with a named type");
+    const auto registry = projectRoot / ".zith-identity" / "canonical-any";
+    CHECK(fs::exists(registry), "real compilation creates the durable identity registry");
+    std::ifstream beforeInput(registry, std::ios::binary);
+    const std::string before((std::istreambuf_iterator<char>(beforeInput)),
+                             std::istreambuf_iterator<char>());
+    CHECK(before.find("#zith-canonical-any ") == 0,
+          "the compiled module writes a fingerprinted canonical identity registry");
+
+    const auto clean = capture.run("clean -y");
+    CHECK_EQ(clean.exitCode, 0, "zithc clean succeeds after compiling the module");
+    CHECK(fs::exists(registry), "zithc clean leaves the assigned identity registry in place");
+    const auto secondBuild = capture.run("run \"" + source.string() + "\"");
+    CHECK_EQ(secondBuild.exitCode, 0, "the module recompiles after clean");
+    std::ifstream afterInput(registry, std::ios::binary);
+    const std::string after((std::istreambuf_iterator<char>(afterInput)),
+                            std::istreambuf_iterator<char>());
+    CHECK_EQ(after, before, "recompilation after clean preserves canonical tag assignments");
+#else
+    CHECK(true, "CLI identity lifecycle test is skipped when zithc is not built");
+#endif
+}
+
 static void test_clean_preserves_artifacts_without_confirmation() {
 #ifdef ZITHC_BINARY
     namespace fs = std::filesystem;
@@ -1049,6 +1087,13 @@ static void test_clean_preserves_artifacts_without_confirmation() {
     fs::create_directories(projectRoot / "src");
     fs::create_directories(projectRoot / "target");
     fs::create_directories(projectRoot / ".zith-cache");
+    fs::create_directories(projectRoot / ".zith-identity");
+    {
+        std::ofstream registry(projectRoot / ".zith-identity" / "canonical-any",
+                               std::ios::binary);
+        registry << "#zith-canonical-any 0123456789abcdef\\n"
+                    "00000000000000010000000000000002 7\\n";
+    }
     {
         std::ofstream manifest(projectRoot / "ZithProject.toml", std::ios::binary);
         manifest << "[project]\nname = \"clean\"\nversion = \"0.1.0\"\n";
@@ -1066,6 +1111,14 @@ static void test_clean_preserves_artifacts_without_confirmation() {
     const auto result = capture.run("clean");
     CHECK_EQ(result.exitCode, 0, "clean succeeds after clearing the cache");
     CHECK(!fs::exists(projectRoot / ".zith-cache"), "clean removes the persistent cache");
+    CHECK(fs::exists(projectRoot / ".zith-identity" / "canonical-any"),
+          "clean preserves the durable canonical-tag registry");
+    std::ifstream registryAfterClean(projectRoot / ".zith-identity" / "canonical-any",
+                                     std::ios::binary);
+    const std::string registryText((std::istreambuf_iterator<char>(registryAfterClean)),
+                                   std::istreambuf_iterator<char>());
+    CHECK(registryText.find("00000000000000010000000000000002 7") != std::string::npos,
+          "clean preserves the previously assigned canonical tag mapping");
     CHECK(fs::exists(projectRoot / "target"),
           "clean keeps build artifacts when stdin is not an interactive terminal");
     CHECK(result.stderrText.find("--yes") != std::string::npos,
@@ -1550,6 +1603,7 @@ static void test_cli_commands() {
     test_create_writes_lockfile_for_generated_project();
     test_legacy_and_malformed_project_manifest_gate_behavior();
     test_project_root_stops_at_vcs_boundary();
+    test_clean_preserves_compiler_assigned_identity_tags();
     test_clean_preserves_artifacts_without_confirmation();
     test_command_signatures_exist();
     test_count_passed();
