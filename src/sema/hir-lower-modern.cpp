@@ -877,9 +877,10 @@ std::string HirLowerModern::genericInstanceSymbol(session::ModuleKey module_key,
     std::string symbol = functionQualifierPrefix(module_key, decl);
     symbol += decl.name;
     // Signature context from the template's declared parameter types (the
-    // implicit `self` is written `*Owner` and the return type is excluded). It
+    // implicit `self` and the return type are excluded, ADR-0066 D1). It
     // distinguishes overloads sharing a name and owner.
-    symbol += frontend::functionSignature(*snapshot_.findModule(module_key)->frontend, decl);
+    symbol += frontend::functionSignature(*snapshot_.findModule(module_key)->frontend, decl,
+                                          /*includeImplicitSelf=*/false);
 
     // Concrete arguments: owner arguments first, then the function's own. Each
     // is the two 64-bit words of its 128-bit canonical type id in hex. The same

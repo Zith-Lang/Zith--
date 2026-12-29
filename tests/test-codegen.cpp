@@ -5195,6 +5195,31 @@ static void test_overloaded_functions_link_and_run() {
           "the three-parameter overload is emitted under its own linkage name");
 }
 
+// ADR-0066 D1: the implicit `self` and the return type are not part of a
+// generic instance's symbol identity.  A generic method's linkage name must
+// therefore spell only its own declared parameters, so `map(self, value: U)`
+// mangles as `map(U)` and never as `map(*Owner,U)`.
+static void test_generic_method_symbol_omits_implicit_self() {
+    ModernFileCodegenTest t;
+    t.opts.flags.emitIr(true);
+    t.write("main.zithm", "struct Box<T> {\n"
+                         "    value: T,\n"
+                         "    fn map<U>(self, value: U): T { return self->value; }\n"
+                         "}\n"
+                         "fn main(): i32 {\n"
+                         "    let b = Box<i32> { value: 1 };\n"
+                         "    return b.map<f64>(1.0);\n"
+                         "}\n");
+
+    auto r = t.run();
+    CHECK(r.ok, "a generic method instance compiles, links and runs");
+    CHECK_EQ(r.exitCode, 1, "the instance reads the receiver's stored value");
+    CHECK(r.output.find("@\"main.Box.map(U)@") != std::string::npos,
+          "the generic method symbol omits the implicit self (map(U), not map(*Box,U))");
+    CHECK(r.output.find("map(*Box,U)") == std::string::npos,
+          "the implicit self never appears in the generic method symbol");
+}
+
 static void test_extern_variadic_call_runs() {
     ModernFileCodegenTest t;
     t.opts.flags.emitIr(true);
@@ -6426,6 +6451,8 @@ static void test_codegen() {
     test_struct_type_has_fields_in_ir();
     printf("Running test_overloaded_functions_link_and_run\n");
     test_overloaded_functions_link_and_run();
+    printf("Running test_generic_method_symbol_omits_implicit_self\n");
+    test_generic_method_symbol_omits_implicit_self();
     printf("Running test_struct_field_read_through_parameter\n");
     test_struct_field_read_through_parameter();
     printf("Running test_generic_bound_by_value_parameter_runs_without_borrow_attrs\n");

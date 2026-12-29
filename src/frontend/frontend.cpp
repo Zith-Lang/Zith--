@@ -147,7 +147,8 @@ std::string canonicalTypeString(const FrontendSnapshot &snapshot, const TypeExpr
     return "?";
 }
 
-std::string functionSignature(const FrontendSnapshot &snapshot, const Declaration &decl) {
+std::string functionSignature(const FrontendSnapshot &snapshot, const Declaration &decl,
+                              bool includeImplicitSelf) {
     std::string result = "(";
     bool first         = true;
     const auto append  = [&](const std::string &text) {
@@ -158,11 +159,13 @@ std::string functionSignature(const FrontendSnapshot &snapshot, const Declaratio
     };
     // Methods without a receiver are static in this compiler. A `self`
     // parameter without an explicit type is spelled `*Owner` so signatures
-    // stay comparable with the sema function type.
+    // stay comparable with the sema function type.  Linkage-name mangling
+    // omits it (ADR-0066 D1: the implicit `self` is not part of the symbol
+    // identity), so `includeImplicitSelf` is false there.
     const bool implicit_self = !decl.ownerName.empty() && !decl.parameters.empty() &&
                                decl.parameters.front().name == "self" &&
                                !decl.parameters.front().type;
-    if (implicit_self)
+    if (implicit_self && includeImplicitSelf)
         append("*" + decl.ownerName);
     for (size_t index = 0; index < decl.parameters.size(); ++index) {
         if (implicit_self && index == 0)
