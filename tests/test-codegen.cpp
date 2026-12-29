@@ -2599,6 +2599,46 @@ static void test_dyn_trait_by_value_char_and_enum_receiver_runtime() {
     CHECK_EQ(r.errorCount, 0u, "the char/enum dyn adapter modules pass LLVM verification");
 }
 
+// A direct (non-dyn) method call whose impl declares a by-value receiver
+// (`self: Cat`, `self: []char`, `self: i32`) must pass the concrete value. The
+// lowering passed the receiver's address, producing a call whose argument type
+// did not match the impl signature (IR verification failure).
+static void test_direct_by_value_receiver_call_runtime() {
+    ModernFileCodegenTest t;
+    t.opts.flags.emitIr(true);
+    t.write("main.zithm", "struct Cat {\n"
+                         "    n: i32,\n"
+                         "}\n"
+                         "implement Cat {\n"
+                         "    fn say(self: Cat): i32 { return self.n; }\n"
+                         "}\n"
+                         "trait Len {\n"
+                         "    fn len(self): i32;\n"
+                         "}\n"
+                         "implement []char as Len {\n"
+                         "    fn len(self: []char): i32 { return @lengthOf(self) as i32; }\n"
+                         "}\n"
+                         "trait Foo {\n"
+                         "    fn value(self): i32;\n"
+                         "}\n"
+                         "implement i32 as Foo {\n"
+                         "    fn value(self: i32): i32 { return self + 1; }\n"
+                         "}\n"
+                         "fn main(): i32 {\n"
+                         "    var c: Cat = Cat { n: 4 };\n"
+                         "    var arr: [3]char = ['a', 'b', 'c'];\n"
+                         "    let s: []char = raw arr[0..3];\n"
+                         "    var x: i32 = 33;\n"
+                         "    return c.say() + s.len() + x.value() + 1;\n"
+                         "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "direct by-value receiver calls use the modern codegen pipeline");
+    CHECK(r.ok, "struct, slice and primitive by-value receivers compile, link and run");
+    CHECK_EQ(r.errorCount, 0u, "the by-value receiver module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 42, "each by-value receiver is passed as the concrete value");
+}
+
 static void test_dyn_trait_lend_dyn_receiver_dispatch_runtime() {
     ModernFileCodegenTest t;
     t.opts.flags.emitIr(true);
@@ -6281,6 +6321,8 @@ static void test_codegen() {
     test_dyn_trait_by_value_struct_receiver_dispatch_runtime();
     printf("Running test_dyn_trait_by_value_char_and_enum_receiver_runtime\n");
     test_dyn_trait_by_value_char_and_enum_receiver_runtime();
+    printf("Running test_direct_by_value_receiver_call_runtime\n");
+    test_direct_by_value_receiver_call_runtime();
     printf("Running test_dyn_trait_lend_dyn_receiver_dispatch_runtime\n");
     test_dyn_trait_lend_dyn_receiver_dispatch_runtime();
     printf("Running test_dyn_interface_field_access_is_rejected\n");

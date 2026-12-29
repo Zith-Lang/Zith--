@@ -294,6 +294,20 @@ float nested in a struct returned true. Fix: `Ne` now emits `CreateFCmpUNE`
 (unordered-or-not-equal), matching the aggregate path and the VM. Regression:
 `test_float_nan_comparison_runtime`.
 
+### P. Direct method call with a by-value receiver passed the address (ICE)
+
+A direct (non-`dyn`) call to an impl method that declares a by-value receiver
+(`fn say(self: Cat)`, `fn len(self: []char)`, `fn value(self: i32)`) failed IR
+verification with `E5001: Call parameter type does not match function
+signature`. In `HirLowerModern::lowerCall` (`src/sema/hir-lower-call.cpp`) the
+receiver lowering always passed the *address* of the base (via
+`lowerLValueAddr`), which is correct for a pointer receiver (`self` /
+`self: *T`) but hands a `ptr` where the impl signature expects the concrete
+by-value type. Fix: a `receiver_by_value` check (the callee's first parameter
+lowers to a non-`Ptr` kind) now calls `lowerExpr(base_id)` so the concrete value
+is passed. The pointer/optional/arrow paths are unchanged. Regression:
+`test_direct_by_value_receiver_call_runtime`.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return

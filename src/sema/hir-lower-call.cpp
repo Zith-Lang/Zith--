@@ -505,6 +505,20 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
                                  base_storage_ty != types::kInvalidType &&
                                  (types_.kindOf(base_storage_ty) == types::TypeKind::Ptr ||
                                   types_.kindOf(base_storage_ty) == types::TypeKind::Optional);
+        const sema::modern::TypeId callee_sema_type0 = semaTypeOfExpr(callee_id);
+        const auto *callee_fn0 = callee_sema_type0 != sema::modern::kInvalidTypeId
+                                     ? sema_.typeTable().function(callee_sema_type0)
+                                     : nullptr;
+        const auto self_type = callee_fn0 != nullptr && !callee_fn0->params.empty()
+                                   ? lowerType(callee_fn0->params[0])
+                                   : (base_sema_ty ? lowerType(base_sema_ty) : types::kInvalidType);
+        // A by-value receiver (`self: T`, `self: []T`, `self: i32`) must be
+        // handed the concrete value. The address-of path below is only correct
+        // for a pointer receiver (`self` / `self: *T`); passing the address of a
+        // by-value receiver produced a call whose argument type did not match
+        // the impl signature (IR verification failure).
+        const bool receiver_by_value =
+            self_type != types::kInvalidType && types_.kindOf(self_type) != types::TypeKind::Ptr;
         if (base_optional_aggregate && optional_has_exact_owner)
             self_arg = lowerLValueAddr(base_id);
         else if (base_optional_aggregate) {
@@ -523,6 +537,8 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
                 hir::HirUnary{hir::HirUnaryOp::Ref, payload_field, types_.internPtr(payload_type)});
         } else if (callee_expr.kind == frontend::ExprKind::Arrow || base_is_ptr)
             self_arg = lowerExpr(base_id);
+        else if (receiver_by_value)
+            self_arg = lowerExpr(base_id);
         else
             self_arg = lowerLValueAddr(base_id);
         if (self_arg == hir::kInvalidHirExpr) {
@@ -535,13 +551,6 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
             self_arg = addExpr(hir::HirSlotAddr{self_slot, base_hir_type});
         }
         args.push(self_arg);
-        const sema::modern::TypeId callee_sema_type0 = semaTypeOfExpr(callee_id);
-        const auto *callee_fn0 = callee_sema_type0 != sema::modern::kInvalidTypeId
-                                     ? sema_.typeTable().function(callee_sema_type0)
-                                     : nullptr;
-        const auto self_type = callee_fn0 != nullptr && !callee_fn0->params.empty()
-                                   ? lowerType(callee_fn0->params[0])
-                                   : (base_sema_ty ? lowerType(base_sema_ty) : types::kInvalidType);
         if (self_type != types::kInvalidType)
             arg_types.push(self_type);
     }
