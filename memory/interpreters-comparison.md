@@ -710,6 +710,25 @@ agree), and the VM variadic row widens every argument to a 64-bit register,
 losing the declared width before the conversion is chosen. It only surfaces
 when the specifier names a width the argument does not have.
 
+### AN. Leaf `else (cond) { body }` dropped the guarded body (silent wrong answer)
+
+`else if` is spelled `else (cond) { ... }` in Zith--. When such an `else` has a
+condition but no chained `else` tail (the AST operands are `[cond, then, else_cond,
+else_body]`, size 4), `HirLowerModern::lowerIf` in
+`src/sema/hir-lower-block.cpp` emitted the else-condition branch with
+`then_block == else_block == merge_block`. That terminates the block at the
+branch, and the subsequent `lowerExpr(else_value)` lowered the body into the
+already-terminated block as dead code, so the guarded value was never stored.
+Native and VM were both wrong (the bug is in HIR lowering, upstream of both).
+The `if (occ) { ... } else (not del) { return null; }` idiom in
+`stdlib/soon/collections/hash-map.zithm` (`findIndex`) silently dropped its
+`return null`. Fix: route the true arm to a dedicated `else_body_block` and the
+false arm to `merge_block`, then lower the body into that block. Regression:
+`test_leaf_else_condition_lowers_body_into_its_own_block` in
+`tests/test-hir-lower-modern.cpp` (the pre-existing
+`test_else_condition_lowers_to_branch_and_merge` only covered the chained
+`else (b) {} else {}` form).
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on
