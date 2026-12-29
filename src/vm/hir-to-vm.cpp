@@ -1810,6 +1810,17 @@ auto lowerMakeSome(LowerState &state, const hir::HirMakeSome &some) -> std::uint
         if (source == kUnassignedReg)
             return kUnassignedReg;
         copyBytes(state, base, source, inner_size);
+    } else if (state.types.kindOf(optional->inner) == types::TypeKind::Slice) {
+        // A `?[]T` payload is a `{ptr, len}` pair. Store both halves so the
+        // payload reads back with its length intact; storing only the pointer
+        // half left the length uninitialized.
+        if (static_cast<std::size_t>(value) + 1U >= state.fn->regCount)
+            return kUnassignedReg;
+        emit(state, Instr::simple(Op::StoreI64, base, value));
+        const auto lengthAddress = newTypedReg(state, ValueType::Ptr);
+        emit(state, Instr{Op::FieldPtr, lengthAddress, base, 0, 8U});
+        emit(state,
+             Instr::simple(Op::StoreI64, lengthAddress, static_cast<std::uint16_t>(value + 1U)));
     } else {
         emit(state, Instr::simple(Op::StoreI64, base, value));
     }

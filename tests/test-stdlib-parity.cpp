@@ -232,6 +232,18 @@ constexpr ParityCase kCases[] = {
      "    return raw w.data[1];\n"
      "}\n",
      nullptr},
+    // A `?[]T` payload keeps both halves of its `{ptr, len}` descriptor through
+    // the `Some` wrap and the `must` unwrap.
+    {"optional_slice_payload_roundtrip",
+     "fn main(): i32 {\n"
+     "    var a: [4]i32 = [1, 2, 3, 4];\n"
+     "    let s: ?[]i32 = raw a[1..3];\n"
+     "    if (s is null) { return 1; }\n"
+     "    let inner = must s;\n"
+     "    if (@lengthOf(inner) != 2) { return 2; }\n"
+     "    return raw inner[0];\n"
+     "}\n",
+     nullptr},
     {"optional_array_payload_roundtrip",
      "fn main(): i32 {\n"
      "    var c: ?[2]i32 = [1, 2]\n"

@@ -427,8 +427,12 @@ second, related gap: a slice-typed struct field was stored and read as a bare
 pointer (`lowerStructLiteral` stored only the pointer half; `HirField` loaded
 only the pointer half), so `@lengthOf(w.data)` and slice-field equality were
 wrong once the field was read. Both paths now move the full `{ptr, len}` pair.
-`kVmSemanticVersion` is 9. Regressions: the `slice_equality_compares_length` and
-`slice_struct_field_roundtrip` parity cases.
+The same omission existed for a `?[]T` payload: `lowerMakeSome` stored only the
+pointer half, so the length read back as uninitialized (`must`-unwrapped
+`@lengthOf` gave garbage). `lowerMakeSome` now stores both halves too.
+`kVmSemanticVersion` is 9. Regressions: the `slice_equality_compares_length`,
+`slice_struct_field_roundtrip`, and `optional_slice_payload_roundtrip` parity
+cases.
 
 ## Known issue (not fixed)
 

@@ -54,6 +54,7 @@ The VM and the native path agree on stdout and exit code for these programs.
 | `array_binding_by_value` | an array binding and a later array assignment copy the elements by value |
 | `slice_equality_compares_length` | `==`/`!=` on a slice compares both halves of its `{ptr, len}` descriptor |
 | `slice_struct_field_roundtrip` | a slice-typed struct field keeps its `{ptr, len}` pair through the literal and field read |
+| `optional_slice_payload_roundtrip` | a `?[]T` payload keeps its `{ptr, len}` pair through `Some` and `must` |
 
 ## Excluded or conditional cases
 
