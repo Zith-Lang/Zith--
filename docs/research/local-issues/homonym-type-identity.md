@@ -70,14 +70,18 @@ module-qualified and never collapse them. It must not silently pick one.
 
 ## Impact
 
-- Any project with two modules exporting the same type name gets one module's
-  types silently substituted for the other's; a call through the shadowed owner
-  runs the wrong implementation.
+- Any project that loads two modules exporting the same type name gets one
+  module's types silently substituted for the other's; a call through the
+  shadowed owner runs the wrong implementation.
 - The **stdlib itself** exports repeated type names across modules, so it is
-  directly exposed: `HashMap`/`Entry` in `soon/collections/hash-map.zithm` and
-  `soon/collections/hash_map_u64.zithm`; `IoError` in
-  `experiment/io/console-stream.zithm` and `std/io/format.zithm`; `Result` in
-  `experiment/result.zithm` and `soon/result.zithm`.
+  the precondition for this defect: `HashMap`/`Entry` in
+  `soon/collections/hash-map.zithm` and `soon/collections/hash_map_u64.zithm`;
+  `IoError` in `experiment/io/console-stream.zithm` and
+  `std/io/format.zithm`; `Result` in `experiment/result.zithm` and
+  `soon/result.zithm`. No stdlib module today loads both members of a repeated
+  pair (checked: nothing `from`/`import`s both `hash-map` and `hash_map_u64`),
+  so the stdlib is not yet broken by it — it is a latent hazard that any
+  consumer loading both modules triggers.
 - The ABI/identity acceptance gate cannot be closed while this stands: a
   canonical id that ignores the defining module for same-named types breaks
   ADR-0066 D1 (the symbol must separate same-named methods from different
