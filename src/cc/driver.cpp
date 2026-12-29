@@ -399,9 +399,34 @@ std::string displayCommand(const std::vector<std::string> &arguments) {
     return command;
 }
 
-DiscoveryResult discoverCSources(const std::vector<std::string> &roots) {
+DiscoveryResult discoverCSources(const std::vector<std::string> &roots,
+                                 const std::vector<std::string> &excludedRoots) {
     DiscoveryResult result;
     namespace fs = std::filesystem;
+
+    // Compiler-owned artifact trees (for example `<project>/cache`) are never C
+    // sources. Generated C ABI adapters are written under
+    // `<project>/cache/c-obj/<target>/adapters/`, so a source root that contains
+    // the project (for example `.`) must not discover them: otherwise each
+    // adapter is compiled both as a discovered source and as an adapter, and the
+    // duplicate object fails the link with a multiple-definition error.
+    std::vector<fs::path> excluded;
+    excluded.reserve(excludedRoots.size());
+    for (const auto &root : excludedRoots)
+        excluded.push_back(fs::path(root).lexically_normal());
+    const auto isExcluded = [&](const fs::path &path) {
+        const fs::path candidate = path.lexically_normal();
+        for (const auto &root : excluded) {
+            auto rootIt = root.begin();
+            auto pathIt = candidate.begin();
+            for (; rootIt != root.end() && pathIt != candidate.end() && *rootIt == *pathIt;
+                 ++rootIt, ++pathIt) {
+            }
+            if (rootIt == root.end())
+                return true;
+        }
+        return false;
+    };
 
     memory::FlatSet<std::string> seen;
     for (const auto &root : roots) {
@@ -426,7 +451,9 @@ DiscoveryResult discoverCSources(const std::vector<std::string> &roots) {
 
         while (it != end) {
             const auto current = *it;
-            if (current.is_regular_file(error) && current.path().extension() == ".c") {
+            if (current.is_directory(error) && isExcluded(current.path())) {
+                it.disable_recursion_pending();
+            } else if (current.is_regular_file(error) && current.path().extension() == ".c") {
                 const std::string canonical = fs::weakly_canonical(current.path()).string();
                 if (seen.insert(canonical))
                     result.sourcePaths.push_back(canonical);

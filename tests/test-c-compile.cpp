@@ -209,6 +209,59 @@ void test_c_source_roots_deduplicate_overlaps() {
              "overlapping roots do not compile the same C source twice");
 }
 
+void test_discover_c_sources_skips_excluded_roots() {
+    TempProject project;
+    project.write("native/a.c", "int a(void) { return 1; }\n");
+    project.write("cache/c-obj/adapters/generated.c", "int generated(void) { return 0; }\n");
+    project.write("cache/other.c", "int other(void) { return 0; }\n");
+
+    const auto discovered =
+        cc::discoverCSources({project.root.string()},
+                             {(project.root / "cache").string()});
+    CHECK(discovered.ok, "discovery over the project root succeeds");
+    CHECK_EQ(discovered.sourcePaths.size(), 1u,
+             "discovery skips compiler artifact trees under the excluded root");
+    if (!discovered.sourcePaths.empty())
+        CHECK(discovered.sourcePaths[0].find("native") != std::string::npos &&
+                  discovered.sourcePaths[0].find("a.c") != std::string::npos,
+              "the discovered source is the real project C file");
+}
+
+#ifdef ZITH_ENABLE_C_INTEROP
+void test_incremental_rebuild_with_generated_adapter_links_once() {
+    TempProject project;
+    project.write("shapes.h", "typedef struct { int x; int y; } Point;\n"
+                              "Point make_point(int x, int y);\n"
+                              "int point_sum(Point p);\n");
+    project.write("shapes.c", "#include \"shapes.h\"\n"
+                              "Point make_point(int x, int y) { Point p = { x, y }; return p; }\n"
+                              "int point_sum(Point p) { return p.x + p.y; }\n");
+    project.write("main.zithm", "import \"shapes.h\";\n"
+                               "fn main(): i32 {\n"
+                               "    let p = raw make_point(10, 32);\n"
+                               "    return raw point_sum(p);\n"
+                               "}\n");
+    // A source root that contains the project root is what made the compiler's
+    // own generated adapter `.c` files discoverable on the second build.
+    project.write("ZithProject.toml", "[ffi]\n"
+                                      "c_source_dirs = [\".\"]\n");
+
+    const auto buildOnce = [&]() {
+        memory::Arena arena;
+        Options opts(arena);
+        session::CompilationSession session(opts, (project.root / "main.zithm").string());
+        session.setBuffered(true);
+        session.setAlwaysEmitObject(true);
+        CHECK(session.run(), "codegen reaches object emission");
+        return session.linkAndExec();
+    };
+
+    CHECK(buildOnce(), "the first build links and executes");
+    CHECK(buildOnce(),
+          "an incremental rebuild with a generated adapter present still links once");
+}
+#endif
+
 void test_invalid_c_source_aborts_link() {
     TempProject project;
     project.write("main.zithm", "fn main(): i32 { return 0; }\n");
@@ -264,6 +317,10 @@ void test_c_compile() {
     test_project_config_reads_c_source_dirs();
     test_c_sources_compile_and_link();
     test_c_source_roots_deduplicate_overlaps();
+    test_discover_c_sources_skips_excluded_roots();
+#ifdef ZITH_ENABLE_C_INTEROP
+    test_incremental_rebuild_with_generated_adapter_links_once();
+#endif
     test_invalid_c_source_aborts_link();
 #ifdef ZITH_ENABLE_C_INTEROP
     test_libclang_header_import_can_link_discovered_c_source();

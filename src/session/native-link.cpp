@@ -110,8 +110,16 @@ bool CompilationSession::prepareNativeLinkInputs() {
             resolvedRoots.push_back(canonical);
     }
 
-    const auto discovery =
-        resolvedRoots.empty() ? cc::DiscoveryResult{} : cc::discoverCSources(resolvedRoots);
+    // Never discover C sources inside the compiler's own artifact trees: the
+    // generated C ABI adapters live under `cache/c-obj/<target>/adapters/`, and
+    // a root that contains the project (for example `.`) would otherwise pick
+    // them up and link each adapter twice.
+    std::vector<std::string> excludedRoots;
+    for (const auto *name : {"cache", ".zith-cache", ".zith-identity"})
+        excludedRoots.push_back((fs::path(mProjectRoot) / name).string());
+    const auto discovery = resolvedRoots.empty()
+                               ? cc::DiscoveryResult{}
+                               : cc::discoverCSources(resolvedRoots, excludedRoots);
     for (const auto &diag : discovery.diagnostics) {
         writeOutput("%s[error]%s %s\n", ansicolor("\033[31m"), ansicolor("\033[0m"),
                     diag.message.c_str());

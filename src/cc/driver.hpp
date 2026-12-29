@@ -73,7 +73,12 @@ struct LinkResult {
     std::vector<Diagnostic> diagnostics;
 };
 
-DiscoveryResult discoverCSources(const std::vector<std::string> &roots);
+/// Recursively discovers `*.c` sources under `roots`. Directories under any of
+/// `excludedRoots` are compiler-owned artifact trees (for example the project
+/// `cache/`) and are never scanned, so generated C ABI adapters are not
+/// recompiled as project sources.
+DiscoveryResult discoverCSources(const std::vector<std::string> &roots,
+                                 const std::vector<std::string> &excludedRoots = {});
 CCompileResult compileCSource(const CCompileRequest &request);
 LinkResult linkNative(const LinkRequest &request);
 bool isValidLibraryName(std::string_view name);

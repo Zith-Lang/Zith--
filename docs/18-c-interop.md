@@ -313,7 +313,10 @@ defines = ["MYLIB_FEATURE=1"]
 `c_source_dirs` is scanned recursively for `*.c` files and compiles each one into
 `cache/c-obj/<target>/...` before the native link step. Only roots declared there or through the
 repeatable `--c-source-dir <DIR>` flag participate in C compilation. `-I` does not imply source
-discovery.
+discovery. The scan never descends into the compiler's own artifact trees (`cache/`,
+`.zith-cache/`, `.zith-identity/` under the project root), so a root that contains the project
+(for example `c_source_dirs = ["."]`) does not pick up generated C ABI adapters and compile them
+twice.
 
 `-I`, `-D`, `-L`, `-l`, and `--c-source-dir` add command-line values after project values.
 Library names are validated and linked without passing a shell command string.
