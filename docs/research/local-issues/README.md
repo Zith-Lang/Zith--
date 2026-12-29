@@ -54,6 +54,13 @@ rule, but the defect is established.
   enum variant into an unannotated local hangs codegen at ~99% CPU. The stdlib
   uses this pattern.
 
+## Needs Triage (contract and scope)
+
+- [Generic overloads by arity](generic-arity-overload.md): same-name generic
+  functions differing only in parameter count fail with `E2007`; decide whether
+  they belong to the contract (the roadmap Step 2 lists "generic argument
+  arity" as a coverage case).
+
 ## Resolved Locally
 
 - [Reconcile plain named-block exits](named-block-break-contract.md):

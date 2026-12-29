@@ -146,6 +146,23 @@ under a timeout so a hang fails instead of hanging the suite.
 
 **Dossier:** [Imported enum value hang](imported-enum-value-hang.md).
 
+## Generic Overloads By Arity
+
+**Question:** Do same-name generic functions that differ only in parameter
+count belong to the beta contract?
+
+**Evidence:** `fn gen<T>(a: T)` plus `fn gen<T>(a: T, b: T)` fail at the call
+site with `E2007: function call arity mismatch`; the same two functions without
+generics pass. `docs/impl-status.md:69` claims overloading by parameter count
+and types works (F-33) without qualifying generics, and the roadmap Step 2
+lists "generic argument arity" as a coverage case.
+
+**Decision:** If in contract, it is a defect (the symbol identity already
+encodes argument count). If out, document the boundary and restate the roadmap
+coverage case as the arity of a single generic function's arguments.
+
+**Dossier:** [Generic overloads by arity](generic-arity-overload.md).
+
 The resolved named-block exit decision is not part of this register. See
 [`named-block-break-contract.md`](named-block-break-contract.md) for the
 2026-12-26 post-beta disposition.
