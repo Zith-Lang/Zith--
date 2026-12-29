@@ -678,12 +678,15 @@ llvm::Value *CodeGenEmit::emitBinary(const hir::HirBinary &bin, const hir::HirMo
     // result type: a comparator's result is bool.
     const auto signed_type = bin.operand_type != types::kInvalidType ? bin.operand_type : bin.type;
     if (signed_type != types::kInvalidType) {
-        auto &ty = types_.lookup(signed_type);
-        types::visitType(
-            ty, common::overloaded{
-                    [&](const types::TypeInt &i) { isUnsigned = !types::isSignedWidth(i.width); },
-                    [&](const auto &) {},
-                });
+        // Signedness applies to every integer-shaped kind. Recognising only
+        // `Int` made `char` comparisons signed, so `a > b` for two `char`
+        // values above 127 (e.g. 200 vs 10) disagreed with the VM, which
+        // compares `char` unsigned. `isSignedType` resolves `Enum` through its
+        // underlying width too.
+        const auto signed_kind = types_.kindOf(signed_type);
+        if (signed_kind == types::TypeKind::Int || signed_kind == types::TypeKind::Char ||
+            signed_kind == types::TypeKind::Enum)
+            isUnsigned = !isSignedType(signed_type);
     }
     switch (bin.op) {
     case hir::HirBinaryOp::Add:

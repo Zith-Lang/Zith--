@@ -325,6 +325,19 @@ the two float arms now key on the existing `from_int`/`to_int` predicates
 `fptosi`/`fptoui`. `char` is unsigned, so `f64 as char` emits `fptoui`.
 Regression: `test_char_and_enum_float_cast_runtime`.
 
+### R. `char` comparisons used signed ordering (native/VM divergence)
+
+`emitBinary` (`src/codegen/codegen-emit-expr.cpp`) derived a comparison's
+signedness by matching only `TypeKind::Int`, so a `char` (and a `char`-valued
+enum) operand left `isUnsigned` false and emitted a signed `icmp`. `char` is
+unsigned, so `a > b` for two `char` values above 127 (e.g. `200 as char` vs
+`10 as char`) emitted `icmp sgt` (false, since 200 is negative as i8) while the
+VM compares `char` unsigned and returns true. Fix: the signedness probe now
+keys on every integer-shaped kind (`Int`, `Char`, `Enum`) and reuses
+`isSignedType`, which resolves an `Enum` through its underlying width. A signed
+enum keeps its signed comparison (`icmp sgt`/`slt`). Regression:
+`test_char_and_enum_comparison_signedness_runtime`.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return

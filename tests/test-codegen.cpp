@@ -2838,6 +2838,36 @@ static void test_char_and_enum_float_cast_runtime() {
           "f64 -> char emits fptoui (char is unsigned)");
 }
 
+// `char` is unsigned and an `enum`'s signedness comes from its underlying
+// width, but `emitBinary` derived signedness only from `TypeKind::Int`. A
+// `char` comparison therefore emitted a signed `icmp`, so `a > b` for values
+// above 127 (e.g. 200 vs 10) disagreed with the VM, which compares `char`
+// unsigned. A signed enum must keep its signed comparison.
+static void test_char_and_enum_comparison_signedness_runtime() {
+    ModernFileCodegenTest t;
+    t.opts.flags.emitIr(true);
+    t.write("main.zithm", "enum Signed { Neg = -1, Pos = 1 }\n"
+                         "fn main(): i32 {\n"
+                         "    var a: char = 200 as char;\n"
+                         "    var b: char = 10 as char;\n"
+                         "    if (b > a) { return 1; }\n"
+                         "    if (not (a >= b)) { return 2; }\n"
+                         "    var n: Signed = Signed.Neg;\n"
+                         "    var p: Signed = Signed.Pos;\n"
+                         "    if (n > p) { return 3; }\n"
+                         "    return 0;\n"
+                         "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "char/enum comparisons use the modern codegen pipeline");
+    CHECK(r.ok, "char and enum comparisons compile, link, and run");
+    CHECK_EQ(r.errorCount, 0u, "the char/enum comparison module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 0, "char compares unsigned and a signed enum compares signed");
+    CHECK(r.output.find("icmp ugt i8") != std::string::npos, "char > emits an unsigned icmp");
+    CHECK(r.output.find("icmp sgt i32") != std::string::npos,
+          "a signed enum > keeps its signed icmp");
+}
+
 static void test_narrowing_numeric_cast_literal_diagnostics() {
     ModernFileCodegenTest t;
 
@@ -6369,6 +6399,8 @@ static void test_codegen() {
     test_numeric_cast_codegen();
     printf("Running test_char_and_enum_float_cast_runtime\n");
     test_char_and_enum_float_cast_runtime();
+    printf("Running test_char_and_enum_comparison_signedness_runtime\n");
+    test_char_and_enum_comparison_signedness_runtime();
     printf("Running test_narrowing_numeric_cast_literal_diagnostics\n");
     test_narrowing_numeric_cast_literal_diagnostics();
     printf("Running test_narrowing_numeric_cast_const_diagnostics\n");
