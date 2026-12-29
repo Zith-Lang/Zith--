@@ -879,7 +879,10 @@ hir::HirExprId HirLowerModern::lowerCast(const frontend::Expression &expr,
 
     // Nominal casts (`T as Nominal` / `Nominal as T`) are lowered as the
     // one-field wrapper's literal/extraction, not as numeric conversions.
-    if (types_.kindOf(type) == types::TypeKind::Struct && from != type) {
+    // A bare `opaque` source is excluded: `raw opaque as S` must extract the
+    // erased payload, not wrap the opaque value in a one-field `S` literal
+    // (which emitted `insertvalue %S, { ptr, i32 }`, invalid IR).
+    if (!from_opaque && types_.kindOf(type) == types::TypeKind::Struct && from != type) {
         const auto wrapper_count = types_.fieldCount(type);
         if (wrapper_count == 1U) {
             hir::HirStructLiteral literal(arena_);

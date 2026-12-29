@@ -745,6 +745,32 @@ static void test_bare_opaque_raw_and_mismatch_runtime() {
     CHECK_EQ(r.exitCode, 2, "checked extraction of a mismatched type returns null");
 }
 
+// `raw opaque as S` where `S` is a one-field struct used to wrap the opaque
+// value in a one-field `S` struct literal (the nominal-wrapper cast path) before
+// the opaque-extraction branch could run, emitting `insertvalue %S, { ptr, i32 }`
+// and failing IR verification (E5001). The one-field wrapper path must not fire
+// for a bare-opaque source.
+static void test_bare_opaque_raw_struct_extraction_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "struct One { n: i32 }\n"
+                          "struct Two { n: i32, m: i32 }\n"
+                          "fn main(): i32 {\n"
+                          "    var a: One = One { n: 9 };\n"
+                          "    let oa: opaque = a as opaque;\n"
+                          "    let back: One = raw oa as One;\n"
+                          "    var b: Two = Two { n: 3, m: 4 };\n"
+                          "    let ob: opaque = b as opaque;\n"
+                          "    let backb: Two = raw ob as Two;\n"
+                          "    return back.n + backb.n + backb.m;\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "raw opaque struct extraction uses the modern codegen pipeline");
+    CHECK(r.ok, "raw opaque as a struct compiles, links and runs");
+    CHECK_EQ(r.errorCount, 0u, "the raw opaque struct extraction module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 16, "raw opaque as a struct returns the erased payload");
+}
+
 static void test_bare_opaque_raw_pointer_same_payload_same_allocation_runtime() {
     ModernFileCodegenTest t;
     t.write("main.zithm", "fn main(): i32 {\n"
@@ -6023,6 +6049,7 @@ static void test_codegen() {
     test_raw_opaque_round_trip_runtime();
     test_bare_opaque_runtime();
     test_bare_opaque_raw_and_mismatch_runtime();
+    test_bare_opaque_raw_struct_extraction_runtime();
     test_bare_opaque_raw_pointer_same_payload_same_allocation_runtime();
     test_bare_opaque_raw_pointer_different_payload_runtime();
     test_bare_opaque_raw_pointer_literal_after_narrow_runtime();

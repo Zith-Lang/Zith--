@@ -252,6 +252,20 @@ still diagnose cleanly (`E5001 const initializer ... is not a constant
 expression`) rather than crash, since the referenced global has no initializer
 yet. Regression: `test_const_global_referencing_another_const`.
 
+### M. `raw opaque as <one-field struct>` wrapped instead of extracting
+
+`var back: S = raw o as S` (or `o as S`) where `S` is a one-field struct emitted
+`insertvalue %S, { ptr, i32 }` and failed IR verification (E5001). In
+`HirLowerModern::lowerCast` (`src/sema/hir-lower-expr-value.cpp`) the
+"nominal wrapper" cast path (`T as Nominal` for a one-field struct) ran *before*
+the `from_opaque` extraction branch, so it wrapped the opaque `{ ptr, u32 }`
+value in a one-field `S` literal instead of extracting the erased payload. Fix:
+the wrapper path is now guarded with `!from_opaque`, so a bare-opaque source
+falls through to the opaque-extraction branch (checked or `raw`). The genuine
+nominal wrapper path (`type UserId = i32; n as UserId`) is unaffected because its
+source is never opaque. Regression:
+`test_bare_opaque_raw_struct_extraction_runtime`.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return
