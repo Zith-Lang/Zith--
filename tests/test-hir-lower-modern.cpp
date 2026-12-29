@@ -605,6 +605,41 @@ void test_else_condition_lowers_to_branch_and_merge() {
     }
 }
 
+void test_leaf_else_condition_lowers_body_into_its_own_block() {
+    // A leaf `else (cond) { body }` (no chained else) guards the body with the
+    // else condition. The body must lower into a dedicated block that branches
+    // on the condition and jumps to merge; a prior bug terminated the else
+    // block with a merge-to-merge branch and lowered the body as dead code, so
+    // the guarded value was never stored.
+    Workspace workspace;
+    workspace.writeFile("main.zithm", "fn pick(a: bool, b: bool): i32 {\n"
+                                     "    if (a) {\n"
+                                     "        1\n"
+                                     "    } else (b) {\n"
+                                     "        2\n"
+                                     "    }\n"
+                                     "}\n");
+
+    memory::Arena arena;
+    Options options(arena);
+    auto session = makeSession(workspace, arena, options, "main.zithm");
+
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "modern lowering succeeds for leaf else condition");
+
+    const auto &hir  = session.hirModule();
+    const auto *pick = findFunction(hir, session.interner(), "pick");
+    CHECK(pick != nullptr, "leaf else-condition function is present in HIR");
+    if (pick != nullptr) {
+        CHECK(pick->blocks.size() >= 5u,
+              "leaf else condition creates entry, then, else, else-body, and merge blocks");
+        CHECK(countTerminatorKind(hir, *pick, hir::HirExprKind::Branch) >= 2u,
+              "leaf else condition emits the initial branch and the else guard");
+        CHECK(countTerminatorKind(hir, *pick, hir::HirExprKind::Jump) >= 2u,
+              "then and else-body blocks jump to merge");
+    }
+}
+
 void test_while_continue_lowers_loop_cfg() {
     Workspace workspace;
     workspace.writeFile("main.zithm", "fn main(): i32 {\n"
@@ -3857,6 +3892,7 @@ static void test_hir_lower_modern() {
     test_bindings_lower_to_slots();
     test_if_else_lowers_to_branch_and_merge();
     test_else_condition_lowers_to_branch_and_merge();
+    test_leaf_else_condition_lowers_body_into_its_own_block();
     test_while_continue_lowers_loop_cfg();
     test_while_break_lowers_loop_exit();
     test_labeled_nested_loop_lowers();
