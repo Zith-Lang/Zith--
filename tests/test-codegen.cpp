@@ -3706,6 +3706,46 @@ static void test_const_global_referencing_another_const() {
     CHECK_EQ(r.exitCode, 9, "each const reference resolves to the referenced const's value");
 }
 
+// A const that references a *later* const (`const B: i32 = A;` before `A` is
+// declared) is not a constant expression, so the initializer cannot be built.
+// That is a clean diagnostic. The global was already created with internal
+// linkage and no initializer, which is invalid IR; a failure path that forgot
+// to mark the module unusable made verifyWholeModule() re-report that malformed
+// global as a second, misleading ICE ("Global is external, but doesn't have
+// external or weak linkage!") on top of the precise message.
+static void test_forward_const_reference_reports_one_ice() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "const B: i32 = A;\n"
+                          "const A: i32 = 3;\n"
+                          "fn main(): i32 { return B; }\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "forward const reference uses the modern codegen pipeline");
+    CHECK(!r.ok && r.errorCount > 0,
+          "a forward const reference is reported as an error instead of compiling");
+    CHECK(r.hasMessage("is not a constant expression"),
+          "the precise 'not a constant expression' diagnostic is reported");
+    CHECK(!r.hasMessage("Global is external"),
+          "the failed global is not re-reported as a second, misleading verifier ICE");
+}
+
+// A struct-literal const initializer that references a later const has the same
+// failure shape and must likewise report exactly one diagnostic.
+static void test_forward_const_in_aggregate_reports_one_ice() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "struct P { x: i32, y: i32 }\n"
+                          "const P0: P = P { x: A, y: 4 };\n"
+                          "const A: i32 = 3;\n"
+                          "fn main(): i32 { return 0; }\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "forward const in an aggregate uses the modern codegen pipeline");
+    CHECK(!r.ok && r.errorCount > 0,
+          "a forward const reference inside a struct literal is reported as an error");
+    CHECK(!r.hasMessage("Global is external"),
+          "the malformed aggregate global is not re-reported as a verifier ICE");
+}
+
 static void test_const_global_array_of_string_pointers() {
     ModernFileCodegenTest t;
     t.write("main.zithm", "const keywords: [4]*char = [\n"
@@ -6490,6 +6530,10 @@ static void test_codegen() {
     test_const_global_runtime();
     printf("Running test_const_global_referencing_another_const\n");
     test_const_global_referencing_another_const();
+    printf("Running test_forward_const_reference_reports_one_ice\n");
+    test_forward_const_reference_reports_one_ice();
+    printf("Running test_forward_const_in_aggregate_reports_one_ice\n");
+    test_forward_const_in_aggregate_reports_one_ice();
     test_const_global_array_of_string_pointers();
     printf("Running test_const_global_array_of_states\n");
     test_const_global_array_of_states();

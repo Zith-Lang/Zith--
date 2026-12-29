@@ -415,6 +415,12 @@ void CodeGen::emitConstGlobals(hir::HirModule &hirModule) {
                       std::string(interner_.lookup(global.name).data(),
                                   interner_.lookup(global.name).size()) +
                       "' is not a constant expression");
+            // The global was created with internal linkage and no initializer,
+            // which is itself invalid IR ("Global is external, but doesn't have
+            // external or weak linkage!"). Mark the module unusable so
+            // verifyWholeModule() does not re-report that malformed global as a
+            // second, misleading ICE on top of this precise diagnostic.
+            invalidIR_ = true;
         } else {
             llvmGlobals[index]->setInitializer(initializer);
         }
