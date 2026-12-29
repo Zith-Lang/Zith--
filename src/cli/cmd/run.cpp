@@ -57,7 +57,10 @@ bool runThroughVirtualMachine(session::CompilationSession &session, term::UsageP
                                             : result.message.c_str());
         return false;
     }
-    std::fputs(result.output.c_str(), stdout);
+    // Write the whole buffer, not `c_str()`: captured program output may carry
+    // embedded NUL bytes (`putchar(0)`), and `fputs` would stop at the first
+    // one, truncating everything the program printed after it.
+    std::fwrite(result.output.data(), 1U, result.output.size(), stdout);
     std::fflush(stdout);
     exitCode = static_cast<int>(result.exitCode);
     return true;
@@ -124,7 +127,9 @@ int execute(const Options &opts) {
                 allPassed = false;
                 continue;
             }
-            std::fputs(result.output.c_str(), stdout);
+            // `fwrite`, not `fputs`: interpreter output may contain embedded
+            // NUL bytes, which would truncate everything after the first one.
+            std::fwrite(result.output.data(), 1U, result.output.size(), stdout);
             std::fflush(stdout);
             exitCode = static_cast<int>(result.exitCode);
             continue;

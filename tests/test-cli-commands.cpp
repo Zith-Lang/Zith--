@@ -338,6 +338,34 @@ static void test_run_virtual_machine_executes_program() {
 #endif
 }
 
+static void test_run_virtual_machine_preserves_embedded_nul_output() {
+#ifdef ZITHC_BINARY
+    CliCapture capture;
+    // `putchar(0)` emits a NUL byte into the program's stdout. The VM/interp
+    // capture path must forward the whole byte range; writing it with `fputs`
+    // stopped at the first NUL and dropped `B` (and everything after it).
+    const auto source = capture.writeSource("from c/io\n"
+                                            "fn main(): i32 {\n"
+                                            "    _ = putchar(65);\n"
+                                            "    _ = putchar(0);\n"
+                                            "    _ = putchar(66);\n"
+                                            "    return 0;\n"
+                                            "}\n");
+
+#ifdef ZITH_HAS_VM
+    const auto result = capture.run("run --virtual-machine --no-cache \"" + source.string() + "\"");
+    CHECK_EQ(result.exitCode, 0, "run --virtual-machine executes the NUL-output program");
+    CHECK_EQ(result.stdoutText, std::string("A\0B", 3),
+             "run --virtual-machine forwards bytes after an embedded NUL");
+#else
+    (void)source;
+    CHECK(true, "run --virtual-machine NUL-output check is skipped without the VM slice");
+#endif
+#else
+    CHECK(true, "CLI subprocess tests are skipped when zithc is not built");
+#endif
+}
+
 static void test_build_emit_flags_do_not_link() {
 #ifdef ZITHC_BINARY
     CliCapture capture;
@@ -348,7 +376,8 @@ static void test_build_emit_flags_do_not_link() {
     for (const std::string flag :
          {"--emit-tokens", "--emit-cst", "--emit-ast", "--emit-hir", "--emit-ir", "--emit-asm"}) {
         const auto result = capture.run("build " + flag + " \"" + source.string() + "\"");
-        CHECK_EQ(result.exitCode, 0, "`build` with a frontend-only emit flag succeeds without linking");
+        CHECK_EQ(result.exitCode, 0,
+                 "`build` with a frontend-only emit flag succeeds without linking");
         CHECK(result.stdoutText.find("build failed") == std::string::npos,
               "`build` with a frontend-only emit flag does not report a failed link");
     }
@@ -1117,15 +1146,14 @@ static void test_count_passed() {
 // ── Command surface consistency ───────────────────────────────────
 
 static void test_subcommand_help_is_its_own() {
-    char program[] = "zithc";
-    char deps[]    = "deps";
+    char program[]  = "zithc";
+    char deps[]     = "deps";
     char helpFlag[] = "--help";
-    char *argv[]   = {program, deps, helpFlag};
+    char *argv[]    = {program, deps, helpFlag};
     Cli cli;
     cli.parseArgs(3, argv);
     CHECK(cli.opts.command == Options::Command::Help, "`deps --help` dispatches to help");
-    CHECK_EQ(cli.opts.helpContext, std::string("deps"),
-             "`deps --help` remembers the deps context");
+    CHECK_EQ(cli.opts.helpContext, std::string("deps"), "`deps --help` remembers the deps context");
 
 #ifdef ZITHC_BINARY
     CliCapture capture;
@@ -1536,6 +1564,7 @@ static void test_cli_commands() {
     test_virtual_machine_flag_parse_and_stage();
     test_run_emit_vir_still_executes_program();
     test_run_virtual_machine_executes_program();
+    test_run_virtual_machine_preserves_embedded_nul_output();
     test_build_emit_flags_do_not_link();
     test_docs_options_parse_and_validate();
     test_docs_cli_rejects_invalid_options_before_compilation();
