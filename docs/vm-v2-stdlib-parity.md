@@ -51,6 +51,7 @@ The VM and the native path agree on stdout and exit code for these programs.
 | `dyn_char_receiver_value` | a `dyn` dispatch to a by-value `char` receiver loads the value from the data pointer |
 | `dyn_enum_receiver_value` | a `dyn` dispatch to a by-value `enum` receiver loads the value from the data pointer |
 | `array_return_by_value` | an array-returning function copies its result into caller-owned storage |
+| `array_binding_by_value` | an array binding and a later array assignment copy the elements by value |
 
 ## Excluded or conditional cases
 
@@ -70,9 +71,11 @@ diagnostic measured on the current tree.
 | `inplace_opaque_contract` | allocator and `InPlace` contracts | passes on both paths |
 
 The slot-size rule (`unsupported slot size in v2 lowering`) is not the blocker
-for any of these cases. It applies to memory-backed slots whose rounded size is
-0 or above `0xFFFF`. It is covered by `test_vm_v2_slot_size_limit_for_memory_struct`
-in `tests/test-vm-v2.cpp`.
+for any of these cases. It applies to memory-backed slots whose rounded size
+exceeds `0xFFFF`. A zero-sized slot (an empty array, or a struct whose only
+field is one) is valid and the prologue allocates one byte for it so it still
+has a distinct, non-null address. It is covered by
+`test_vm_v2_slot_size_limit_for_memory_struct` in `tests/test-vm-v2.cpp`.
 
 The allow-list accepts only unsupported status 5 for these excluded cases.
 Remove an allowance only when a case is in scope and has passing parity

@@ -168,7 +168,7 @@ void test_wasm_playground_structured_diagnostics() {
     const auto trapStatus = runSource("fn main(): i32 {\n"
                                       "    let values: [1]i32 = [7];\n"
                                       "    let index: i32 = 2;\n"
-                                      "    raw values[index]\n"
+                                      "    must values[index]\n"
                                       "}\n");
     CHECK_EQ(trapStatus, 3, "runtime trap keeps the existing status code");
     const auto trapJson = diagnosticsJson();

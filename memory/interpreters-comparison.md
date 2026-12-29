@@ -388,6 +388,28 @@ on `isPointerValued` (aggregates **and** arrays) at every decision site
 `test_vm_v2_array_return_copies_by_value` and the `array_return_by_value`
 parity case.
 
+### V. VM array binding aliased the source instead of copying (silent wrong answer)
+
+The VM analog of value semantics for arrays. An array's register held its
+element base pointer and arrays were *not* memory-backed, so a by-value binding
+`var b: [3]i32 = a;` (or a later `b = a`) just moved the source base pointer
+into `b`'s slot. Writing one array was then visible through the other, while
+native copies the elements. `raw a[0] = 99; return raw b[0];` returned 99 (VM)
+instead of 5 (native), and the mirrored probe returned 99 instead of 5. Fix:
+arrays are now memory-backed slots like aggregates. `isMemorySlotType` includes
+`isPointerValued` (aggregates and arrays), so the prologue allocates a fresh
+slot per array binding and the initializer/assignment path copies the elements
+via `copyBytes`, matching the struct path. A zero-sized slot (an empty array, or
+a struct whose only field is one) is valid: `layoutSize` keeps reporting
+`@sizeOf([0]T) = 0` (native fidelity), and the prologue allocates a minimum of
+one byte so the slot still has a distinct, non-null address. This changed the
+`raw` out-of-bounds index behavior: with the array now in its own slot, a `raw`
+OOB read is plain UB (the VM only traps past the arena, not per-array), so the
+`must`-checked index (which yields null then traps with `R10003`) is the VM's
+actual out-of-bounds guarantee. `kVmSemanticVersion` is 8. Regressions:
+`test_vm_v2_array_binding_copies_by_value` and the `array_binding_by_value`
+parity case.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return
@@ -413,7 +435,9 @@ patched.
 - Integer division by zero traps (`llvm.trap`, exit 132) instead of returning a
   wrong value; the VM v2 path traps with `RunStatus::Trap` in step, so native
   and VM agree.
-- Out-of-bounds slice/array index traps via the emitted `R10001` bounds check.
+- A checked out-of-bounds index (`values[i]` with a runtime index) yields null;
+  `must` on it traps (`R10003`). A `raw` index is unchecked UB and is not a
+  bounds-check guarantee on either path (the VM only traps past the arena).
 - `for (i in lo..hi)` is closed-closed per `docs/Zith--.md` (`0..4` iterates
   0..=4), so reading `arr[4]` from `for (i in 0..4)` is the specified behavior,
   not an off-by-one.

@@ -1493,15 +1493,16 @@ void test_vm_v2_slot_size_limit_for_memory_struct() {
     CHECK(rejected.message == "unsupported slot size in v2 lowering",
           "oversized memory slot reports the slot size status message");
 
-    // A zero-sized memory slot is rejected by the same rule. The empty struct
-    // above still gets a non-zero rounded size, so only [0]char reaches it.
+    // A zero-sized memory slot (a struct whose only field is `[0]char`) is
+    // valid: it still needs a distinct, non-null address, so the prologue
+    // allocates one byte for it, matching how an empty aggregate is handled.
     vm::LowerResult zeroSized;
     vm::RunResult zeroRun;
     CHECK(lowerSlotSource(0, zeroSized, zeroRun),
           "struct with a zero-sized array reaches the VM lowering stage");
-    CHECK(!zeroSized.ok, "zero-sized memory slot is rejected by VM lowering");
-    CHECK(zeroSized.message == "unsupported slot size in v2 lowering",
-          "zero-sized memory slot reports the slot size status message");
+    CHECK(zeroSized.ok, "zero-sized memory slot lowers into VM v2");
+    CHECK(zeroRun.status == vm::RunStatus::Ok && zeroRun.exitCode == 3,
+          "zero-sized memory slot runs with the native exit code");
 }
 
 void test_vm_v2_extern_putchar() {
@@ -2681,6 +2682,47 @@ void test_vm_v2_array_return_copies_by_value() {
                 "v2 VM copies a returned array instead of aliasing the argument");
 }
 
+void test_vm_v2_array_binding_copies_by_value() {
+    // An array's register holds its element base pointer, so before arrays were
+    // memory-backed a by-value binding (`var b: [3]i32 = a;`) just aliased the
+    // source base pointer and a later write to one was visible through the
+    // other. Native copies the elements by value. Both the `let`/`var`
+    // initializer and the later `b = a` assignment must copy.
+    runVmSource("array-binding-initializer",
+                "fn main(): i32 {\n"
+                "    var a: [3]i32 = [5, 6, 7];\n"
+                "    var b: [3]i32 = a;\n"
+                "    raw a[0] = 99;\n"
+                "    return raw b[0];\n"
+                "}\n",
+                5, "array binding source lowers into the v2 VM",
+                "v2 VM runs an array binding initializer",
+                "v2 VM copies an array binding by value instead of aliasing");
+
+    runVmSource("array-binding-assignment",
+                "fn main(): i32 {\n"
+                "    var a: [3]i32 = [5, 6, 7];\n"
+                "    var b: [3]i32 = [0, 0, 0];\n"
+                "    b = a;\n"
+                "    raw a[1] = 42;\n"
+                "    return raw b[1];\n"
+                "}\n",
+                6, "array assignment source lowers into the v2 VM",
+                "v2 VM runs an array assignment",
+                "v2 VM copies an array assignment by value instead of aliasing");
+
+    runVmSource("array-binding-write-isolation",
+                "fn main(): i32 {\n"
+                "    var a: [3]i32 = [5, 6, 7];\n"
+                "    var b: [3]i32 = a;\n"
+                "    raw b[0] = 99;\n"
+                "    return raw a[0];\n"
+                "}\n",
+                5, "array write-isolation source lowers into the v2 VM",
+                "v2 VM runs an array binding write",
+                "v2 VM keeps the source array unchanged when the copy is written");
+}
+
 void test_vm_v2_narrow_arithmetic_wraps() {
     // Native arithmetic on a narrow integer wraps the result to the declared
     // width (i8 100 * 100 -> -56, i16 32767 + 1 -> -32768, i32 65536 * 65536 ->
@@ -2785,7 +2827,7 @@ void test_vm_v2_dynamic_array_index_traps() {
         output << "fn main(): i32 {\n"
                   "    let values: [2]i32 = [10, 20];\n"
                   "    let index: i32 = 2;\n"
-                  "    raw values[index]\n"
+                  "    must values[index]\n"
                   "}\n";
     }
 
@@ -2805,6 +2847,8 @@ void test_vm_v2_dynamic_array_index_traps() {
 
     vm::Vm vm;
     const auto result = vm.runMain(module);
+    // A checked out-of-bounds index yields null; `must` on it traps. (A `raw`
+    // index is unchecked UB, so it is not the VM's trap guarantee to make.)
     CHECK(result.status == vm::RunStatus::Trap, "dynamic array index traps out of bounds");
 
     memory::Arena negativeArena;
@@ -2912,6 +2956,7 @@ void test_vm_v2() {
     test_vm_v2_numeric_casts();
     test_vm_v2_dyn_by_value_char_and_enum_receiver();
     test_vm_v2_array_return_copies_by_value();
+    test_vm_v2_array_binding_copies_by_value();
     test_vm_v2_narrow_arithmetic_wraps();
     test_vm_v2_layout_intrinsics();
     test_vm_v2_hir_control_flow_and_dynamic_array_index();

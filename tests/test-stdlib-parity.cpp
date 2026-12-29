@@ -450,6 +450,22 @@ constexpr ParityCase kCases[] = {
      "    return 0;\n"
      "}\n",
      nullptr},
+    // An array binding copies by value: writing the copy must not be visible
+    // through the source, and a later source write must not be visible through
+    // the copy.
+    {"array_binding_by_value",
+     "fn main(): i32 {\n"
+     "    var a: [3]i32 = [5, 6, 7];\n"
+     "    var b: [3]i32 = a;\n"
+     "    raw a[0] = 99;\n"
+     "    if (raw b[0] != 5) { return 1; }\n"
+     "    var c: [3]i32 = [0, 0, 0];\n"
+     "    c = a;\n"
+     "    raw a[1] = 42;\n"
+     "    if (raw c[1] != 6) { return 2; }\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
 };
 
 std::string readFile(const fs::path &path) {

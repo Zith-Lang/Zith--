@@ -19,8 +19,10 @@ inline constexpr uint16_t kVirSchemaVersion = 2;
 // by-value `char`/`enum` receiver from the vtable data pointer instead of
 // passing the pointer itself; v7 copies an array-returning function's result
 // into a caller-owned slot instead of returning a pointer into the callee
-// frame. Cached modules from earlier versions must re-lower.
-inline constexpr uint32_t kVmSemanticVersion = 7;
+// frame; v8 makes arrays memory-backed slots so a by-value binding copies the
+// elements instead of aliasing the source base pointer. Cached modules from
+// earlier versions must re-lower.
+inline constexpr uint32_t kVmSemanticVersion = 8;
 
 /// Typed value categories used by the v2 execution IR.
 enum class ValueType : uint8_t {

@@ -133,9 +133,10 @@ auto isAggregateType(const types::TypeIntern &types, types::TypeId type) -> bool
 
 /// Scalar values are stored in linear memory like aggregates so that taking
 /// their address (`&x`) yields real storage and a write through the resulting
-/// pointer is visible to later reads of `x`. Slices keep a two-register
-/// {ptr, len} value and arrays keep their base pointer in the slot register, so
-/// neither is memory-backed here.
+/// pointer is visible to later reads of `x`. Arrays are memory-backed like
+/// aggregates so a by-value binding copies the elements instead of aliasing the
+/// source base pointer. Slices keep a two-register {ptr, len} value and are the
+/// only value kind that is not memory-backed here.
 auto isScalarSlotType(const types::TypeIntern &types, types::TypeId type) -> bool {
     if (type == types::kInvalidType)
         return false;
@@ -153,12 +154,6 @@ auto isScalarSlotType(const types::TypeIntern &types, types::TypeId type) -> boo
     }
 }
 
-/// Slot types that always require memory-backed storage. Explicitly aligned
-/// local arrays are backed separately from this type classification.
-auto isMemorySlotType(const types::TypeIntern &types, types::TypeId type) -> bool {
-    return isScalarSlotType(types, type) || isAggregateType(types, type);
-}
-
 /// Value kinds whose register representation is already a guest pointer to
 /// their storage, so loading one through a pointer yields the pointer itself
 /// rather than reading a scalar out of it. Aggregates qualify, and so does an
@@ -166,6 +161,15 @@ auto isMemorySlotType(const types::TypeIntern &types, types::TypeId type) -> boo
 auto isPointerValued(const types::TypeIntern &types, types::TypeId type) -> bool {
     return isAggregateType(types, type) ||
            (type != types::kInvalidType && types.kindOf(type) == types::TypeKind::Array);
+}
+
+/// Slot types that always require memory-backed storage: scalars, aggregates,
+/// and arrays. A slice keeps its {ptr, len} register pair and is the only value
+/// kind that is not memory-backed. Arrays are included so a by-value binding
+/// copies the elements instead of aliasing the source base pointer, matching
+/// native value semantics.
+auto isMemorySlotType(const types::TypeIntern &types, types::TypeId type) -> bool {
+    return isScalarSlotType(types, type) || isPointerValued(types, type);
 }
 
 auto valueTypeOf(const types::TypeIntern &types, types::TypeId type) -> ValueType {
@@ -3061,13 +3065,18 @@ auto lowerModule(const hir::HirModule &hir, const memory::StringInterner &intern
                 return result;
             }
             const auto size = typeSize(state.types, state.slotTypes[slot]);
-            if (size == 0U || size > 0xFFFFU) {
+            if (size > 0xFFFFU) {
                 result.ok      = false;
                 result.message = "unsupported slot size in v2 lowering";
                 return result;
             }
-            const auto count = newTypedReg(state, ValueType::I64);
-            emit(state, Instr::withImm(Op::LoadConstI64, count, static_cast<std::uint16_t>(size)));
+            // A zero-sized slot (an empty array, or a struct whose only field is
+            // one) still needs a distinct, non-null address, matching the empty
+            // aggregate case that `layoutSize` already rounds up to one byte.
+            const auto allocSize = size == 0U ? std::size_t{1} : size;
+            const auto count     = newTypedReg(state, ValueType::I64);
+            emit(state,
+                 Instr::withImm(Op::LoadConstI64, count, static_cast<std::uint16_t>(allocSize)));
             std::size_t slotAlignment = 1U;
             (void)layoutSize(state.types, state.slotTypes[slot], slotAlignment);
             slotAlignment =

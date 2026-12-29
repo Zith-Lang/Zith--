@@ -39,13 +39,20 @@ that are easy to get wrong when editing that plan.
   through the resulting pointer is visible to later reads of `x`. A scalar slot
   register holds the storage address; `HirSlotLoad` emits a load, `HirSlotStore`
   emits a store, and `HirSlotAddr`/`HirUnary(Ref)` yield the address directly.
-  Slices keep their two-register `{ptr, len}` value and arrays keep a base
-  pointer, so both stay register-backed; an array is still pointer-valued, so
-  dereferencing a `*[N]T` yields the base pointer and indexing it reads the
-  original storage. An array field of a struct is laid out inline and copied by
-  `MemCopy` like any other address-valued field. Storage for every memory-backed
-  slot is reserved once in a function prologue (not at the HIR `slot_alloca`
-  site), so a slot declared inside a loop does not allocate on every iteration.
+  Arrays are memory-backed too (like aggregates), so a by-value binding copies
+  the elements instead of aliasing the source base pointer; an array slot
+  register holds its own storage address, and `lowerSlotValue`/`lowerSlotStore`
+  copy the elements through `copyBytes`. Slices keep their two-register
+  `{ptr, len}` value and are the only value kind that stays register-backed; an
+  array is still pointer-valued, so dereferencing a `*[N]T` yields the base
+  pointer and indexing it reads the storage. An array field of a struct is laid
+  out inline and copied by `MemCopy` like any other address-valued field.
+  Storage for every memory-backed slot is reserved once in a function prologue
+  (not at the HIR `slot_alloca` site), so a slot declared inside a loop does not
+  allocate on every iteration. A zero-sized slot (an empty array, or a struct
+  whose only field is one) allocates a minimum of one byte so it still has a
+  distinct, non-null address, while `layoutSize` keeps `@sizeOf([0]T) = 0` to
+  match native.
 - A function that returns a slice by value carries the fat pointer in two
   registers: `Function::returnsSlice` marks it, the pointer half is the result
   register, and the length half is the next register. A call site reserves both
@@ -181,6 +188,19 @@ that are easy to get wrong when editing that plan.
   array returns, and `lowerDynCall` rejects an array result like an aggregate.
   Covered by `test_vm_v2_array_return_copies_by_value` and the
   `array_return_by_value` parity case; `kVmSemanticVersion` is 7.
+- Arrays are now memory-backed slots like aggregates, so a by-value binding
+  (`var b: [3]i32 = a;`) and a later assignment (`b = a`) copy the elements
+  instead of moving the source base pointer into the destination slot. Before
+  this, writing one array was visible through the other (native copies). The
+  classification `isMemorySlotType` now includes `isPointerValued` (aggregates
+  and arrays); the prologue allocates a fresh slot per array binding and
+  `lowerSlotStore` copies through `copyBytes`, exactly like the struct path. A
+  zero-sized slot allocates one byte (distinct non-null address) while
+  `layoutSize` keeps `@sizeOf([0]T) = 0`. Because the array now lives in its own
+  slot, a `raw` out-of-bounds index is plain UB (the VM only traps past the
+  arena), so the `must`-checked index is the VM's out-of-bounds guarantee.
+  Covered by `test_vm_v2_array_binding_copies_by_value` and the
+  `array_binding_by_value` parity case; `kVmSemanticVersion` is 8.
 - `tests/test-stdlib-parity.cpp` runs stdlib programs through both `zithc` and
   the VM v2 path and diffs stdout plus exit code. A status-5-only divergence is
   allowed only with a documented reason in the case table, so silent output
