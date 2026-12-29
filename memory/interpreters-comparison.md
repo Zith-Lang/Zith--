@@ -434,6 +434,26 @@ pointer half, so the length read back as uninitialized (`must`-unwrapped
 `slice_struct_field_roundtrip`, and `optional_slice_payload_roundtrip` parity
 cases.
 
+### X. VM silently wrapped 128-bit integer arithmetic (silent wrong answer)
+
+The VM v2 register model is 64-bit (`ValueType::I64`, registers are
+`std::vector<int64_t>`), so any `u128`/`i128` value whose computation exceeds
+64 bits silently wrapped while the native path computed the full width.
+Repro: `let a: u128 = 9223372036854775807; let c: u128 = a * 4; let d: u128 =
+c / 4; if (d == a) { return 1; }` returned 1 natively and 0 in the VM (the
+`a * 4` result wrapped). A second probe (`a + a + a + a` then `/ a`) returned 4
+natively and 1 in the VM. There is no 128-bit register or memory layout in v2,
+so emulating it is out of scope. Fix: a module-level reachability scan
+(`moduleUsesWideInt` in `src/vm/hir-to-vm.cpp`) rejects any reachable function
+whose signature or any expression's recorded type mentions a 128-bit integer
+or float, directly or nested inside a struct/pack/union/array/slice/optional/
+enum/alias/nominal. `lowerModule` then fails loudly with status 5 and
+`128-bit integers and floats are not supported in VM v2 lowering` instead of
+miscompiling, matching how the VM already rejects other unrepresentable
+constructs. `kVmSemanticVersion` is 10. Regressions:
+`test_vm_v2_rejects_128_bit_integers` and the `wide_integer_rejected` parity
+case.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return
@@ -452,8 +472,11 @@ patched.
 
 ## Other probes (no defect)
 
-- `i128`/`u128` literals sign/zero-extend correctly (the `IntWidth::Literal`
-  branch uses `static_cast<uint64_t>(lit.i)` with the operand's signedness).
+- `i128`/`u128` literals whose value fits in 64 bits still sign/zero-extend
+  correctly on the native path (the `IntWidth::Literal` branch uses
+  `static_cast<uint64_t>(lit.i)` with the operand's signedness). In the VM the
+  whole module is now rejected (bug X), because the register model cannot hold
+  the result of any 128-bit operation.
 - Structural `==`/`!=` on nested struct/array fields, non-niche optionals,
   tagged-union payloads and `?dyn`/`dyn` all agree with the reference.
 - Integer division by zero traps (`llvm.trap`, exit 132) instead of returning a

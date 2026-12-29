@@ -72,6 +72,7 @@ diagnostic measured on the current tree.
 | `hash_map_u64_put_get` | stdlib hash-map allocator and external FFI contracts | status 5, VM lowering: `unsupported resolved call target 'memset'`; `memset` is not in `kValidatedExterns` (`src/vm/vm-v2.cpp`) |
 | `allocator_heap_dyn_dispatch` | allocator and `dyn Allocator` contracts | passes on both paths |
 | `inplace_opaque_contract` | allocator and `InPlace` contracts | passes on both paths |
+| `wide_integer_rejected` | 128-bit integer has no 64-bit VM register | status 5, VM lowering: `128-bit integers and floats are not supported in VM v2 lowering`; native computes the full-width result |
 
 The slot-size rule (`unsupported slot size in v2 lowering`) is not the blocker
 for any of these cases. It applies to memory-backed slots whose rounded size

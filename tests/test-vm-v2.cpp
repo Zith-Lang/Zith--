@@ -1505,6 +1505,84 @@ void test_vm_v2_slot_size_limit_for_memory_struct() {
           "zero-sized memory slot runs with the native exit code");
 }
 
+// The VM register model is 64-bit, so a 128-bit integer would silently wrap.
+// Lowering must reject any reachable type that mentions `i128`/`u128` (also
+// nested in aggregates, arrays, slices and optionals) with a loud status-5
+// failure instead of miscompiling, while the same program runs natively.
+void test_vm_v2_rejects_128_bit_integers() {
+    const auto root = std::filesystem::temp_directory_path() / "zith-vm-v2-wide-int";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+
+    const auto lowerSource = [&](std::string_view name, std::string_view body,
+                                 vm::LowerResult &lowered) -> bool {
+        const auto source = root / (std::string(name) + ".zithm");
+        {
+            std::ofstream output(source, std::ios::binary | std::ios::trunc);
+            output << body;
+        }
+        memory::Arena arena;
+        Options options(arena);
+        options.includeDirs.push(ZITH_STDLIB_DIR);
+        options.targetStage = session::Stage::HirLowered;
+        session::CompilationSession session(options, source.string());
+        session.setBuffered(true);
+        if (!session.runTo(session::Stage::HirLowered))
+            return false;
+        memory::Arena vmArena;
+        vm::Module module(vmArena);
+        lowered = vm::lowerModule(session.hirModule(), session.interner(), session.types(), vmArena,
+                                  module);
+        return true;
+    };
+
+    constexpr std::string_view kMessage =
+        "128-bit integers and floats are not supported in VM v2 lowering";
+
+    vm::LowerResult direct;
+    CHECK(lowerSource("wide-direct",
+                      "fn main(): i32 {\n"
+                      "    let a: u128 = 9223372036854775807;\n"
+                      "    let c: u128 = a * 4;\n"
+                      "    let d: u128 = c / 4;\n"
+                      "    if (d == a) { return 1; }\n"
+                      "    return 0;\n"
+                      "}\n",
+                      direct),
+          "u128 arithmetic reaches the VM lowering stage");
+    CHECK(!direct.ok, "a u128 value is rejected by VM lowering");
+    CHECK(direct.message == kMessage, "the u128 rejection reports the wide-int message");
+
+    vm::LowerResult signedWide;
+    CHECK(lowerSource("wide-signed",
+                      "fn main(): i32 {\n"
+                      "    let a: i128 = -5;\n"
+                      "    let b: i128 = 100;\n"
+                      "    return (a + b) as i32;\n"
+                      "}\n",
+                      signedWide),
+          "i128 arithmetic reaches the VM lowering stage");
+    CHECK(!signedWide.ok, "an i128 value is rejected by VM lowering");
+    CHECK(signedWide.message == kMessage, "the i128 rejection reports the wide-int message");
+
+    // A 128-bit field buried in an aggregate is also caught, so the program
+    // cannot smuggle wrapping arithmetic through a struct.
+    vm::LowerResult nested;
+    CHECK(lowerSource("wide-nested",
+                      "struct Wide {\n"
+                      "    lo: u128,\n"
+                      "    label: i32,\n"
+                      "}\n"
+                      "fn main(): i32 {\n"
+                      "    var w: Wide = Wide { lo: 5, label: 7 };\n"
+                      "    return w.label;\n"
+                      "}\n",
+                      nested),
+          "a struct with a u128 field reaches the VM lowering stage");
+    CHECK(!nested.ok, "a nested u128 field is rejected by VM lowering");
+    CHECK(nested.message == kMessage, "the nested u128 rejection reports the wide-int message");
+}
+
 void test_vm_v2_extern_putchar() {
     const auto root = std::filesystem::temp_directory_path() / "zith-vm-v2-tests";
     std::filesystem::remove_all(root);
@@ -2921,6 +2999,7 @@ void test_vm_v2() {
     test_vm_v2_functions_with_stdlib();
 #endif // ZITH_ENABLE_C_INTEROP
     test_vm_v2_slot_size_limit_for_memory_struct();
+    test_vm_v2_rejects_128_bit_integers();
     test_vm_v2_extern_putchar();
     test_vm_v2_extern_snprintf_subset();
     test_vm_v2_call_range_multi_args();

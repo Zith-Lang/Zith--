@@ -363,6 +363,20 @@ constexpr ParityCase kCases[] = {
      "}\n",
      "scope: allocator and InPlace contracts (ADR-0042 excludes them). Passes on "
      "both paths; kept as a scope note"},
+    // The VM register model is 64-bit, so 128-bit integers have no
+    // representation and are rejected with status 5 instead of silently
+    // wrapping. Native computes the full-width result, so this is a documented
+    // unsupported-lowering divergence, not a parity promise.
+    {"wide_integer_rejected",
+     "fn main(): i32 {\n"
+     "    let a: u128 = 9223372036854775807;\n"
+     "    let c: u128 = a * 4;\n"
+     "    let d: u128 = c / 4;\n"
+     "    if (d == a) { return 1; }\n"
+     "    return 0;\n"
+     "}\n",
+     "excluded: 128-bit integers have no 64-bit VM register; VM lowering rejects "
+     "them with status 5 instead of wrapping (native computes the full width)"},
     {"slice_return_by_value",
      "fn head(a: *char, n: u64): []char {\n"
      "    raw a[0u64..n]\n"

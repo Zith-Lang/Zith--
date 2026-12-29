@@ -242,6 +242,90 @@ auto intWidthOf(const types::TypeIntern &types, types::TypeId type) -> unsigned 
     }
 }
 
+/// The VM register model stores every integer in a 64-bit register, so a
+/// 128-bit integer value silently wraps instead of computing the full-width
+/// result the native path produces. There is no 128-bit register or memory
+/// layout in v2, so any reachable type that mentions `i128`/`u128` (directly or
+/// through an aggregate, slice, array, optional, pointer or enum) must be
+/// rejected loudly rather than lowered into wrapping arithmetic.
+auto isWideIntType(const types::TypeIntern &types, types::TypeId type) -> bool {
+    if (type == types::kInvalidType)
+        return false;
+    const auto kind = types.kindOf(type);
+    if (kind == types::TypeKind::Int) {
+        const auto *int_type = std::get_if<types::TypeInt>(&types.lookup(type));
+        return int_type != nullptr && types::intWidthBits(int_type->width) == 128U;
+    }
+    if (kind == types::TypeKind::Float) {
+        const auto *float_type = std::get_if<types::TypeFloat>(&types.lookup(type));
+        return float_type != nullptr && float_type->width == types::FloatWidth::F128;
+    }
+    return false;
+}
+
+/// True when a type or any type nested inside it is a 128-bit integer (or
+/// 128-bit float, which the v2 value model also cannot represent). Cycles are
+/// impossible for a well-formed type graph, but pointers are not followed so a
+/// recursive `*T` does not recurse without bound.
+auto typeUsesWideInt(const types::TypeIntern &types, types::TypeId type) -> bool {
+    if (type == types::kInvalidType)
+        return false;
+    if (isWideIntType(types, type))
+        return true;
+    switch (types.kindOf(type)) {
+    case types::TypeKind::Ptr:
+    case types::TypeKind::String:
+        return false;
+    case types::TypeKind::Array: {
+        const auto *array = std::get_if<types::TypeArray>(&types.lookup(type));
+        return array != nullptr && typeUsesWideInt(types, array->elem);
+    }
+    case types::TypeKind::Slice: {
+        const auto *slice = std::get_if<types::TypeSlice>(&types.lookup(type));
+        return slice != nullptr && typeUsesWideInt(types, slice->elem);
+    }
+    case types::TypeKind::Optional: {
+        const auto *optional = std::get_if<types::TypeOptional>(&types.lookup(type));
+        return optional != nullptr && typeUsesWideInt(types, optional->inner);
+    }
+    case types::TypeKind::Failable: {
+        const auto *failable = std::get_if<types::TypeFailable>(&types.lookup(type));
+        return failable != nullptr && typeUsesWideInt(types, failable->inner);
+    }
+    case types::TypeKind::Enum:
+        return typeUsesWideInt(types, types.getEnumDef(type).underlying);
+    case types::TypeKind::Alias: {
+        const auto *alias = std::get_if<types::TypeAlias>(&types.lookup(type));
+        return alias != nullptr && typeUsesWideInt(types, alias->target);
+    }
+    case types::TypeKind::Nominal: {
+        const auto *nominal = std::get_if<types::TypeNominal>(&types.lookup(type));
+        return nominal != nullptr && typeUsesWideInt(types, nominal->target);
+    }
+    case types::TypeKind::Qualified: {
+        const auto *qualified = std::get_if<types::TypeQualified>(&types.lookup(type));
+        return qualified != nullptr && typeUsesWideInt(types, qualified->inner);
+    }
+    case types::TypeKind::Struct:
+    case types::TypeKind::Pack: {
+        const auto count = types.memberCount(type);
+        for (std::size_t i = 0; i < count; ++i)
+            if (typeUsesWideInt(types, types.memberAt(type, i).type))
+                return true;
+        return false;
+    }
+    case types::TypeKind::Union: {
+        const auto &union_def = types.getUnionDef(type);
+        for (const auto member : union_def.members)
+            if (typeUsesWideInt(types, member))
+                return true;
+        return false;
+    }
+    default:
+        return false;
+    }
+}
+
 /// Two-bit width class for the `e` field of arithmetic ops, selecting the
 /// result mask in the VM: 0 -> 64 bits (no masking), 1 -> 8, 2 -> 16, 3 -> 32.
 auto widthClassOf(unsigned bits) -> std::uint16_t {
@@ -3037,6 +3121,108 @@ auto reachableFunctions(const hir::HirModule &hir, const memory::StringInterner 
     return reachable;
 }
 
+/// Scan every reachable function for a type that mentions a 128-bit integer or
+/// float. The v2 register model is 64-bit, so such a value would silently wrap;
+/// the caller turns a positive result into a loud "unsupported" lowering
+/// failure. Signatures and every expression's recorded type (including slot
+/// allocas and dead blocks, which the VM still lowers) are inspected.
+auto moduleUsesWideInt(const hir::HirModule &hir, const types::TypeIntern &types,
+                       const std::vector<std::uint8_t> &reachable) -> bool {
+    const auto exprUsesWideInt = [&](const hir::HirExprId id) -> bool {
+        if (id == hir::kInvalidHirExpr || id >= hir.exprCount())
+            return false;
+        const auto &expr = hir.getExpr(id);
+        return std::visit(
+            [&](const auto &node) -> bool {
+                using T = std::decay_t<decltype(node)>;
+                if constexpr (requires { node.type; })
+                    if (typeUsesWideInt(types, node.type))
+                        return true;
+                if constexpr (std::is_same_v<T, hir::HirBinary>)
+                    if (typeUsesWideInt(types, node.operand_type))
+                        return true;
+                if constexpr (std::is_same_v<T, hir::HirIndex>)
+                    if (typeUsesWideInt(types, node.obj_type))
+                        return true;
+                if constexpr (std::is_same_v<T, hir::HirField>)
+                    if (typeUsesWideInt(types, node.object_type))
+                        return true;
+                if constexpr (std::is_same_v<T, hir::HirCast> ||
+                              std::is_same_v<T, hir::HirUnionCast>) {
+                    if (typeUsesWideInt(types, node.from) || typeUsesWideInt(types, node.to))
+                        return true;
+                }
+                if constexpr (std::is_same_v<T, hir::HirMakeDyn>)
+                    if (typeUsesWideInt(types, node.source_type) ||
+                        typeUsesWideInt(types, node.dyn_type))
+                        return true;
+                if constexpr (std::is_same_v<T, hir::HirMakeOpaque>)
+                    if (typeUsesWideInt(types, node.source_type) ||
+                        typeUsesWideInt(types, node.opaque_type))
+                        return true;
+                if constexpr (std::is_same_v<T, hir::HirOpaqueCast>)
+                    if (typeUsesWideInt(types, node.from) || typeUsesWideInt(types, node.to) ||
+                        typeUsesWideInt(types, node.opaque_type) ||
+                        typeUsesWideInt(types, node.result_type))
+                        return true;
+                if constexpr (std::is_same_v<T, hir::HirOpaqueCheck>)
+                    if (typeUsesWideInt(types, node.opaque_type))
+                        return true;
+                if constexpr (std::is_same_v<T, hir::HirMakeSlice>)
+                    if (typeUsesWideInt(types, node.object_type) ||
+                        typeUsesWideInt(types, node.bound_type))
+                        return true;
+                if constexpr (std::is_same_v<T, hir::HirLayoutIntrinsic>)
+                    if (typeUsesWideInt(types, node.operand_type))
+                        return true;
+                if constexpr (std::is_same_v<T, hir::HirCall>) {
+                    for (const auto arg_type : node.argument_types)
+                        if (typeUsesWideInt(types, arg_type))
+                            return true;
+                    if (typeUsesWideInt(types, node.fn_type))
+                        return true;
+                }
+                if constexpr (std::is_same_v<T, hir::HirDynCall>) {
+                    for (const auto arg_type : node.arg_types)
+                        if (typeUsesWideInt(types, arg_type))
+                            return true;
+                    if (typeUsesWideInt(types, node.result_type) ||
+                        typeUsesWideInt(types, node.fn_type))
+                        return true;
+                }
+                if constexpr (std::is_same_v<T, hir::HirStateTailCall>)
+                    for (const auto arg_type : node.call.argument_types)
+                        if (typeUsesWideInt(types, arg_type))
+                            return true;
+                if constexpr (std::is_same_v<T, hir::HirPipe>)
+                    if (typeUsesWideInt(types, node.source_type))
+                        return true;
+                return false;
+            },
+            expr);
+    };
+
+    for (std::size_t i = 0; i < hir.getFnCount(); ++i) {
+        const auto &fn = hir.getFn(i);
+        if (i >= reachable.size() || reachable[i] == 0U)
+            continue;
+        if (typeUsesWideInt(types, fn.return_type) || typeUsesWideInt(types, fn.machineReturnType))
+            return true;
+        for (const auto param : fn.params)
+            if (typeUsesWideInt(types, param))
+                return true;
+        for (const auto &block : fn.blocks) {
+            for (const auto inst : block.insts)
+                if (exprUsesWideInt(inst))
+                    return true;
+            if (exprUsesWideInt(block.terminator))
+                return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 auto lowerModule(const hir::HirModule &hir, const memory::StringInterner &interner,
@@ -3044,6 +3230,16 @@ auto lowerModule(const hir::HirModule &hir, const memory::StringInterner &intern
     LowerResult result{true, {}};
 
     const auto reachable = reachableFunctions(hir, interner);
+
+    // 128-bit integers and floats have no 64-bit register representation in the
+    // VM, so lowering them would silently wrap. Reject the module up front
+    // instead of miscompiling; the native path handles them correctly.
+    if (moduleUsesWideInt(hir, types, reachable)) {
+        result.ok      = false;
+        result.message = "128-bit integers and floats are not supported in VM v2 lowering";
+        return result;
+    }
+
     std::vector<std::uint16_t> functionIndices(hir.getFnCount(), kUnassignedReg);
     std::size_t nextFunctionIndex = out.functions.size();
     for (std::size_t i = 0; i < reachable.size(); ++i) {
