@@ -66,8 +66,6 @@ ArtifactBuilder::ArtifactBuilder(const types::TypeIntern &types, const hir::HirM
       semantic_profile_(std::move(semantic_profile)) {}
 
 uint32_t ArtifactBuilder::internString(std::string_view s) {
-    if (s.empty())
-        return 0;
     if (const auto *existing = string_index_.get(s))
         return *existing;
     const uint32_t id = static_cast<uint32_t>(strings_.size());

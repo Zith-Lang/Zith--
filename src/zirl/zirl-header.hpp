@@ -35,7 +35,11 @@ inline constexpr uint32_t kContainerVersion = 25;
 inline constexpr uint32_t kCompilerAbiVersion = 1;
 inline constexpr uint8_t kEndianLittle   = 1;
 inline constexpr uint16_t kSectionSchemaVersion = 1;
-inline constexpr uint16_t kMetadataSectionSchemaVersion = 5;
+// Version 6 stores the empty string in the string table instead of mapping it
+// to the id-0 "absent" sentinel. An empty string literal previously collided
+// with the sentinel and hydrated as `strings[0]`, so version-5 artifacts must
+// be rejected and rebuilt rather than read back with the wrong literal.
+inline constexpr uint16_t kMetadataSectionSchemaVersion = 6;
 inline constexpr uint16_t kDeclsSectionSchemaVersion = 2;
 inline constexpr uint16_t kTemplatesSectionSchemaVersion = 2;
 inline constexpr uint16_t kCodeSectionSchemaVersion = 3;

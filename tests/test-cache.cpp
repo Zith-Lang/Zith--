@@ -2094,6 +2094,66 @@ static void test_artifact_builder() {
     }
 }
 
+// ── Empty string literal round-trip ───────────────────────────────
+// `internString` used to map the empty string to id 0, which is the "no
+// string" sentinel on every name_id field. An empty string literal then
+// collided with the sentinel and hydrated as `strings[0]` (some unrelated
+// real string), so a cached `puts("")` printed the wrong text. The empty
+// string must now occupy a real slot and round-trip unchanged.
+static void test_empty_string_literal_round_trip() {
+    memory::Arena arena;
+    memory::StringInterner interner(arena);
+    types::TypeIntern types(arena, interner);
+    hir::HirModule hir(arena);
+
+    const auto i32       = types.internInt(types::IntWidth::I32);
+    const auto char_ptr  = types.internPtr(types::kCharType);
+
+    auto &fn       = hir.addFn(interner.intern("main"));
+    fn.hasBody     = true;
+    fn.return_type = i32;
+
+    // A non-empty literal interned first, so `strings[0]` is a real name. The
+    // empty literal that follows must not alias it.
+    hir::HirLiteral hi_lit;
+    hi_lit.type    = char_ptr;
+    hi_lit.str_val = interner.intern("puts");
+    (void)hir.addExpr(hi_lit);
+
+    hir::HirLiteral empty_lit;
+    empty_lit.type    = char_ptr;
+    empty_lit.str_val = interner.intern("");
+    const auto empty_id = hir.addExpr(empty_lit);
+
+    ArtifactBuilder builder(types, hir, interner, ContentFingerprint{0xE5E5u, 0u},
+                            {"Zith", "cache-test", "test"}, sharedHirProfile());
+    std::vector<DependencyRecord> deps;
+    auto art = builder.build("/test/empty.zithm", "empty", deps);
+
+    CHECK(art.strings.size() >= 2u, "builder stores the empty string as a real table entry");
+    CHECK(!art.strings.empty() && !art.strings[0].empty(),
+          "id 0 holds a real, non-empty string");
+    CHECK(art.strings[art.exprs[empty_id].name_id].empty(),
+          "the empty literal stores an id that resolves to the empty string");
+    CHECK(art.exprs[empty_id].name_id != 0u,
+          "the empty literal does not reuse the id-0 no-string sentinel");
+
+    ByteWriter writer;
+    (void)Writer::write(art, writer);
+    auto round =
+        Reader::read(std::string_view(reinterpret_cast<const char *>(writer.ptr()), writer.size()));
+    CHECK(round.has_value(), "an artifact with an empty string literal round-trips through zirl");
+    if (!round)
+        return;
+    CHECK(round->strings.size() >= 2u,
+          "round-trip preserves the empty string as a real table entry");
+    CHECK(round->exprs[empty_id].name_id < round->strings.size() &&
+              round->strings[round->exprs[empty_id].name_id].empty(),
+          "round-trip resolves the empty literal to the empty string");
+    CHECK(!round->strings[0].empty(),
+          "round-trip keeps the empty literal distinct from strings[0]");
+}
+
 // ── ABI version in the header (ADR-0066 D4/I6) ────────────────────
 static void test_header_carries_compiler_abi_version() {
     auto art = makeMinimalArtifact("/test/abi.zithm", "abi");
@@ -2325,6 +2385,7 @@ static void test_cache() {
     test_store_surfaces_abi_mismatch();
     test_session_reports_abi_mismatch_diagnostic();
     test_artifact_builder();
+    test_empty_string_literal_round_trip();
 }
 
 TEST_MAIN(cache)
