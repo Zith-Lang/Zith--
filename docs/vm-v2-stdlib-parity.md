@@ -50,6 +50,7 @@ The VM and the native path agree on stdout and exit code for these programs.
 | `optional_array_payload_roundtrip` | a `?[N]T` payload survives `must` and array equality |
 | `dyn_char_receiver_value` | a `dyn` dispatch to a by-value `char` receiver loads the value from the data pointer |
 | `dyn_enum_receiver_value` | a `dyn` dispatch to a by-value `enum` receiver loads the value from the data pointer |
+| `array_return_by_value` | an array-returning function copies its result into caller-owned storage |
 
 ## Excluded or conditional cases
 

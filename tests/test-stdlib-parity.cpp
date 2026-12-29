@@ -438,6 +438,18 @@ constexpr ParityCase kCases[] = {
      "    return 0;\n"
      "}\n",
      nullptr},
+    // An array-returning function returns a value, not a pointer into its own
+    // frame: the callee-built array must be copied into caller-owned storage.
+    {"array_return_by_value",
+     "fn mkarr(x: i32): [3]i32 { return [x, x + 1, x + 2]; }\n"
+     "fn main(): i32 {\n"
+     "    var a: [3]i32 = mkarr(5);\n"
+     "    if (raw a[0] != 5) { return 1; }\n"
+     "    if (raw a[1] != 6) { return 2; }\n"
+     "    if (raw a[2] != 7) { return 3; }\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
 };
 
 std::string readFile(const fs::path &path) {

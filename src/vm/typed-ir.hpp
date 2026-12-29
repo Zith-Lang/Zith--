@@ -17,9 +17,10 @@ inline constexpr uint16_t kVirSchemaVersion = 2;
 // addresses of the two operands; v5 copies a `?[N]T` payload by value instead
 // of storing its base pointer as a scalar; v6 emits a dyn adapter that loads a
 // by-value `char`/`enum` receiver from the vtable data pointer instead of
-// passing the pointer itself. Cached modules from earlier versions must
-// re-lower.
-inline constexpr uint32_t kVmSemanticVersion = 6;
+// passing the pointer itself; v7 copies an array-returning function's result
+// into a caller-owned slot instead of returning a pointer into the callee
+// frame. Cached modules from earlier versions must re-lower.
+inline constexpr uint32_t kVmSemanticVersion = 7;
 
 /// Typed value categories used by the v2 execution IR.
 enum class ValueType : uint8_t {
@@ -268,9 +269,9 @@ struct Function {
     ValueType returnType = ValueType::Void;
     uint16_t paramCount  = 0;
     uint16_t regCount    = 0;
-    /// True when the function returns an aggregate by value: register 0 is a
-    /// hidden return-slot pointer and the return register is unused. Callers
-    /// read the result out of that slot.
+    /// True when the function returns an aggregate or array by value (an
+    /// address-valued result): register 0 is a hidden return-slot pointer and
+    /// the return register is unused. Callers read the result out of that slot.
     bool returnsAggregate = false;
     /// True when the function returns a slice by value. The `{ptr, len}` pair
     /// is returned in two consecutive registers, the first of which is the

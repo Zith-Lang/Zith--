@@ -370,6 +370,24 @@ data pointer exactly like native `emitVtables`'s `default:` branch.
 `test_vm_v2_dyn_by_value_char_and_enum_receiver` and the
 `dyn_char_receiver_value`/`dyn_enum_receiver_value` parity cases.
 
+### U. VM array-returning functions returned a pointer into the callee frame
+
+An array's register holds its element base pointer, so an array is
+address-valued like a struct. The by-value return ABI keyed only on
+`isAggregateType`, which excludes arrays, so an array-returning function never
+allocated a caller-owned result slot: the callee returned its own base pointer
+(storage in its frame, reclaimed on return) or, for a pass-through
+`fn pass(a: [3]i32): [3]i32 { return a; }`, aliased the caller's argument. A
+callee-built `[3]i32` read garbage (native `5`, VM `1`), and a pass-through
+return observed later writes to the source (`raw b[0]` was 99 after the caller
+wrote `a[0]`). Native copies the array by value. Fix: the return ABI now keys
+on `isPointerValued` (aggregates **and** arrays) at every decision site
+(`prepareFunctionRegisters`, the caller result-slot allocation, the callee
+`Ret` copy, dyn-adapter eligibility, and the `lowerDynCall` result guard).
+`kVmSemanticVersion` is 7. Regressions:
+`test_vm_v2_array_return_copies_by_value` and the `array_return_by_value`
+parity case.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return

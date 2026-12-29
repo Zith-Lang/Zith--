@@ -2651,6 +2651,36 @@ void test_vm_v2_dyn_by_value_char_and_enum_receiver() {
                 "v2 VM loads the enum receiver value from the dyn data pointer");
 }
 
+void test_vm_v2_array_return_copies_by_value() {
+    // An array's register holds its element base pointer, but `isAggregateType`
+    // excludes arrays, so an array-returning function skipped the caller-owned
+    // result slot and handed back a pointer into its own frame (reclaimed on
+    // return) or aliased its argument. Native copies the array by value, so the
+    // callee-built array read garbage and a pass-through return aliased the
+    // caller's buffer.
+    runVmSource("array-return-callee-built",
+                "fn mkarr(x: i32): [3]i32 { return [x, x + 1, x + 2]; }\n"
+                "fn main(): i32 {\n"
+                "    var a: [3]i32 = mkarr(5);\n"
+                "    return raw a[0] * 100 + raw a[1] * 10 + raw a[2];\n"
+                "}\n",
+                567, "array-returning source lowers into the v2 VM",
+                "v2 VM runs a callee-built array return",
+                "v2 VM copies a callee-built array result by value");
+
+    runVmSource("array-return-pass-through",
+                "fn pass(a: [3]i32): [3]i32 { return a; }\n"
+                "fn main(): i32 {\n"
+                "    var a: [3]i32 = [5, 6, 7];\n"
+                "    var b: [3]i32 = pass(a);\n"
+                "    raw a[0] = 99;\n"
+                "    return raw b[0];\n"
+                "}\n",
+                5, "pass-through array return source lowers into the v2 VM",
+                "v2 VM runs a pass-through array return",
+                "v2 VM copies a returned array instead of aliasing the argument");
+}
+
 void test_vm_v2_narrow_arithmetic_wraps() {
     // Native arithmetic on a narrow integer wraps the result to the declared
     // width (i8 100 * 100 -> -56, i16 32767 + 1 -> -32768, i32 65536 * 65536 ->
@@ -2881,6 +2911,7 @@ void test_vm_v2() {
     test_vm_v2_unsigned_operators();
     test_vm_v2_numeric_casts();
     test_vm_v2_dyn_by_value_char_and_enum_receiver();
+    test_vm_v2_array_return_copies_by_value();
     test_vm_v2_narrow_arithmetic_wraps();
     test_vm_v2_layout_intrinsics();
     test_vm_v2_hir_control_flow_and_dynamic_array_index();

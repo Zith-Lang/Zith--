@@ -169,6 +169,18 @@ that are easy to get wrong when editing that plan.
   `test_vm_v2_dyn_by_value_char_and_enum_receiver` and the
   `dyn_char_receiver_value`/`dyn_enum_receiver_value` parity cases;
   `kVmSemanticVersion` is 6.
+- An array's register holds its element base pointer, so an array is
+  address-valued like an aggregate. The by-value return ABI used only
+  `isAggregateType`, which excludes arrays, so an array-returning function
+  skipped the caller-owned result slot and handed back a pointer into its own
+  frame (reclaimed on return) or aliased its argument. Native copies the array
+  by value. The return ABI now keys on `isPointerValued` (aggregates **and**
+  arrays) at every decision site: `prepareFunctionRegisters` reserves the hidden
+  result register, the caller allocates and passes the result slot, the callee
+  `Ret` copies into it, the dyn-adapter eligibility check excludes by-value
+  array returns, and `lowerDynCall` rejects an array result like an aggregate.
+  Covered by `test_vm_v2_array_return_copies_by_value` and the
+  `array_return_by_value` parity case; `kVmSemanticVersion` is 7.
 - `tests/test-stdlib-parity.cpp` runs stdlib programs through both `zithc` and
   the VM v2 path and diffs stdout plus exit code. A status-5-only divergence is
   allowed only with a documented reason in the case table, so silent output

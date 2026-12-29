@@ -1071,11 +1071,16 @@ auto lowerCall(LowerState &state, const hir::HirCall &call, bool tailTransfer = 
 
                 // Decide from the HIR signature, not the already-lowered row:
                 // the callee may not have been lowered yet when its caller is.
-                const bool calleeReturnsAggregate = isAggregateType(state.types, hirFn.return_type);
-                if (tailTransfer && state.fn->returnsAggregate != calleeReturnsAggregate) {
+                // An aggregate or array result is address-valued, so the callee
+                // writes it through a caller-owned result slot. Returning the
+                // callee's own base pointer instead handed back storage in the
+                // callee's reclaimed frame (or aliased an argument), while
+                // native copies the array by value.
+                const bool calleeReturnsByValue = isPointerValued(state.types, hirFn.return_type);
+                if (tailTransfer && state.fn->returnsAggregate != calleeReturnsByValue) {
                     state.result->ok = false;
                     state.result->message =
-                        "state tail transfer has an incompatible aggregate return in v2 lowering";
+                        "state tail transfer has an incompatible by-value return in v2 lowering";
                     return kUnassignedReg;
                 }
 
@@ -1100,9 +1105,9 @@ auto lowerCall(LowerState &state, const hir::HirCall &call, bool tailTransfer = 
                 }
 
                 const auto fnIndex = functionIndex;
-                // An aggregate-returning callee takes its hidden result pointer
-                // as register 0, ahead of the declared parameters.
-                const std::size_t windowSize = argCount + (calleeReturnsAggregate ? 1U : 0U);
+                // An aggregate- or array-returning callee takes its hidden
+                // result pointer as register 0, ahead of the declared params.
+                const std::size_t windowSize = argCount + (calleeReturnsByValue ? 1U : 0U);
                 const std::uint16_t argBase =
                     windowSize == 0 ? std::uint16_t{0} : u16(state.fn->regCount, state.result);
                 if (!state.result->ok ||
@@ -1115,11 +1120,11 @@ auto lowerCall(LowerState &state, const hir::HirCall &call, bool tailTransfer = 
                     return kUnassignedReg;
                 }
 
-                // Reserve the contiguous argument window first. An
-                // aggregate-returning callee keeps register `argBase` for the
+                // Reserve the contiguous argument window first. A by-value
+                // aggregate/array callee keeps register `argBase` for the
                 // hidden result pointer, ahead of the declared parameters.
                 std::uint16_t sretSlot = kUnassignedReg;
-                if (calleeReturnsAggregate) {
+                if (calleeReturnsByValue) {
                     state.fn->regTypes.push(ValueType::Ptr);
                     sretSlot = argBase;
                 }
@@ -1141,7 +1146,7 @@ auto lowerCall(LowerState &state, const hir::HirCall &call, bool tailTransfer = 
 
                 // Allocate the caller-owned result slot after the argument
                 // window so the scratch registers do not overlap it.
-                if (calleeReturnsAggregate && tailTransfer) {
+                if (calleeReturnsByValue && tailTransfer) {
                     if (state.sretReg == kUnassignedReg) {
                         state.result->ok = false;
                         state.result->message =
@@ -1149,7 +1154,7 @@ auto lowerCall(LowerState &state, const hir::HirCall &call, bool tailTransfer = 
                         return kUnassignedReg;
                     }
                     emit(state, Instr::simple(Op::Move, sretSlot, state.sretReg));
-                } else if (calleeReturnsAggregate) {
+                } else if (calleeReturnsByValue) {
                     const auto size = typeSize(state.types, hirFn.return_type);
                     if (size == 0U || size > 0xFFFFU) {
                         state.result->ok      = false;
@@ -1165,7 +1170,7 @@ auto lowerCall(LowerState &state, const hir::HirCall &call, bool tailTransfer = 
                 }
 
                 if (argCount > 0) {
-                    std::size_t argumentOffset = calleeReturnsAggregate ? 1U : 0U;
+                    std::size_t argumentOffset = calleeReturnsByValue ? 1U : 0U;
                     for (std::size_t i = 0; i < call.args.size(); ++i) {
                         bool materializedSlice = false;
                         auto val = materializeBorrowedSlice(state, call.args[i],
@@ -1210,7 +1215,7 @@ auto lowerCall(LowerState &state, const hir::HirCall &call, bool tailTransfer = 
                 if (calleeReturnsSlice)
                     (void)newTypedReg(state, ValueType::I64);
                 emit(state, Instr::callRange(reg, argBase, u16(windowSize, state.result), fnIndex));
-                if (calleeReturnsAggregate)
+                if (calleeReturnsByValue)
                     return sretSlot;
                 return reg;
         }
@@ -1632,9 +1637,9 @@ auto lowerDynCall(LowerState &state, const hir::HirDynCall &call) -> std::uint16
         state.result->message = "dynamic call argument metadata is inconsistent in v2 lowering";
         return kUnassignedReg;
     }
-    if (isAggregateType(state.types, call.result_type)) {
+    if (isPointerValued(state.types, call.result_type)) {
         state.result->ok      = false;
-        state.result->message = "aggregate-returning dynamic calls are unsupported in v2";
+        state.result->message = "aggregate/array-returning dynamic calls are unsupported in v2";
         return kUnassignedReg;
     }
 
@@ -2675,9 +2680,11 @@ auto prepareFunctionRegisters(LowerState &state) -> bool {
         return false;
     }
 
-    // A function that returns an aggregate by value reserves register 0 for
-    // the caller-provided hidden result pointer, ahead of its parameters.
-    if (isAggregateType(state.types, state.hirFn->return_type)) {
+    // A function that returns an aggregate or array by value reserves register 0
+    // for the caller-provided hidden result pointer, ahead of its parameters.
+    // Arrays are address-valued like aggregates, so they share this ABI; a
+    // callee that returned its own base pointer leaked storage in its frame.
+    if (isPointerValued(state.types, state.hirFn->return_type)) {
         state.fn->returnsAggregate = true;
         state.sretReg              = 0;
         state.fn->regTypes.push(ValueType::Ptr);
@@ -2987,7 +2994,10 @@ auto lowerModule(const hir::HirModule &hir, const memory::StringInterner &intern
                 adapterIndices[function_id] != kUnassignedReg)
                 continue;
             const auto &target = hir.getFn(function_id);
-            if (target.params.empty() || isAggregateType(types, target.return_type))
+            // A by-value aggregate or array return needs a caller-owned result
+            // slot that the uniform dyn adapter ABI does not carry, so keep
+            // those methods out of the adapter set (as before for aggregates).
+            if (target.params.empty() || isPointerValued(types, target.return_type))
                 continue;
             const auto receiverKind = types.kindOf(target.params[0]);
             if (receiverKind != types::TypeKind::Slice && receiverKind != types::TypeKind::Bool &&
