@@ -338,6 +338,22 @@ keys on every integer-shaped kind (`Int`, `Char`, `Enum`) and reuses
 enum keeps its signed comparison (`icmp sgt`/`slt`). Regression:
 `test_char_and_enum_comparison_signedness_runtime`.
 
+### S. A failed const initializer was re-reported as a second verifier ICE
+
+A `const` whose initializer is not a constant expression (`const B: i32 = A;`
+before `A` is declared, directly or inside a struct literal such as
+`const P0: P = P { x: A, y: 4 };`) is correctly diagnosed with a precise
+`E5001 const initializer ... is not a constant expression`. But `emitConstGlobals`
+in `src/codegen/codegen.cpp` had already created the global with internal
+linkage and no initializer, which is itself invalid IR, and its failure branch
+did not set `invalidIR_`. `verifyWholeModule()` therefore ran and emitted a
+second, misleading `E5001 IR verification failed ... Global is external, but
+doesn't have external or weak linkage!` on top of the real message. Fix: the
+failed-initializer branch now sets `invalidIR_`, matching every other emit
+failure path, so `verifyWholeModule()` short-circuits and only the precise
+diagnostic is reported. Regressions: `test_forward_const_reference_reports_one_ice`,
+`test_forward_const_in_aggregate_reports_one_ice`.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return
