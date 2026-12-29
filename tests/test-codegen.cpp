@@ -3642,14 +3642,41 @@ static void test_modern_file_pipeline_executes_program() {
 static void test_const_global_runtime() {
     ModernFileCodegenTest t;
     t.write("main.zithm", "const GLOBAL: i32 = 3;\n"
-                         "fn main(): i32 {\n"
-                         "    return GLOBAL;\n"
-                         "}\n");
+                          "fn main(): i32 {\n"
+                          "    return GLOBAL;\n"
+                          "}\n");
 
     auto r = t.run();
     CHECK(r.usedModern, "Const-global runtime test used the modern frontend pipeline");
     CHECK(r.ok, "Const global compiles and executes");
     CHECK_EQ(r.exitCode, 3, "Reading a const global returns its stored value");
+
+    // A declared type must coerce the initializer literal. Without it a bare
+    // `1234` keeps its default `i32` type and `const K: i64 = 1234` emits a
+    // global whose declared type disagrees with its initializer, tripping the
+    // module IR verifier (E5001) instead of compiling. Cover a width widening
+    // (`i64`), a width narrowing (`i8`), and an unsigned type (`u64`).
+    t.write("typed.zithm", "const WIDE: i64 = 1234;\n"
+                           "const NARROW: i8 = 5;\n"
+                           "const UNSIGNED: u64 = 4294967296;\n"
+                           "fn main(): i32 {\n"
+                           "    if (WIDE != 1234) { return 1; }\n"
+                           "    if (NARROW != 5) { return 2; }\n"
+                           "    if (UNSIGNED != 4294967296) { return 3; }\n"
+                           "    return 0;\n"
+                           "}\n");
+    auto typed = t.run("typed.zithm");
+    CHECK(typed.usedModern, "typed const globals use the modern pipeline");
+    CHECK(typed.ok, "a const global initializer coerces to its declared type");
+    CHECK_EQ(typed.exitCode, 0, "typed const globals read back their values");
+
+    // A genuinely incompatible initializer must be diagnosed, not crash the
+    // verifier: `const BAD: i32 = true` is a type mismatch, not an ICE.
+    t.write("bad.zithm", "const BAD: i32 = true;\n"
+                         "fn main(): i32 { return 0; }\n");
+    auto bad = t.run("bad.zithm");
+    CHECK(!bad.ok && bad.errorCount > 0,
+          "a mismatched const global initializer reports a diagnostic instead of an ICE");
 }
 
 // A top-level `const` initialized from another `const` (directly, through a

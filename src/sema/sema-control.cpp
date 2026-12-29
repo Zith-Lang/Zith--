@@ -131,7 +131,20 @@ void PerModuleSema::inferExpressionTypesForDecls() {
             in_body_statement_pass_ = false;
         }
         if (decl.initializer) {
-            (void)inferExpr(decl.initializer);
+            // A global `const`/variable with an annotation must coerce its
+            // initializer to the declared type, exactly like a local binding.
+            // Without this the initializer keeps its default type (a bare
+            // `1234` stays `i32`), so `const K: i64 = 1234` emitted a global
+            // whose declared type disagreed with its initializer and tripped
+            // the module IR verifier instead of compiling.
+            const TypeId ann_type  = decl.declaredType ? typeOfDecl(decl.id) : kInvalidTypeId;
+            const TypeId init_type = inferExprExpected(decl.initializer, ann_type);
+            if (ann_type && ann_type != error_type && init_type && init_type != error_type &&
+                !coerceValue(decl.initializer, ann_type, init_type)) {
+                reportCoercionFailure(snapshot.expressions()[decl.initializer.value - 1U].span,
+                                      ann_type, init_type,
+                                      "declaration initializer type does not match annotation");
+            }
         }
     }
     if (!has_non_template_code) {

@@ -117,7 +117,8 @@ fn main() {
 
 ## Test Coverage
 
-`tests/test-sema.cpp` covers:
+`tests/test-sema.cpp` covered these cases before it was removed in `b2c247c6`.
+No CMake target runs them now, so treat the list as historical:
 
 - positional missing field without default fails with `TypeMismatch`;
 - named missing field without default fails with `TypeMismatch`;
@@ -149,7 +150,6 @@ Useful checks after touching this area:
 
 ```bash
 cmake --build build -j
-./build/test-sema
 ./build/test-hir-lower-modern
 ctest --test-dir build --output-on-failure
 ```
@@ -183,6 +183,28 @@ inference:
 The struct-name guard intentionally sits after enum handling and before
 `inferExpr(base)`. Putting it before `inferExpr` avoids secondary errors such
 as "cannot infer type" or "field access on non-struct type" for `Pair.first`.
+
+## Global Const Initializer Coercion
+
+A top-level `const`/variable with a declared type must coerce its initializer
+to that type, exactly like a local binding. `PerModuleSema::inferExpressionTypesForDecls`
+(`src/sema/sema-control.cpp`) used to call plain `inferExpr(decl.initializer)`
+for declarations, so a bare integer literal kept its default `i32` type. A
+`const K: i64 = 1234` therefore produced a HIR global whose declared type was
+`i64` but whose initializer literal was `i32`; codegen emitted
+`@K = internal constant i64 1234` where the initializer's real type was `i32`
+and the module IR verifier rejected it (`E5001: Global variable initializer type
+does not match global variable type`, an ICE). The same happened for `i8`/`i16`/
+`u8`/`u16`/`u64`/`f32` and for genuine mismatches such as `const K: i32 = true`.
+
+The fix mirrors `inferBindingStatement`: infer the initializer with the declared
+type as the expected result (`inferExprExpected`) and run `coerceValue`, which
+adapts a numeric literal to the declared type (the only implicit numeric
+conversion the language keeps) or reports a `TypeMismatch`. A real mismatch now
+reports `declaration initializer type does not match annotation` instead of an
+ICE. Only the annotated path is affected; an untyped `const SIZE = 1024` still
+infers its type from the initializer. Regression:
+`test_const_global_runtime` in `tests/test-codegen.cpp`.
 
 ## Diagnostics And Error Codes
 
