@@ -984,8 +984,13 @@ bool HirLowerModern::lowerFunctionBody(FunctionInfo &info) {
         }
     }
 
+    // `next_slot_` is module-wide: HIR slot ids must be unique across every
+    // function because `HirAttrs::slots_` is a single module-global table keyed
+    // by slot id. Resetting it per function let a later function overwrite an
+    // earlier one's residual ownership facts (e.g. a `lend self` parameter
+    // picking up another function's `view`). Only the per-function local map is
+    // reset here.
     current_block_ = 0;
-    next_slot_     = 0;
     loop_stack_.clear();
     narrowing_stack_.clear();
     local_slots_.clear();

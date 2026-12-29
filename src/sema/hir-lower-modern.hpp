@@ -187,6 +187,9 @@ private:
     bool current_fn_is_state_                         = false;
     uint32_t current_state_machine_id_                = 0;
     size_t current_block_                             = 0;
+    /// Next module-wide HIR slot id. Slot ids are unique across every function
+    /// because `HirAttrs::slots_` is one module-global table keyed by slot id;
+    /// the counter is never reset between functions.
     hir::HirSlotId next_slot_                         = 0;
     /// Current pipeline slot while lowering a `|>` / `do` stage. Restored
     /// after the stage so a `..` at the wrong nesting level is rejected by

@@ -342,7 +342,6 @@ bool HirLowerModern::buildTestDriver() {
     current_fn_             = &hir_.getFn(hir_.getFnCount() - 1U);
     current_fn_index_       = hir_.getFnCount() - 1U;
     current_block_          = 0;
-    next_slot_              = 0;
     current_fn_is_test_     = false;
     current_test_name_.clear();
     current_test_failure_id_ = 0;
