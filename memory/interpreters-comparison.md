@@ -628,6 +628,43 @@ prints its sign/zero-extended 64-bit value (`-1i32` as `%u` gives
 the documented width-only variadic limitation (the VM has no sub-64-bit
 variadic promotion), not a miscompile of well-typed code.
 
+### AJ. VM extern `putchar`/`puts`/`snprintf` returned the wrong value
+
+Three libc return values diverged silently between the v2 VM's extern handlers
+and native (which lowers the calls to real libc):
+
+- `putchar` returned 0 instead of the byte written as `unsigned char` widened
+  to `int`, so `putchar('A')` read back 0, not 65.
+- `puts` returned 0 and *trapped* on an empty string; libc returns a
+  nonnegative count (characters plus the newline, so `puts("")` returns 1) and
+  succeeds for the empty string.
+- `snprintf` returned the truncated length; C returns the untruncated length
+  (and writes nothing, still returning the length, for size 0).
+
+Fix in `src/vm/vm-v2.cpp`: `externPutchar`/`externPuts` set `result`;
+`externSnprintf` and the two variadic dispatch sites (`printf`/`snprintf`)
+capture the full formatted size before truncation and skip the write when the
+capacity is 0. Regression: `extern_return_values_match_libc` in
+`tests/test-stdlib-parity.cpp` and
+`test_vm_v2_extern_putchar_puts_return_values` in `tests/test-vm-v2.cpp`.
+
+### AK. Cached empty string literal hydrated as an unrelated string
+
+`ArtifactBuilder::internString` (`src/cache/artifact-builder.cpp`) returned 0
+for the empty string, but every `name_id` field uses 0 as the "no string"
+sentinel. An empty string literal therefore serialized with `name_id = 0` and,
+on hydration (`CompilationSession::hydrateFromArtifact`,
+`src/session/persistent-cache.cpp`), resolved to `art.strings[0]` (some
+unrelated real string). Symptom: after a native `zithc run` populated
+`.zith-cache/`, an in-process VM run that hydrated the artifact printed
+`puts("")` as `puts` plus newline. The CLI `execute --virtual-machine` path did
+not reproduce it because it recompiles rather than hydrating the same way.
+Fix: intern the empty string as a real table entry (drop the `if (s.empty())
+return 0;` short-circuit) and bump `kMetadataSectionSchemaVersion` to 6 so
+stale on-disk artifacts are rejected and rebuilt instead of read back wrong.
+Regression: `test_empty_string_literal_round_trip` in `tests/test-cache.cpp`,
+plus the parity case above (its empty literals now hydrate correctly).
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on
