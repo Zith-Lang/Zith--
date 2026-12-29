@@ -714,6 +714,13 @@ TypeId PerModuleSema::inferBlock(frontend::ExprId id) {
                 final_expr && !stmt.hasSemicolon &&
                 (is_macro_expansion ||
                  (function_tail_has_value && !inStateBody_ && currentReturnType_ != void_type));
+            // The implicit tail of a function body is its return value, so a
+            // pointer to a local escapes exactly as an explicit `return` would.
+            if (function_tail_has_value && !stmt.hasSemicolon &&
+                pointerAliasEscapesScope(stmt.expression)) {
+                report(stmt.span, "pointer to local storage cannot escape the current scope",
+                       diagnostics::err::PointerEscapesScope);
+            }
             checkExpressionStatement(stmt, block_produces_value);
             if (stmt.hasSemicolon)
                 last = void_type;

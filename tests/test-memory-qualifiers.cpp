@@ -453,6 +453,30 @@ void addressOfEscapeIsRejected() {
     CHECK(ret.hasErrorCode(diagnostics::err::PointerEscapesScope),
           "returning &x reports E4008 PointerEscapesScope");
 
+    auto implicit_tail = check("fn testing(l: *i32): *i32 {\n"
+                               "    let err = 50;\n"
+                               "    _ = *l;\n"
+                               "    &err\n"
+                               "}\n"
+                               "fn main(): i32 {\n"
+                               "    return 0;\n"
+                               "}\n");
+    CHECK(!implicit_tail.ok, "an implicit function tail returning &err is rejected");
+    CHECK(implicit_tail.hasErrorCode(diagnostics::err::PointerEscapesScope),
+          "implicit tail &err reports E4008 PointerEscapesScope");
+
+    auto bound_tail = check("fn testing(): *i32 {\n"
+                            "    let err = 50;\n"
+                            "    let p: *i32 = &err;\n"
+                            "    p\n"
+                            "}\n"
+                            "fn main(): i32 {\n"
+                            "    return 0;\n"
+                            "}\n");
+    CHECK(!bound_tail.ok, "an implicit tail returning a local alias is rejected");
+    CHECK(bound_tail.hasErrorCode(diagnostics::err::PointerEscapesScope),
+          "implicit tail alias reports E4008 PointerEscapesScope");
+
     auto field = check("struct P { p: *i32 }\n"
                        "fn main(): i32 {\n"
                        "    var x: i32 = 1;\n"
