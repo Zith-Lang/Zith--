@@ -182,3 +182,56 @@ exponent (`1.5e-3` was lexed as `1.5e` + `-` + `3`), and the `inferLiteral`
 fall-through now reports `E0006 InvalidNumericLiteral`. Regressions:
 `test_float_literal_suffix_and_exponent` (codegen),
 `test_numeric_literal_suffixes_and_exponents` (sema).
+
+### I. `dyn`/`opaque` payload spill allocated per iteration (stack growth)
+
+`emitMakeDyn`/`emitMakeOpaque` (`src/codegen/codegen-emit-expr.cpp`) spilled the
+erased concrete payload with a point-of-use `builder_.CreateAlloca`. The
+`HirSlotAlloca` path (slice/primitive payloads) was hoisted to the function
+entry block in `17082c72`, but these two spills were left behind, so building a
+`dyn` from a temporary inside a loop allocated fresh stack storage every
+iteration and walked the stack pointer down until it faulted (a 1M-iteration
+`bump(Cat { n: 1 })` loop segfaulted). Fix: both use `emitHoistedAlloca`
+(one frame slot per make node, allocated in the entry block; `emitExpr` emits
+each HIR node once, so the slot is reused across iterations). Regression:
+`test_dyn_payload_spill_does_not_grow_stack`.
+
+### J. Aggregate-address and union-cast spills allocated per iteration
+
+The same defect class hit three more sites: the aggregate-address spill in
+`emitAddrOf`/`emitFieldAddr` (`src/codegen/codegen-emit-agg.cpp`, taken when a
+field or address is needed from a temporary, e.g. `P { x: 1 }.x`) and the
+union-cast storage in both `emitAddrOf` and the `HirUnionCast` case of
+`emitExpr`. Addressing a field of a temporary aggregate inside a loop
+segfaulted for the same reason. Fix: all four sites use `emitHoistedAlloca`.
+Regression: `test_aggregate_address_spill_does_not_grow_stack`.
+
+## Known issue (not fixed)
+
+### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return
+
+`fn make(n: i32): dyn Speak { return Cat { n: n }; }` returns a fat pointer
+whose data pointer is the spill slot in `make`'s own frame, so the caller
+dispatches through a dangling pointer (observed exit 112/240, i.e. garbage).
+This is inherent to the address-carrying `dyn` representation: the payload
+lives wherever the concrete value was spilled, and the caller-side code does
+not copy it into caller-owned storage. The scope-guard protocol
+(`fn enter(var self): dyn Guard { return AG { }; }`) returns a `dyn` across a
+function boundary, so it is affected whenever the guard carries state. Fixing
+it needs an ownership/escape decision (caller-allocated result slot, or a
+by-value `dyn` ABI), so it was left as a documented known issue rather than
+patched.
+
+## Other probes (no defect)
+
+- `i128`/`u128` literals sign/zero-extend correctly (the `IntWidth::Literal`
+  branch uses `static_cast<uint64_t>(lit.i)` with the operand's signedness).
+- Structural `==`/`!=` on nested struct/array fields, non-niche optionals,
+  tagged-union payloads and `?dyn`/`dyn` all agree with the reference.
+- Integer division by zero traps (`llvm.trap`, exit 132) instead of returning a
+  wrong value; the VM v2 path traps with `RunStatus::Trap` in step, so native
+  and VM agree.
+- Out-of-bounds slice/array index traps via the emitted `R10001` bounds check.
+- `for (i in lo..hi)` is closed-closed per `docs/Zith--.md` (`0..4` iterates
+  0..=4), so reading `arr[4]` from `for (i in 0..4)` is the specified behavior,
+  not an off-by-one.
