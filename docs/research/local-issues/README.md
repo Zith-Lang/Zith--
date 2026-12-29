@@ -49,10 +49,9 @@ rule, but the defect is established.
 - [Homonym type identity](homonym-type-identity.md): two same-named types from
   two modules share one canonical id, so a generic call through the shadowed
   owner runs the wrong implementation. The stdlib repeats type names across
-  modules.
-- [Imported enum value hang](imported-enum-value-hang.md): reading an imported
-  enum variant into an unannotated local hangs codegen at ~99% CPU. The stdlib
-  uses this pattern.
+  modules (latent hazard).
+- [Imported enum value hang](imported-enum-value-hang.md): a qualified imported
+  enum variant read into an unannotated local hangs codegen at ~99% CPU.
 
 ## Needs Triage (contract and scope)
 

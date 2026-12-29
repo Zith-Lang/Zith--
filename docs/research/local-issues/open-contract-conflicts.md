@@ -117,8 +117,9 @@ reference resolve, refuse, or stay module-qualified?
 collapse to one canonical id, so a generic call through the shadowed owner runs
 the wrong implementation (`a.go<f64>(0.0) + b.go<f64>(0.0)` returns `22`, not
 `33`) and `@canonicalType` reports the two types equal. Reproduced on the main
-checkout binary (`16557267`); the stdlib itself repeats type names across
-modules (`HashMap`/`Entry`, `IoError`, `Result`).
+checkout binary (`16557267`); the stdlib repeats type names across modules
+(`HashMap`/`Entry`, `IoError`, `Result`), so it is a latent hazard for any
+consumer that loads both members of a pair.
 
 **Decision:** Choose the resolution rule for a same-named type from two
 modules. The compiler already refuses the analogous value case with `E2002:
@@ -133,12 +134,13 @@ distinct canonical ids.
 **Question:** None (confirmed defect). Fix the non-terminating compile before
 any contract question.
 
-**Evidence:** `let c = lib.Color.Red;` with `Color` imported from another
-module hangs `zithc build`/`run` at ~99% CPU; `zithc check` passes. Annotating
-(`let c: lib.Color = …`), discarding (`_ = …`), or declaring the enum in the
-same module avoids it. Reproduced on the main checkout binary (`16557267`). The
-stdlib uses this pattern (`IoError.Ok` read into unannotated locals in
-`std/io/console.zithm`).
+**Evidence:** `import lib` + `let c = lib.Color.Red;` (a **qualified** imported
+enum access with no binding annotation) hangs `zithc build`/`run` at ~99% CPU;
+`zithc check` passes. Annotating (`let c: lib.Color = …`), discarding (`_ = …`),
+or bringing the enum in with `from` (bare name) avoids it. Reproduced on the
+main checkout binary (`16557267`). No stdlib module uses the qualified form, so
+the stdlib is not broken by this trigger; it is a general hazard for qualified
+enum access.
 
 **Decision:** Make the compile terminate; decide separately whether an
 ambiguous imported enum type is an error. Regression coverage must run the CLI
