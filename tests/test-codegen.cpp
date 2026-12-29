@@ -3025,6 +3025,35 @@ static void test_dyn_payload_spill_does_not_grow_stack() {
               "the dyn payload spill is hoisted out of the loop blocks");
 }
 
+// Addressing a field of a temporary aggregate (e.g. `P { x: 1 }.x`) spills
+// the aggregate so its field can be loaded. That spill must be a frame slot,
+// not a per-iteration alloca, or a long loop walks the stack pointer down.
+// Regression for the point-of-use CreateAlloca in emitFieldAddr/emitAddrOf.
+static void test_aggregate_address_spill_does_not_grow_stack() {
+    ModernFileCodegenTest t;
+    t.opts.flags.emitIr(true);
+    t.write("main.zithm", "struct P { x: i32, y: i32 }\n"
+                         "fn main(): i32 {\n"
+                         "    var acc: i32 = 0;\n"
+                         "    var i: i32 = 0;\n"
+                         "    for (i < 1000000) {\n"
+                         "        acc = acc + P { x: 1, y: 2 }.x;\n"
+                         "        i = i + 1;\n"
+                         "    }\n"
+                         "    return acc - 1000000;\n"
+                         "}\n");
+
+    const auto result = t.run();
+    CHECK(result.ok, "a field of a temporary aggregate in a loop compiles and runs");
+    CHECK_EQ(result.exitCode, 0,
+             "a million-iteration loop addressing a temporary field completes");
+    const auto loop_block = result.output.find("bb1:");
+    CHECK(loop_block != std::string::npos, "the emitted function contains its loop block");
+    if (loop_block != std::string::npos)
+        CHECK(result.output.find("alloca", loop_block) == std::string::npos,
+              "the aggregate address spill is hoisted out of the loop blocks");
+}
+
 static void test_local_state_machine_executes() {
     ModernFileCodegenTest t;
     t.write("main.zithm", "fn machine(): i32 {\n"
@@ -6073,6 +6102,8 @@ static void test_codegen() {
     test_loop_local_binding_does_not_grow_stack();
     printf("Running test_dyn_payload_spill_does_not_grow_stack\n");
     test_dyn_payload_spill_does_not_grow_stack();
+    printf("Running test_aggregate_address_spill_does_not_grow_stack\n");
+    test_aggregate_address_spill_does_not_grow_stack();
     printf("Running test_local_state_machine_executes\n");
     test_local_state_machine_executes();
     printf("Running test_defer_reverse_order_before_return\n");

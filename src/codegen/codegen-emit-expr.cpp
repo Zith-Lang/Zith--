@@ -241,7 +241,7 @@ llvm::Value *CodeGenEmit::emitExpr(hir::HirExprId id, const hir::HirModule &mod)
                     // never round-trips an aggregate through registers.
                     storage = emitAddrOf(cast.value, mod);
                 } else {
-                    storage = builder_.CreateAlloca(union_ll);
+                    storage = emitHoistedAlloca(union_ll);
                     builder_.CreateStore(llvm::ConstantAggregateZero::get(union_ll), storage);
                     auto *bytes = builder_.CreateStructGEP(union_ll, storage, 0U);
                     builder_.CreateStore(

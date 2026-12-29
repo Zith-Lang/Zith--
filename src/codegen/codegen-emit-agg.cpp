@@ -46,7 +46,7 @@ llvm::Value *CodeGenEmit::emitAddrOf(hir::HirExprId id, const hir::HirModule &mo
     if (auto *union_cast = std::get_if<hir::HirUnionCast>(&operandExpr)) {
         if (types_.kindOf(union_cast->from) != types::TypeKind::Union &&
             types_.kindOf(union_cast->to) == types::TypeKind::Union) {
-            auto *storage = builder_.CreateAlloca(typeGen_.lower(union_cast->to));
+            auto *storage = emitHoistedAlloca(typeGen_.lower(union_cast->to));
             builder_.CreateStore(llvm::ConstantAggregateZero::get(typeGen_.lower(union_cast->to)),
                                  storage);
             auto *value = emitExpr(union_cast->value, mod);
@@ -67,7 +67,7 @@ llvm::Value *CodeGenEmit::emitAddrOf(hir::HirExprId id, const hir::HirModule &mo
     auto *value = emitExpr(id, mod);
     if (!value)
         return nullptr;
-    auto *spill = builder_.CreateAlloca(value->getType());
+    auto *spill = emitHoistedAlloca(value->getType());
     builder_.CreateStore(value, spill);
     return spill;
 }
@@ -145,7 +145,7 @@ llvm::Value *CodeGenEmit::emitFieldAddr(const hir::HirField &field, const hir::H
         auto *value = emitExpr(field.object, mod);
         if (!value)
             return nullptr;
-        auto *spill = builder_.CreateAlloca(value->getType());
+        auto *spill = emitHoistedAlloca(value->getType());
         builder_.CreateStore(value, spill);
         base = spill;
     }
