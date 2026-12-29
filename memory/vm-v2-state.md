@@ -161,8 +161,13 @@ that are easy to get wrong when editing that plan.
     sized with `@sizeOf` and then indexed stays self-consistent. Note the VM
     stores every scalar in an 8-byte slot, so `@sizeOf(i32)` is 8 in the VM
     while native ABI is 4; that is a VM memory-model property, not a
-    miscompile. `LengthOf`/`PtrOf` on an unsupported operand still return
-    `kUnassignedReg`.
+    miscompile. The same model makes `@sizeOf(?i64)` 9 in the VM (payload 8 +
+    tag 1, no round-up to the align-8) where native is 16, and `@alignOf(i32)`
+    8 where native is 4. These are layout-query value differences only, not
+    miscompiles: the VM is byte-addressed with no alignment requirement, and a
+    non-niche optional has no array stride (`scalarElementSize` returns 0, so an
+    array/aggregate of them is rejected loudly rather than misindexed).
+    `LengthOf`/`PtrOf` on an unsupported operand still return `kUnassignedReg`.
 - `realloc` preserves live allocation contents through the allocator's block
   tracking.
 - A `dyn` vtable slot always passes the receiver as a data pointer, so a
