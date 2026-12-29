@@ -635,6 +635,29 @@ constexpr ParityCase kCases[] = {
      "    return 0;\n"
      "}\n",
      nullptr},
+    // C extern return values must match libc: `putchar` returns the byte
+    // written, `puts` the characters plus newline, and `snprintf` the
+    // untruncated length. The VM returned 0 for putchar/puts, trapped on
+    // `puts("")`, and returned the truncated length from snprintf.
+    {"extern_return_values_match_libc",
+     "extern fn putchar(c: i32): i32\n"
+     "extern fn puts(msg: *char): i32\n"
+     "extern fn printf(fmt: *char, ...): i32\n"
+     "extern fn malloc(size: u64): raw opaque\n"
+     "extern fn snprintf(buf: *char, n: u64, fmt: *char, ...): i32\n"
+     "extern fn free(ptr: raw opaque): void\n"
+     "fn main(): i32 {\n"
+     "    if (putchar('A' as i32) != 65) { return 1; }\n"
+     "    _ = putchar(10);\n"
+     "    if (puts(\"hello\") != 6) { return 2; }\n"
+     "    if (puts(\"\") != 1) { return 3; }\n"
+     "    var buf: *char = malloc(64) as *char;\n"
+     "    if (snprintf(buf, 4, \"%d\", 123456) != 6) { return 4; }\n"
+     "    if (snprintf(buf, 64, \"\") != 0) { return 5; }\n"
+     "    free(buf as raw opaque);\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
 };
 
 std::string readFile(const fs::path &path) {
