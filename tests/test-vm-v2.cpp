@@ -1654,6 +1654,52 @@ void test_vm_v2_extern_putchar() {
     CHECK_EQ(result.exitCode, 0, "v2 VM keeps the main exit code");
 }
 
+void test_vm_v2_extern_putchar_puts_return_values() {
+    const auto root = std::filesystem::temp_directory_path() / "zith-vm-v2-tests";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+
+    const auto source = root / "main.zithm";
+    {
+        std::ofstream output(source, std::ios::binary | std::ios::trunc);
+        output << "extern fn putchar(c: i32): i32\n"
+                  "extern fn puts(msg: *char): i32\n"
+                  "\n"
+                  "fn main(): i32 {\n"
+                  "    let ch = putchar('A' as i32);\n"
+                  "    if (ch != 65) { return 1; }\n"
+                  "    let written = puts(\"hello\");\n"
+                  "    if (written != 6) { return 2; }\n"
+                  "    let empty = puts(\"\");\n"
+                  "    if (empty != 1) { return 3; }\n"
+                  "    0\n"
+                  "}\n";
+    }
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "putchar/puts return-value source lowers through the modern pipeline");
+
+    memory::Arena vmArena;
+    vm::Module module(vmArena);
+    const auto lowered =
+        vm::lowerModule(session.hirModule(), session.interner(), session.types(), vmArena, module);
+    CHECK(lowered.ok, "HIR with putchar/puts return reads lowers into v2");
+
+    vm::Vm vm;
+    const auto result = vm.runMain(module);
+    CHECK(result.status == vm::RunStatus::Ok, "v2 VM runs the putchar/puts return program");
+    CHECK_EQ(result.output, std::string("Ahello\n\n"),
+             "v2 VM writes the putchar byte, the puts string and newline, and the empty puts "
+             "newline");
+    CHECK_EQ(result.exitCode, 0, "putchar/puts return values match C (putchar=65, puts=len+1)");
+}
+
 void test_vm_v2_extern_snprintf_subset() {
     const auto root = std::filesystem::temp_directory_path() / "zith-vm-v2-tests";
     std::filesystem::remove_all(root);
@@ -3161,6 +3207,7 @@ void test_vm_v2() {
     test_vm_v2_slot_size_limit_for_memory_struct();
     test_vm_v2_rejects_128_bit_integers();
     test_vm_v2_extern_putchar();
+    test_vm_v2_extern_putchar_puts_return_values();
     test_vm_v2_extern_snprintf_subset();
     test_vm_v2_call_range_multi_args();
     test_vm_v2_variadic_slice_call_forms();

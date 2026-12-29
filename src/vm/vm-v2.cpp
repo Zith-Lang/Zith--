@@ -809,19 +809,24 @@ auto formatVariadic(std::string_view format, std::span<const int64_t> args,
 using ExternHandler = auto (*)(RunState &, const ExternCall &, std::int64_t &) -> bool;
 
 auto externPuts(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
-    (void)result;
     const std::string_view text = state.memory->cstring(static_cast<std::size_t>(args.arg0));
-    if (text.empty())
-        return false;
     appendOutput(state, text);
     appendOutput(state, "\n");
+    // C's `puts` returns a nonnegative number on success (the characters
+    // written plus the newline), and it succeeds for an empty string (returns
+    // 1). The VM used to return 0 and to trap on an empty string, so a program
+    // reading the result or calling `puts("")` diverged from native.
+    result = static_cast<std::int64_t>(text.size()) + 1;
     return true;
 }
 
 auto externPutchar(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
-    (void)result;
     const char value = static_cast<char>(args.arg0);
     appendOutput(state, std::string_view(&value, 1U));
+    // C's `putchar` returns the character written as an `unsigned char`
+    // widened to `int`, not 0. The VM returned 0, so `putchar('A')` read back
+    // as 0 instead of 65.
+    result = static_cast<std::int64_t>(static_cast<unsigned char>(value));
     return true;
 }
 
@@ -901,8 +906,6 @@ auto externRealloc(RunState &state, const ExternCall &args, std::int64_t &result
 
 auto externSnprintf(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
     const std::string_view text = state.memory->cstring(static_cast<std::size_t>(args.arg2));
-    if (text.empty())
-        return false;
     std::string formatted;
     if (text.find("%u") != std::string_view::npos) {
         formatted = std::to_string(static_cast<std::uint64_t>(args.arg3));
@@ -915,13 +918,19 @@ auto externSnprintf(RunState &state, const ExternCall &args, std::int64_t &resul
     } else {
         formatted = std::string(text);
     }
-    if (args.arg1 <= 0)
-        return false;
-    if (formatted.size() >= static_cast<std::size_t>(args.arg1))
-        formatted.resize(static_cast<std::size_t>(args.arg1) - 1U);
-    if (!state.memory->writeString(static_cast<std::size_t>(args.arg0), formatted))
-        return false;
-    result = static_cast<std::int64_t>(formatted.size());
+    // C's `snprintf` returns the number of bytes that *would* have been written
+    // had the buffer been large enough, not the truncated count, and it writes
+    // nothing (but still returns that length) for size 0. The VM returned the
+    // truncated length, so `snprintf(buf, 4, "%d", 123456)` returned 3 instead
+    // of native's 6.
+    const auto fullSize = static_cast<std::int64_t>(formatted.size());
+    if (args.arg1 > 0) {
+        if (formatted.size() >= static_cast<std::size_t>(args.arg1))
+            formatted.resize(static_cast<std::size_t>(args.arg1) - 1U);
+        if (!state.memory->writeString(static_cast<std::size_t>(args.arg0), formatted))
+            return false;
+    }
+    result = fullSize;
     return true;
 }
 
@@ -1116,18 +1125,24 @@ auto executeNativeExternRange(NativeSimpleContext &context, const Instr &instr) 
         if (!formatVariadic(format, args, 1, formatted))
             return false;
         appendOutput(state, formatted);
+        return setReg(regs, instr.a, static_cast<int64_t>(formatted.size()));
     } else {
         const auto buffer = args[0];
         const auto capacity = args[1];
         const auto format = state.memory->cstring(static_cast<std::size_t>(args[2]));
-        if (capacity <= 0 || !formatVariadic(format, args, 3, formatted))
+        if (!formatVariadic(format, args, 3, formatted))
             return false;
-        if (formatted.size() >= static_cast<std::size_t>(capacity))
-            formatted.resize(static_cast<std::size_t>(capacity) - 1U);
-        if (!state.memory->writeString(static_cast<std::size_t>(buffer), formatted))
-            return false;
+        // C's `snprintf` returns the untruncated length and writes nothing for
+        // capacity 0, so the result must be captured before truncation.
+        const auto fullSize = static_cast<int64_t>(formatted.size());
+        if (capacity > 0) {
+            if (formatted.size() >= static_cast<std::size_t>(capacity))
+                formatted.resize(static_cast<std::size_t>(capacity) - 1U);
+            if (!state.memory->writeString(static_cast<std::size_t>(buffer), formatted))
+                return false;
+        }
+        return setReg(regs, instr.a, fullSize);
     }
-    return setReg(regs, instr.a, static_cast<int64_t>(formatted.size()));
 }
 
 /// Return false when the module does not satisfy v2's static shape invariants:
@@ -1801,22 +1816,32 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
                         if (!formatVariadic(format, args, 1, formatted))
                             return {false, 0};
                         appendOutput(state, formatted);
+                        if (!setReg(regs, dst, static_cast<int64_t>(formatted.size())))
+                            return {false, 0};
+                        pc++;
+                        break;
                     } else {
                         const auto buffer   = args[0];
                         const auto capacity = args[1];
                         const auto format =
                             state.memory->cstring(static_cast<std::size_t>(args[2]));
-                        if (capacity <= 0 || !formatVariadic(format, args, 3, formatted))
+                        if (!formatVariadic(format, args, 3, formatted))
                             return {false, 0};
-                        if (formatted.size() >= static_cast<std::size_t>(capacity))
-                            formatted.resize(static_cast<std::size_t>(capacity) - 1U);
-                        if (!state.memory->writeString(static_cast<std::size_t>(buffer), formatted))
+                        // C's `snprintf` returns the untruncated length and
+                        // writes nothing for capacity 0.
+                        const auto fullSize = static_cast<int64_t>(formatted.size());
+                        if (capacity > 0) {
+                            if (formatted.size() >= static_cast<std::size_t>(capacity))
+                                formatted.resize(static_cast<std::size_t>(capacity) - 1U);
+                            if (!state.memory->writeString(static_cast<std::size_t>(buffer),
+                                                           formatted))
+                                return {false, 0};
+                        }
+                        if (!setReg(regs, dst, fullSize))
                             return {false, 0};
+                        pc++;
+                        break;
                     }
-                    if (!setReg(regs, dst, static_cast<int64_t>(formatted.size())))
-                        return {false, 0};
-                    pc++;
-                    break;
                 }
                 case Op::CallExternRef: {
                     const int64_t ref = getReg(regs, lhs);
