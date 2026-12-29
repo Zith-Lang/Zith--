@@ -544,6 +544,21 @@ emitting, a no-op for in-range decimal literals and for 64-bit values.
 Regression: `test_vm_v2_radix_literal_narrowed_to_type` in
 `tests/test-vm-v2.cpp`.
 
+### AE. VM negation and bitwise-not did not wrap narrow integers
+
+The add/sub/mul/shift path already masks a narrow result back to its declared
+width, but `Op::Neg` and `Op::BitNot` did not. Native `CreateNeg`/`CreateNot`
+operate at the LLVM type width, so `i8` -(-128) stays -128 and `~0u8` is 255.
+The int64 register model instead produced 128 and -1, so `var x: i32 =
+-2147483648` compared `>= 0`, `~0u8` compared `!= 255`, and an `i8` negated
+INT_MIN disagreed with native. Fix: the `HirUnary` lowering (`lowerOperand` in
+`src/vm/hir-to-vm.cpp`) packs the width class and signedness into the
+instruction's `e` field for `Neg`/`BitNot` (logical `Not` stays untouched), and
+both interpreter loops plus the native-dispatch fast path
+(`executeNativeSimple`) in `src/vm/vm-v2.cpp` apply `wrapArithResult`. A float
+operand keeps width class 0, so the mask is a no-op. Regression:
+`test_vm_v2_narrow_unary_wraps` in `tests/test-vm-v2.cpp`.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return

@@ -2927,6 +2927,40 @@ void test_vm_v2_narrow_arithmetic_wraps() {
                 "v2 VM wraps narrow arithmetic results to the declared width");
 }
 
+void test_vm_v2_narrow_unary_wraps() {
+    // Negation and bitwise-not on a narrow integer also wrap to the declared
+    // width, exactly as native `CreateNeg`/`CreateNot` do at the LLVM type
+    // width. The int64 register model kept the full-width result, so `i8`
+    // -(-128) was 128 (not -128) and `~0u8` was -1 (not 255).
+    runVmSource("narrow-unary-wrap",
+                "fn main(): i32 {\n"
+                "    var p: i8 = 127\n"
+                "    var a: i8 = p + 1\n"
+                "    var b: i8 = 0 - a\n"
+                "    if (b as i32 != -128) { return 1; }\n"
+                "    var c: u8 = 0\n"
+                "    var d: u8 = ~c\n"
+                "    if (d as i32 != 255) { return 2; }\n"
+                "    var e: u8 = 200\n"
+                "    var f: u8 = ~e\n"
+                "    if (f as i32 != 55) { return 3; }\n"
+                "    var g: i8 = 127\n"
+                "    var h: i8 = ~g\n"
+                "    if (h as i32 != -128) { return 4; }\n"
+                "    var i: u16 = 0\n"
+                "    var j: u16 = ~i\n"
+                "    if (j as i32 != 65535) { return 5; }\n"
+                "    var m: i32 = 2147483647\n"
+                "    var k: i32 = m + 1\n"
+                "    var l: i32 = 0 - k\n"
+                "    if (l != -2147483648) { return 6; }\n"
+                "    return 0;\n"
+                "}\n",
+                0, "narrow-unary source lowers into the v2 VM",
+                "v2 VM runs narrow integer negation and bitwise-not",
+                "v2 VM wraps narrow unary results to the declared width");
+}
+
 void test_vm_v2_radix_literal_narrowed_to_type() {
     // A radix literal such as `0xFF` is parsed as its unsigned magnitude, so a
     // narrow signed type must truncate and re-sign it exactly as native codegen
@@ -3164,6 +3198,7 @@ void test_vm_v2() {
     test_vm_v2_array_return_copies_by_value();
     test_vm_v2_array_binding_copies_by_value();
     test_vm_v2_narrow_arithmetic_wraps();
+    test_vm_v2_narrow_unary_wraps();
     test_vm_v2_radix_literal_narrowed_to_type();
     test_vm_v2_layout_intrinsics();
     test_vm_v2_hir_control_flow_and_dynamic_array_index();

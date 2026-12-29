@@ -2402,7 +2402,20 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                     return kUnassignedReg;
                 }
                 const auto dst = newReg(state, un.type);
-                emit(state, Instr::simple(op, dst, operand, 0));
+                Instr instr = Instr::simple(op, dst, operand, 0);
+                // `-x` and `~x` on a narrow integer wrap to the declared width
+                // exactly as native `CreateNeg`/`CreateNot` do at the LLVM type
+                // width. The int64 register must mask back (and re-sign for a
+                // signed target), so `i8` -(-128) stays -128 and `~0u8` is 255
+                // rather than 128 / -1. Logical `not` yields a bool and is left
+                // alone. Floats keep width class 0, so the mask is a no-op.
+                if (op == Op::Neg || op == Op::BitNot) {
+                    if (isUnsignedIntType(state.types, un.type))
+                        instr.e |= 1U;
+                    instr.e |= static_cast<std::uint16_t>(
+                        widthClassOf(intWidthOf(state.types, un.type)) << 1U);
+                }
+                emit(state, instr);
                 return dst;
             },
             [&](const hir::HirSlotLoad &load) -> std::uint16_t {

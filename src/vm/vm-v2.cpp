@@ -616,15 +616,21 @@ auto executeNativeSimple(NativeSimpleContext &context, int32_t expectedOpcode) -
         }
         break;
     case Op::Neg:
+        // A narrow integer negation wraps to its declared width just as the
+        // native `CreateNeg` does at the LLVM type width, so `i8` -(-128) is
+        // -128 rather than 128. The `e` field carries the same width class and
+        // signedness bits the add/sub/mul path uses; a float operand is
+        // `ValueType::F64` and its class is 0, so `wrapArithResult` is a no-op.
         ok = setReg(regs, dst,
-                    isF64Register(fn, lhs) ? f64RegisterBits(-getF64Register(regs, lhs))
-                                           : -getReg(regs, lhs));
+                    isF64Register(fn, lhs)
+                        ? f64RegisterBits(-getF64Register(regs, lhs))
+                        : wrapArithResult(-getReg(regs, lhs), instr.e));
         break;
     case Op::Not:
         ok = setReg(regs, dst, getReg(regs, lhs) == 0 ? 1 : 0);
         break;
     case Op::BitNot:
-        ok = setReg(regs, dst, ~getReg(regs, lhs));
+        ok = setReg(regs, dst, wrapArithResult(~getReg(regs, lhs), instr.e));
         break;
     case Op::Eq:
     case Op::Ne:
@@ -1627,7 +1633,7 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
                 case Op::Neg: {
                     const int64_t result = isF64Register(fn, lhs)
                                                ? f64RegisterBits(-getF64Register(regs, lhs))
-                                               : -getReg(regs, lhs);
+                                               : wrapArithResult(-getReg(regs, lhs), instr.e);
                     if (!setReg(regs, dst, result))
                         return {false, 0};
                     pc++;
@@ -1639,7 +1645,7 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
                     pc++;
                     break;
                 case Op::BitNot:
-                    if (!setReg(regs, dst, ~getReg(regs, lhs)))
+                    if (!setReg(regs, dst, wrapArithResult(~getReg(regs, lhs), instr.e)))
                         return {false, 0};
                     pc++;
                     break;
