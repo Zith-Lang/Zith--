@@ -20,9 +20,11 @@ inline constexpr uint16_t kVirSchemaVersion = 2;
 // passing the pointer itself; v7 copies an array-returning function's result
 // into a caller-owned slot instead of returning a pointer into the callee
 // frame; v8 makes arrays memory-backed slots so a by-value binding copies the
-// elements instead of aliasing the source base pointer. Cached modules from
-// earlier versions must re-lower.
-inline constexpr uint32_t kVmSemanticVersion = 8;
+// elements instead of aliasing the source base pointer; v9 compares a slice
+// `==`/`!=` over both halves of its `{ptr, len}` descriptor and moves a
+// slice-typed struct field as a `{ptr, len}` pair rather than a bare pointer.
+// Cached modules from earlier versions must re-lower.
+inline constexpr uint32_t kVmSemanticVersion = 9;
 
 /// Typed value categories used by the v2 execution IR.
 enum class ValueType : uint8_t {

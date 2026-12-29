@@ -203,6 +203,35 @@ constexpr ParityCase kCases[] = {
      "    return 0;\n"
      "}\n",
      nullptr},
+    // A slice compares its whole `{ptr, len}` descriptor. Two slices over the
+    // same buffer with different lengths are unequal, and two slices with equal
+    // data and length are equal even when they are separate descriptors.
+    {"slice_equality_compares_length",
+     "fn main(): i32 {\n"
+     "    var a: [4]i32 = [1, 2, 3, 4];\n"
+     "    let short = raw a[0..2];\n"
+     "    let full = raw a[0..4];\n"
+     "    if (short == full) { return 1; }\n"
+     "    if (short != full) { } else { return 2; }\n"
+     "    let same1 = raw a[1..3];\n"
+     "    let same2 = raw a[1..3];\n"
+     "    if (same1 != same2) { return 3; }\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
+    // A slice stored in a struct field keeps both halves of its `{ptr, len}`
+    // descriptor through the literal store and the field read.
+    {"slice_struct_field_roundtrip",
+     "struct Wrap { data: []i32, extra: i32 }\n"
+     "fn main(): i32 {\n"
+     "    var a: [4]i32 = [1, 2, 3, 4];\n"
+     "    var w: Wrap = Wrap { data: raw a[0..2], extra: 9 };\n"
+     "    if (@lengthOf(w.data) != 2) { return 1; }\n"
+     "    if (w.data == raw a[0..2]) { } else { return 2; }\n"
+     "    if (w.data == raw a[0..4]) { return 3; }\n"
+     "    return raw w.data[1];\n"
+     "}\n",
+     nullptr},
     {"optional_array_payload_roundtrip",
      "fn main(): i32 {\n"
      "    var c: ?[2]i32 = [1, 2]\n"

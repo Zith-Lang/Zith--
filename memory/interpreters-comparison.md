@@ -410,6 +410,26 @@ actual out-of-bounds guarantee. `kVmSemanticVersion` is 8. Regressions:
 `test_vm_v2_array_binding_copies_by_value` and the `array_binding_by_value`
 parity case.
 
+### W. VM slice `==`/`!=` compared only the data pointer (silent wrong answer)
+
+A slice is a `{ptr, len}` descriptor. Native codegen lowers a slice to an LLVM
+`{ptr, i64}` struct, so `==`/`!=` on two slices compares both halves through the
+structural-equality path. The VM keeps a slice as a `{ptr, len}` register pair
+and is deliberately not address-backed, but its `==`/`!=` handling only covered
+`isPointerValued` aggregates/arrays and fell through to the scalar comparison
+for a slice. That compared the pair's pointer register alone, so two slices over
+the same buffer with different lengths compared equal. Repro:
+`var a: [4]i32 = [1,2,3,4]; let s = raw a[0..2]; let t = raw a[0..4];
+if (s == t) ...` returned true in the VM and false natively (and `s != t` the
+mirror). Fix: a dedicated slice branch in `lowerBinary` compares the pointer
+halves and the length halves and ANDs them, negating for `!=`. This surfaced a
+second, related gap: a slice-typed struct field was stored and read as a bare
+pointer (`lowerStructLiteral` stored only the pointer half; `HirField` loaded
+only the pointer half), so `@lengthOf(w.data)` and slice-field equality were
+wrong once the field was read. Both paths now move the full `{ptr, len}` pair.
+`kVmSemanticVersion` is 9. Regressions: the `slice_equality_compares_length` and
+`slice_struct_field_roundtrip` parity cases.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return

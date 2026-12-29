@@ -1860,6 +1860,17 @@ auto lowerStructLiteral(LowerState &state, const hir::HirStructLiteral &literal)
             if (source == kUnassignedReg)
                 return kUnassignedReg;
             copyBytes(state, addr, source, typeSize(state.types, field_type));
+        } else if (state.types.kindOf(field_type) == types::TypeKind::Slice) {
+            // A slice field is a `{ptr, len}` pair; store both halves so the
+            // field reads back as a slice rather than a bare pointer.
+            const auto pair = lowerOperand(state, literal.values[i]);
+            if (pair == kUnassignedReg || static_cast<std::size_t>(pair) + 1U >= state.fn->regCount)
+                return kUnassignedReg;
+            emit(state, Instr::simple(Op::StoreI64, addr, pair));
+            const auto lengthAddress = newTypedReg(state, ValueType::Ptr);
+            emit(state, Instr{Op::FieldPtr, lengthAddress, addr, 0, 8U});
+            emit(state,
+                 Instr::simple(Op::StoreI64, lengthAddress, static_cast<std::uint16_t>(pair + 1U)));
         } else {
             const auto value = lowerOperand(state, literal.values[i]);
             if (value == kUnassignedReg)
@@ -2084,6 +2095,34 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                 // lowers these to a field-by-field comparison; the VM must agree.
                 const auto operand_type =
                     bin.operand_type != types::kInvalidType ? bin.operand_type : bin.type;
+                // A slice is a `{ptr, len}` register pair rather than a
+                // memory-backed aggregate, so `==`/`!=` must compare both
+                // halves. Falling through to the scalar path below compared
+                // only the pair's pointer register, so two slices over the same
+                // buffer with different lengths compared equal while native
+                // compares the whole `{ptr, len}` struct.
+                if ((bin.op == hir::HirBinaryOp::Eq || bin.op == hir::HirBinaryOp::Ne) &&
+                    state.types.kindOf(operand_type) == types::TypeKind::Slice) {
+                    const auto lhs_pair = lowerOperand(state, bin.lhs);
+                    const auto rhs_pair = lowerOperand(state, bin.rhs);
+                    if (lhs_pair == kUnassignedReg || rhs_pair == kUnassignedReg ||
+                        static_cast<std::size_t>(lhs_pair) + 1U >= state.fn->regCount ||
+                        static_cast<std::size_t>(rhs_pair) + 1U >= state.fn->regCount) {
+                        state.result->ok      = false;
+                        state.result->message = "invalid slice operand in v2 equality";
+                        return kUnassignedReg;
+                    }
+                    const auto ptr_equal = newReg(state, types::kBoolType);
+                    emit(state, Instr::simple(Op::Eq, ptr_equal, lhs_pair, rhs_pair));
+                    const auto len_equal = newReg(state, types::kBoolType);
+                    emit(state,
+                         Instr::simple(Op::Eq, len_equal, static_cast<std::uint16_t>(lhs_pair + 1U),
+                                       static_cast<std::uint16_t>(rhs_pair + 1U)));
+                    auto equal = emitAndRegs(state, ptr_equal, len_equal);
+                    if (bin.op == hir::HirBinaryOp::Ne)
+                        equal = emitNotReg(state, equal);
+                    return equal;
+                }
                 if ((bin.op == hir::HirBinaryOp::Eq || bin.op == hir::HirBinaryOp::Ne) &&
                     isPointerValued(state.types, operand_type)) {
                     const auto lhs_addr = aggregateAddress(state, bin.lhs);
@@ -2280,6 +2319,20 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                     return kUnassignedReg;
                 if (isPointerValued(state.types, field.type))
                     return addr;
+                // A slice-typed field is stored in memory as a `{ptr, len}`
+                // pair, but a slice value lives in a register pair. Load both
+                // halves into a fresh pair so the field reads as a slice, not a
+                // bare pointer.
+                if (state.types.kindOf(field.type) == types::TypeKind::Slice) {
+                    const auto pair = newTypedReg(state, ValueType::Ptr);
+                    (void)newTypedReg(state, ValueType::I64);
+                    emit(state, Instr::simple(Op::LoadI64, pair, addr, 0));
+                    const auto lengthAddress = newTypedReg(state, ValueType::Ptr);
+                    emit(state, Instr{Op::FieldPtr, lengthAddress, addr, 0, 8U});
+                    emit(state, Instr::simple(Op::LoadI64, static_cast<std::uint16_t>(pair + 1U),
+                                              lengthAddress, 0));
+                    return pair;
+                }
                 const auto dst = newReg(state, field.type);
                 const auto op =
                     state.types.kindOf(field.object_type) == types::TypeKind::Optional &&
