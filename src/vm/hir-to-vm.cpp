@@ -238,6 +238,21 @@ auto intWidthOf(const types::TypeIntern &types, types::TypeId type) -> unsigned 
     }
 }
 
+/// Two-bit width class for the `e` field of arithmetic ops, selecting the
+/// result mask in the VM: 0 -> 64 bits (no masking), 1 -> 8, 2 -> 16, 3 -> 32.
+auto widthClassOf(unsigned bits) -> std::uint16_t {
+    switch (bits) {
+    case 8:
+        return 1;
+    case 16:
+        return 2;
+    case 32:
+        return 3;
+    default:
+        return 0;
+    }
+}
+
 /// Pack an integer/float kind into the 16-bit descriptor the `NumericCast`
 /// opcode reads: low byte is the width in bits, bit 8 marks a signed integer
 /// and bit 9 marks a float. Non-integer, non-float kinds (pointers, aggregates)
@@ -1972,16 +1987,20 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                 // ran with signed semantics and disagreed with native code.
                 const auto signed_type =
                     bin.operand_type != types::kInvalidType ? bin.operand_type : bin.type;
+                if (isUnsignedIntType(state.types, signed_type))
+                    instr.e |= 1U;
+                // Native arithmetic on a narrow integer wraps the result to its
+                // declared width (`i8` 100 * 100 -> -56, `i32` 65536 * 65536 ->
+                // 0). The int64 register must mask back to the result width
+                // after the add/sub/mul/shift that can overflow. Bits 1-2 of `e`
+                // carry the width class (see `widthClassOf`).
                 switch (op) {
-                case Op::Div:
-                case Op::Rem:
-                case Op::Shr:
-                case Op::Lt:
-                case Op::Le:
-                case Op::Gt:
-                case Op::Ge:
-                    if (isUnsignedIntType(state.types, signed_type))
-                        instr.e = 1U;
+                case Op::Add:
+                case Op::Sub:
+                case Op::Mul:
+                case Op::Shl:
+                    instr.e |= static_cast<std::uint16_t>(
+                        widthClassOf(intWidthOf(state.types, bin.type)) << 1U);
                     break;
                 default:
                     break;

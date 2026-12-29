@@ -31,8 +31,9 @@ that are easy to get wrong when editing that plan.
   `MemCopy`, and a struct-returning function takes a hidden result pointer as
   register 0 (see `Function::returnsAggregate`). The caller allocates the result
   slot and reads it back, so an aggregate-returning callee's `Ret` value is
-  unused. Optionals and unions are deliberately not lowered yet; an unhandled
-  HIR node now fails the lowering instead of silently dropping a store or
+  unused. Optionals (niche pointer and presence-flag layouts) and tagged or raw
+  unions lower through VM v2 and are covered by `test-vm-v2-gaps`; an unhandled
+  HIR node still fails the lowering instead of silently dropping a store or
   return.
 - Scalar locals are memory-backed too, so `&x` is a real address and a write
   through the resulting pointer is visible to later reads of `x`. A scalar slot
@@ -93,6 +94,35 @@ that are easy to get wrong when editing that plan.
   does not fit the 16-bit immediate fails the lowering. `Op::Panic` was
   appended last so existing op byte values stay stable; an older VIR reader
   rejects it (`op > Op::Panic` bound) and re-lowers instead of misreading.
+  `Op::NumericCast` is now the last opcode (after `Panic`); the reader bound is
+  `op > Op::NumericCast`.
+- Numeric correctness in the lowering (three fixes that made VM output diverge
+  from native code, all covered by `tests/test-vm-v2.cpp`):
+  - Integer literals above 65535 used to be truncated to their low 16 bits
+    because `lowerLiteral` packed `lit.i` into `LoadConstI32`'s 16-bit `imm`.
+    Values that fit stay on `LoadConstI32`; larger ones route through the i64
+    constant pool (`LoadConstI64FromPool`). Do not cast a literal into the
+    `imm` field without the fit check.
+  - `Div`/`Rem`/`Shr` and the ordered comparisons used signed semantics on the
+    int64 register, so `u64`/`u32` values above 2^63 were wrong. The lowering
+    sets bit 0 of the instruction's `e` field (`isUnsignedIntType`) and the VM
+    reinterprets the bits. `Add`/`Sub`/`Mul`/`And`/`Or`/`Xor` are bit-identical
+    either way and need no flag. The `e` field is free for these ops; `Eq`/`Ne`
+    ignore it.
+  - `HirCast` used to be a no-op, so a representation-changing `as`
+    (int<->float, or any width/signedness change) reinterpreted the bits
+    (`3.9 as i32` kept the f64 pattern, `300 as u8` stayed 300). It now emits
+    `Op::NumericCast`, whose `imm`/`d` are packed source/destination
+    descriptors (`width_bits | signed<<8 | float<<9`, from `castDescriptor`).
+    Every float is stored as an f64 bit pattern regardless of declared width
+    (`valueTypeOf` maps F32/F64 to `ValueType::F64`), so float<->float is
+    identity and int->float / float->int go through `double`.
+  - Narrow integer *arithmetic* wraps to the declared width, matching native:
+    `i8` 100*100 -> -56, `i16` 32767+1 -> -32768, `i32` 65536*65536 -> 0. Bits
+    1-2 of `e` carry a width class (`widthClassOf`) that the VM applies to the
+    Add/Sub/Mul/Shl result (`wrapArithResult`). 64-bit results use class 0 (no
+    mask). Div/Rem need no mask (quotient is already in range; the one overflow
+    case is signed MIN/-1, which traps).
 - `realloc` preserves live allocation contents through the allocator's block
   tracking.
 - `tests/test-stdlib-parity.cpp` runs stdlib programs through both `zithc` and

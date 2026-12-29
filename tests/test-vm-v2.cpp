@@ -2513,6 +2513,32 @@ void test_vm_v2_numeric_casts() {
                 "v2 VM converts numeric casts instead of reinterpreting bits");
 }
 
+void test_vm_v2_narrow_arithmetic_wraps() {
+    // Native arithmetic on a narrow integer wraps the result to the declared
+    // width (i8 100 * 100 -> -56, i16 32767 + 1 -> -32768, i32 65536 * 65536 ->
+    // 0). The int64 register model must mask back to the result width after
+    // add/sub/mul/shift instead of keeping the full-width value.
+    runVmSource("narrow-arithmetic-wrap",
+                "fn main(): i32 {\n"
+                "    var a: i8 = 100\n"
+                "    var b: i8 = a * a\n"
+                "    if (b as i32 != 16) { return 1; }\n"
+                "    var s: i8 = 127\n"
+                "    var t: i8 = s + 1\n"
+                "    if (t as i32 != -128) { return 2; }\n"
+                "    var u: i16 = 32767\n"
+                "    var v: i16 = u + 1\n"
+                "    if (v as i32 != -32768) { return 3; }\n"
+                "    var w: i32 = 65536\n"
+                "    var x: i32 = w * w\n"
+                "    if (x != 0) { return 4; }\n"
+                "    return 0;\n"
+                "}\n",
+                0, "narrow-arithmetic source lowers into the v2 VM",
+                "v2 VM runs narrow integer arithmetic",
+                "v2 VM wraps narrow arithmetic results to the declared width");
+}
+
 void test_vm_v2_hir_control_flow_and_dynamic_array_index() {
     const auto root = std::filesystem::temp_directory_path() / "zith-vm-v2-cfg-array-tests";
     std::filesystem::remove_all(root);
@@ -2690,6 +2716,7 @@ void test_vm_v2() {
     test_vm_v2_large_integer_literals();
     test_vm_v2_unsigned_operators();
     test_vm_v2_numeric_casts();
+    test_vm_v2_narrow_arithmetic_wraps();
     test_vm_v2_hir_control_flow_and_dynamic_array_index();
     test_vm_v2_dynamic_array_index_traps();
 }

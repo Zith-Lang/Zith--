@@ -218,6 +218,19 @@ auto normalizeIntBits(uint64_t bits, unsigned width, bool is_signed) -> int64_t 
     return static_cast<int64_t>(low);
 }
 
+/// Wrap an integer arithmetic result to its declared width. Bits 1-2 of the
+/// instruction's `e` field hold the width class (0 -> 64-bit, 1 -> 8, 2 -> 16,
+/// 3 -> 32) and bit 0 the operand signedness. Without this a narrow add/sub/mul
+/// or left shift kept the full int64 result and diverged from native wrapping.
+auto wrapArithResult(int64_t result, uint16_t flags) -> int64_t {
+    const unsigned cls = (flags >> 1U) & 3U;
+    if (cls == 0U)
+        return result;
+    const unsigned width   = cls == 1U ? 8U : (cls == 2U ? 16U : 32U);
+    const bool is_unsigned = (flags & 1U) != 0U;
+    return normalizeIntBits(static_cast<uint64_t>(result), width, !is_unsigned);
+}
+
 /// Apply the `NumericCast` opcode's packed source/destination descriptors.
 /// Integers are normalized to their declared width (so a narrowing `as` masks
 /// and re-signs), floats go through `static_cast`, and int<->float uses the
@@ -599,7 +612,7 @@ auto executeNativeSimple(NativeSimpleContext &context, int32_t expectedOpcode) -
             } else {
                 result = left >> (right & 63);
             }
-            ok = setReg(regs, dst, result);
+            ok = setReg(regs, dst, wrapArithResult(result, instr.e));
         }
         break;
     case Op::Neg:
@@ -1611,7 +1624,7 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
                         } else {
                             result = left >> (right & 63);
                         }
-                        if (!setReg(regs, dst, result))
+                        if (!setReg(regs, dst, wrapArithResult(result, instr.e)))
                             return {false, 0};
                     }
                     pc++;
