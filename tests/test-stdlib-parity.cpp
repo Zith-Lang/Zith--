@@ -184,6 +184,25 @@ constexpr ParityCase kCases[] = {
      "    return dock Start(0);\n"
      "}\n",
      nullptr},
+    {"aggregate_equality_compares_contents",
+     "struct P { x: i32, y: i32 }\n"
+     "fn main(): i32 {\n"
+     "    var a: P = P { x: 5, y: 6 };\n"
+     "    var b: P = P { x: 5, y: 6 };\n"
+     "    if (a != b) { return 1; }\n"
+     "    var c: P = P { x: 5, y: 7 };\n"
+     "    if (a == c) { return 2; }\n"
+     "    var xs: [3]i32 = [1, 2, 3];\n"
+     "    var ys: [3]i32 = [1, 2, 3];\n"
+     "    if (xs != ys) { return 3; }\n"
+     "    var some: ?i32 = 5;\n"
+     "    var other: ?i32 = 5;\n"
+     "    if (some != other) { return 4; }\n"
+     "    var absent: ?i32 = null;\n"
+     "    if (some == absent) { return 5; }\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
     // Excluded console/allocator cases remain diagnostic, not parity promises.
     {"console_println_literal",
      "from std/io/console\n"

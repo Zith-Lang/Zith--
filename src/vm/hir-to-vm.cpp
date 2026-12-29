@@ -1291,6 +1291,155 @@ auto allocateGuestBytes(LowerState &state, std::size_t size) -> std::uint16_t {
     return base;
 }
 
+/// Structural equality for a VM aggregate, mirroring the native
+/// `emitStructuralEquality` model. Structs/packs and arrays compare every
+/// field/element recursively, an optional compares its payload and its presence
+/// tag, and a float leaf uses an ordered comparison so `NaN == NaN` is false.
+/// Both operands are guest addresses of the same aggregate type. Returns a 0/1
+/// register, or `kUnassignedReg` for a shape this lowering cannot compare.
+auto emitAggregateEquality(LowerState &state, std::uint16_t lhs, std::uint16_t rhs,
+                           types::TypeId type) -> std::uint16_t;
+
+/// Compare a scalar leaf (integer/bool/char/enum/pointer or niche optional) or a
+/// float at two guest addresses. The loaded registers keep the leaf type so the
+/// shared `Op::Eq` handler picks the ordered float comparison for a float.
+auto emitScalarEquality(LowerState &state, std::uint16_t lhs, std::uint16_t rhs, types::TypeId type)
+    -> std::uint16_t {
+    const auto width   = scalarElementSize(state.types, type);
+    const auto load_op = width == 1U ? Op::LoadI8 : Op::LoadI64;
+    const auto left    = newReg(state, type);
+    const auto right   = newReg(state, type);
+    emit(state, Instr::simple(load_op, left, lhs, 0));
+    emit(state, Instr::simple(load_op, right, rhs, 0));
+    const auto result = newReg(state, types::kBoolType);
+    emit(state, Instr::simple(Op::Eq, result, left, right));
+    return result;
+}
+
+auto emitAndRegs(LowerState &state, std::uint16_t a, std::uint16_t b) -> std::uint16_t {
+    const auto result = newTypedReg(state, ValueType::I64);
+    emit(state, Instr::simple(Op::BitAnd, result, a, b));
+    return result;
+}
+
+/// Logical negation of a 0/1 register, used to turn a structural `==` into `!=`.
+auto emitNotReg(LowerState &state, std::uint16_t value) -> std::uint16_t {
+    const auto result = newTypedReg(state, ValueType::I64);
+    emit(state, Instr::simple(Op::Not, result, value));
+    return result;
+}
+
+/// Byte-wise equality over `size` bytes at two guest addresses. Used for the
+/// two-word `dyn`/`opaque` handles and for union storage, whose native forms are
+/// also compared field-by-field over their raw bytes.
+auto emitByteWiseEquality(LowerState &state, std::uint16_t lhs, std::uint16_t rhs, std::size_t size)
+    -> std::uint16_t {
+    auto equal         = emitI64Constant(state, 1);
+    std::size_t offset = 0;
+    while (offset < size) {
+        const bool word = size - offset >= 8U;
+        const auto l    = newTypedReg(state, ValueType::Ptr);
+        const auto r    = newTypedReg(state, ValueType::Ptr);
+        emit(state, Instr{Op::FieldPtr, l, lhs, 0, static_cast<std::uint16_t>(offset)});
+        emit(state, Instr{Op::FieldPtr, r, rhs, 0, static_cast<std::uint16_t>(offset)});
+        const auto left  = newTypedReg(state, ValueType::I64);
+        const auto right = newTypedReg(state, ValueType::I64);
+        emit(state, Instr::simple(word ? Op::LoadI64 : Op::LoadI8, left, l, 0));
+        emit(state, Instr::simple(word ? Op::LoadI64 : Op::LoadI8, right, r, 0));
+        const auto chunk_equal = newTypedReg(state, ValueType::I64);
+        emit(state, Instr::simple(Op::Eq, chunk_equal, left, right));
+        equal = emitAndRegs(state, equal, chunk_equal);
+        offset += word ? 8U : 1U;
+    }
+    return equal;
+}
+
+auto emitAggregateEquality(LowerState &state, std::uint16_t lhs, std::uint16_t rhs,
+                           types::TypeId type) -> std::uint16_t {
+    switch (state.types.kindOf(type)) {
+    case types::TypeKind::Struct:
+    case types::TypeKind::Pack: {
+        auto equal       = emitI64Constant(state, 1);
+        const auto count = state.types.memberCount(type);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto field_type = state.types.memberAt(type, i).type;
+            const auto offset     = fieldByteOffset(state.types, type, i);
+            if (offset > 0xFFFFU)
+                return kUnassignedReg;
+            const auto l = newTypedReg(state, ValueType::Ptr);
+            const auto r = newTypedReg(state, ValueType::Ptr);
+            emit(state, Instr{Op::FieldPtr, l, lhs, 0, static_cast<std::uint16_t>(offset)});
+            emit(state, Instr{Op::FieldPtr, r, rhs, 0, static_cast<std::uint16_t>(offset)});
+            const auto field_equal = emitAggregateEquality(state, l, r, field_type);
+            if (field_equal == kUnassignedReg)
+                return kUnassignedReg;
+            equal = emitAndRegs(state, equal, field_equal);
+        }
+        return equal;
+    }
+    case types::TypeKind::Array: {
+        const auto *array      = std::get_if<types::TypeArray>(&state.types.lookup(type));
+        const auto elementSize = arrayElementSize(state.types, type);
+        if (array == nullptr || elementSize == 0U)
+            return kUnassignedReg;
+        auto equal = emitI64Constant(state, 1);
+        for (std::uint64_t i = 0; i < array->count; ++i) {
+            const auto offset = i * elementSize;
+            if (offset > 0xFFFFU)
+                return kUnassignedReg;
+            const auto l = newTypedReg(state, ValueType::Ptr);
+            const auto r = newTypedReg(state, ValueType::Ptr);
+            emit(state, Instr{Op::FieldPtr, l, lhs, 0, static_cast<std::uint16_t>(offset)});
+            emit(state, Instr{Op::FieldPtr, r, rhs, 0, static_cast<std::uint16_t>(offset)});
+            const auto element_equal = emitAggregateEquality(state, l, r, array->elem);
+            if (element_equal == kUnassignedReg)
+                return kUnassignedReg;
+            equal = emitAndRegs(state, equal, element_equal);
+        }
+        return equal;
+    }
+    case types::TypeKind::Optional: {
+        // `?*T` keeps the pointer value as the whole optional, so it compares as
+        // a scalar. Every other optional is a payload followed by a 1-byte tag.
+        if (isNicheOptional(state.types, type))
+            return emitScalarEquality(state, lhs, rhs, type);
+        const auto *optional = std::get_if<types::TypeOptional>(&state.types.lookup(type));
+        if (optional == nullptr)
+            return kUnassignedReg;
+        std::size_t inner_align = 1U;
+        const auto inner_size   = layoutSize(state.types, optional->inner, inner_align);
+        if (inner_size == 0U || inner_size > 0xFFFFU)
+            return kUnassignedReg;
+        const auto payload_equal = emitAggregateEquality(state, lhs, rhs, optional->inner);
+        if (payload_equal == kUnassignedReg)
+            return kUnassignedReg;
+        const auto tag_l = newTypedReg(state, ValueType::Ptr);
+        const auto tag_r = newTypedReg(state, ValueType::Ptr);
+        emit(state, Instr{Op::FieldPtr, tag_l, lhs, 0, static_cast<std::uint16_t>(inner_size)});
+        emit(state, Instr{Op::FieldPtr, tag_r, rhs, 0, static_cast<std::uint16_t>(inner_size)});
+        // The presence flag is a single stored byte with no padding after it, so
+        // it must be read as one byte rather than a full word.
+        const auto tag_left  = newTypedReg(state, ValueType::I64);
+        const auto tag_right = newTypedReg(state, ValueType::I64);
+        emit(state, Instr::simple(Op::LoadI8, tag_left, tag_l, 0));
+        emit(state, Instr::simple(Op::LoadI8, tag_right, tag_r, 0));
+        const auto tag_equal = newTypedReg(state, ValueType::I64);
+        emit(state, Instr::simple(Op::Eq, tag_equal, tag_left, tag_right));
+        return emitAndRegs(state, payload_equal, tag_equal);
+    }
+    case types::TypeKind::Dyn:
+    case types::TypeKind::OpaqueTagged:
+    case types::TypeKind::Union: {
+        const auto size = typeSize(state.types, type);
+        if (size == 0U || size > 0xFFFFU)
+            return kUnassignedReg;
+        return emitByteWiseEquality(state, lhs, rhs, size);
+    }
+    default:
+        return emitScalarEquality(state, lhs, rhs, type);
+    }
+}
+
 auto functionIndexForSymbol(LowerState &state, hir::HirFunctionId function_id) -> std::uint16_t {
     if (function_id < state.adapterIndices.size() &&
         state.adapterIndices[function_id] != kUnassignedReg)
@@ -1915,6 +2064,31 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                 return kUnassignedReg;
             },
             [&](const hir::HirBinary &bin) -> std::uint16_t {
+                // `==`/`!=` on a struct, array, optional, union, `dyn`, or
+                // opaque compares the values structurally, not the register
+                // operands. For an aggregate the register holds a guest address,
+                // so comparing them directly compared two distinct allocations
+                // and returned false for equal contents. Native codegen already
+                // lowers these to a field-by-field comparison; the VM must agree.
+                const auto operand_type =
+                    bin.operand_type != types::kInvalidType ? bin.operand_type : bin.type;
+                if ((bin.op == hir::HirBinaryOp::Eq || bin.op == hir::HirBinaryOp::Ne) &&
+                    isPointerValued(state.types, operand_type)) {
+                    const auto lhs_addr = aggregateAddress(state, bin.lhs);
+                    const auto rhs_addr = aggregateAddress(state, bin.rhs);
+                    if (lhs_addr == kUnassignedReg || rhs_addr == kUnassignedReg)
+                        return kUnassignedReg;
+                    auto equal = emitAggregateEquality(state, lhs_addr, rhs_addr, operand_type);
+                    if (equal == kUnassignedReg) {
+                        state.result->ok      = false;
+                        state.result->message =
+                            "unsupported aggregate equality in v2 lowering";
+                        return kUnassignedReg;
+                    }
+                    if (bin.op == hir::HirBinaryOp::Ne)
+                        equal = emitNotReg(state, equal);
+                    return equal;
+                }
                 const auto lhs = lowerOperand(state, bin.lhs);
                 const auto rhs = lowerOperand(state, bin.rhs);
                 if (lhs == kUnassignedReg || rhs == kUnassignedReg)

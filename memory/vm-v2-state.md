@@ -62,6 +62,19 @@ that are easy to get wrong when editing that plan.
   `elementSize` bytes at `p + i*elementSize`. This is separate from slice
   indexing, which carries its own length. Covered by
   `test_vm_v2_pointer_dynamic_index`.
+- `==`/`!=` on a struct, array, optional, union, `dyn`, or `opaque` compares
+  contents, not the register operands. Because an aggregate's register holds a
+  guest address, comparing the registers directly compared two distinct
+  allocations and returned false for equal contents (a silent native/VM
+  divergence). `lowerOperand`'s `HirBinary` case now detects a pointer-valued
+  operand and lowers `Eq`/`Ne` through `emitAggregateEquality`: structs/packs and
+  arrays walk every field/element, an optional compares its payload plus its
+  1-byte presence flag, floats use the ordered compare, and `dyn`/`opaque`/union
+  storage is compared byte-wise. This mirrors native `emitStructuralEquality`.
+  Covered by `test_vm_v2_aggregate_equality_compares_contents`,
+  `test_vm_v2_optional_equality_compares_payload_and_tag`, and the
+  `aggregate_equality_compares_contents` parity case; `kVmSemanticVersion` is
+  bumped to 4 so cached modules re-lower.
 - `fn` and `extern fn` are typed references indexed into a module table, not
   raw C function pointers.
 - Allocators stay above VM primitives (`AllocBytes`/`MallocBytes`/`malloc`).

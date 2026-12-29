@@ -2020,6 +2020,84 @@ void test_vm_v2_struct_mixed_field_offsets() {
                 "v2 VM honors struct field offsets", "v2 VM returns the offset sum");
 }
 
+void test_vm_v2_aggregate_equality_compares_contents() {
+    // `==` on an aggregate must compare every field/element, not the guest
+    // addresses of the two distinct allocations. The two values below are
+    // equal by content but live in different storage, so a register compare
+    // would report them unequal.
+    runVmSource("struct-equality",
+                "struct P { x: i32, y: i32 }\n"
+                "\n"
+                "fn main(): i32 {\n"
+                "    var a: P = P { x: 5, y: 6 };\n"
+                "    var b: P = P { x: 5, y: 6 };\n"
+                "    if (a == b) { return 0; }\n"
+                "    return 1;\n"
+                "}\n",
+                0, "struct equality source lowers through the modern pipeline",
+                "v2 VM runs struct equality", "v2 VM reports equal struct contents equal");
+
+    runVmSource("array-equality",
+                "fn main(): i32 {\n"
+                "    var a: [3]i32 = [1, 2, 3];\n"
+                "    var b: [3]i32 = [1, 2, 3];\n"
+                "    if (a == b) { return 0; }\n"
+                "    return 1;\n"
+                "}\n",
+                0, "array equality source lowers through the modern pipeline",
+                "v2 VM runs array equality", "v2 VM reports equal array contents equal");
+
+    // Equal aggregates whose contents differ in one field/element must compare
+    // unequal, so the structural walk cannot short-circuit to `true`.
+    runVmSource("struct-inequality",
+                "struct P { x: i32, y: i32 }\n"
+                "\n"
+                "fn main(): i32 {\n"
+                "    var a: P = P { x: 5, y: 6 };\n"
+                "    var b: P = P { x: 5, y: 7 };\n"
+                "    if (a != b) { return 0; }\n"
+                "    return 1;\n"
+                "}\n",
+                0, "struct inequality source lowers through the modern pipeline",
+                "v2 VM runs struct inequality", "v2 VM reports differing struct contents unequal");
+}
+
+void test_vm_v2_optional_equality_compares_payload_and_tag() {
+    // An optional aggregate is a payload slot plus a presence byte. Two `Some`
+    // values with the same payload are equal, a `Some` and a `None` are not,
+    // and a payload difference must be detected.
+    runVmSource("optional-some-equal",
+                "fn main(): i32 {\n"
+                "    var a: ?i32 = 5\n"
+                "    var b: ?i32 = 5\n"
+                "    if (a == b) { return 0; }\n"
+                "    return 1;\n"
+                "}\n",
+                0, "optional equality source lowers through the modern pipeline",
+                "v2 VM runs optional equality", "v2 VM reports equal Some payloads equal");
+
+    runVmSource("optional-none-equal",
+                "fn main(): i32 {\n"
+                "    var a: ?i32 = null\n"
+                "    var b: ?i32 = null\n"
+                "    if (a == b) { return 0; }\n"
+                "    return 1;\n"
+                "}\n",
+                0, "optional None equality source lowers through the modern pipeline",
+                "v2 VM runs optional None equality", "v2 VM reports two Nones equal");
+
+    runVmSource("optional-none-some-unequal",
+                "fn main(): i32 {\n"
+                "    var a: ?i32 = 5\n"
+                "    var b: ?i32 = null\n"
+                "    if (a == b) { return 1; }\n"
+                "    return 0;\n"
+                "}\n",
+                0, "optional None/Some source lowers through the modern pipeline",
+                "v2 VM distinguishes a Some from a None",
+                "v2 VM reports a Some and a None unequal");
+}
+
 void test_vm_v2_array_index_assignment() {
     // Index assignment must store through the element address instead of
     // re-loading the element and dropping the write.
@@ -2721,6 +2799,8 @@ void test_vm_v2() {
     test_vm_v2_struct_nested_field();
     test_vm_v2_struct_param_and_return();
     test_vm_v2_struct_mixed_field_offsets();
+    test_vm_v2_aggregate_equality_compares_contents();
+    test_vm_v2_optional_equality_compares_payload_and_tag();
     test_vm_v2_array_index_assignment();
     test_vm_v2_char_slice_indexing();
     test_vm_v2_aggregate_array_slice();

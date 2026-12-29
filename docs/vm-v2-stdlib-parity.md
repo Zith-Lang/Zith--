@@ -46,6 +46,7 @@ The VM and the native path agree on stdout and exit code for these programs.
 | `runtime_pipe_source_once` | the pipe source runs once and its result is preserved |
 | `runtime_do_keeps_chain_value` | the effect sees and preserves the current value |
 | `runtime_state_transition` | the state transition returns the terminal value |
+| `aggregate_equality_compares_contents` | `==`/`!=` on structs, arrays, and optionals compares contents |
 
 ## Excluded or conditional cases
 
