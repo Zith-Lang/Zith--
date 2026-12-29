@@ -500,7 +500,15 @@ void CodeGen::emitVtables(hir::HirModule &hirModule) {
                         break;
                     }
                     default:
-                        receiver = adapter->arg_begin();
+                        // Any other by-value receiver (struct, enum, char,
+                        // union, array, optional, pack, string) is passed in
+                        // memory: the vtable slot hands over a pointer to the
+                        // concrete value, so load it to recover the by-value
+                        // argument. Passing the raw pointer here produced a
+                        // call whose argument type did not match the impl
+                        // signature (IR verification failure).
+                        receiver = builder.CreateLoad(original_type->getParamType(0U),
+                                                      adapter->arg_begin());
                         break;
                     }
                     call_args.push_back(receiver);

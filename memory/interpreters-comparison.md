@@ -266,6 +266,23 @@ nominal wrapper path (`type UserId = i32; n as UserId`) is unaffected because it
 source is never opaque. Regression:
 `test_bare_opaque_raw_struct_extraction_runtime`.
 
+### N. `dyn` adapter passed a by-value receiver pointer without loading it (ICE)
+
+Calling a `dyn Trait` method whose impl declared a by-value receiver of a
+`struct`, `enum`, `char`, `union`, `array`, `optional`, `pack` or `string`
+(anything other than `int`/`bool`/`float`/`slice`) failed IR verification with
+`E5001: Call parameter type does not match function signature`. In
+`CodeGen::emitVtables` (`src/codegen/codegen.cpp`) the generated `.dyn` adapter
+`switch (types_.kindOf(hir_fn->params[0]))` loaded the receiver from the data
+pointer only for `Slice`/`Bool`/`Int`/`Float`; every other by-value kind fell to
+`default: receiver = adapter->arg_begin();`, handing the raw `ptr` data slot to
+a call that expects the concrete by-value type. Fix: the `default` branch now
+emits `builder.CreateLoad(param0Type, arg_begin())`, matching the primitive
+branches, so the concrete value is recovered before the call. The `Dyn`
+receiver (fat-pointer rebuild) and pointer/`value_is_address` cases are
+unchanged. Regressions: `test_dyn_trait_by_value_struct_receiver_dispatch_runtime`,
+`test_dyn_trait_by_value_char_and_enum_receiver_runtime`.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return

@@ -2506,6 +2506,71 @@ static void test_dyn_trait_by_value_receiver_dispatch_runtime() {
           "the slice vtable emits an adapter for the by-value receiver");
 }
 
+static void test_dyn_trait_by_value_struct_receiver_dispatch_runtime() {
+    ModernFileCodegenTest t;
+    t.opts.flags.emitIr(true);
+    t.write("main.zithm", "trait Speak {\n"
+                         "    fn say(self): i32;\n"
+                         "}\n"
+                         "struct Cat {\n"
+                         "    n: i32,\n"
+                         "}\n"
+                         "implement Cat as Speak {\n"
+                         "    fn say(self: Cat): i32 { return self.n; }\n"
+                         "}\n"
+                         "fn main(): i32 {\n"
+                         "    var c: Cat = Cat { n: 42 };\n"
+                         "    var d: dyn Speak = c;\n"
+                         "    return d.say();\n"
+                         "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "by-value struct trait receivers use the modern codegen pipeline");
+    CHECK(r.ok, "a by-value struct receiver in a vtable adapter compiles, links and runs");
+    CHECK_EQ(r.exitCode, 42, "dyn Speak dispatches through a struct adapter into Cat.say");
+    CHECK_EQ(r.errorCount, 0u, "the struct dyn adapter module passes LLVM verification");
+    // The adapter must load the by-value receiver from the data pointer; passing
+    // the raw pointer produced a call whose argument type did not match the impl
+    // signature (IR verification failure).
+    CHECK(r.output.find("define internal i32 @\"main.Cat.Speak.say(Cat).dyn\"(ptr") !=
+              std::string::npos,
+          "the struct vtable emits a by-value receiver adapter");
+}
+
+static void test_dyn_trait_by_value_char_and_enum_receiver_runtime() {
+    ModernFileCodegenTest t;
+    t.opts.flags.emitIr(true);
+    t.write("main.zithm", "trait Ch {\n"
+                         "    fn code(self): i32;\n"
+                         "}\n"
+                         "implement char as Ch {\n"
+                         "    fn code(self: char): i32 { return self as i32; }\n"
+                         "}\n"
+                         "enum Color {\n"
+                         "    Red,\n"
+                         "    Blue,\n"
+                         "}\n"
+                         "trait Code {\n"
+                         "    fn code(self): i32;\n"
+                         "}\n"
+                         "implement Color as Code {\n"
+                         "    fn code(self: Color): i32 { if (self == Color.Blue) { return 10; } return 0; }\n"
+                         "}\n"
+                         "fn main(): i32 {\n"
+                         "    var c: char = '*';\n"
+                         "    var d: dyn Ch = c;\n"
+                         "    var col: Color = Color.Blue;\n"
+                         "    var e: dyn Code = col;\n"
+                         "    return d.code() + e.code() - 10;\n"
+                         "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "by-value char/enum trait receivers use the modern codegen pipeline");
+    CHECK(r.ok, "by-value char and enum receivers compile, link, dispatch and execute");
+    CHECK_EQ(r.exitCode, 42, "char and enum dyn adapters load their by-value receiver");
+    CHECK_EQ(r.errorCount, 0u, "the char/enum dyn adapter modules pass LLVM verification");
+}
+
 static void test_dyn_trait_lend_dyn_receiver_dispatch_runtime() {
     ModernFileCodegenTest t;
     t.opts.flags.emitIr(true);
@@ -6182,6 +6247,10 @@ static void test_codegen() {
     test_dyn_trait_mutating_receiver_dispatch_runtime();
     printf("Running test_dyn_trait_by_value_receiver_dispatch_runtime\n");
     test_dyn_trait_by_value_receiver_dispatch_runtime();
+    printf("Running test_dyn_trait_by_value_struct_receiver_dispatch_runtime\n");
+    test_dyn_trait_by_value_struct_receiver_dispatch_runtime();
+    printf("Running test_dyn_trait_by_value_char_and_enum_receiver_runtime\n");
+    test_dyn_trait_by_value_char_and_enum_receiver_runtime();
     printf("Running test_dyn_trait_lend_dyn_receiver_dispatch_runtime\n");
     test_dyn_trait_lend_dyn_receiver_dispatch_runtime();
     printf("Running test_dyn_interface_field_access_is_rejected\n");
