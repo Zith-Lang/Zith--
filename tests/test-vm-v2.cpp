@@ -2927,6 +2927,32 @@ void test_vm_v2_narrow_arithmetic_wraps() {
                 "v2 VM wraps narrow arithmetic results to the declared width");
 }
 
+void test_vm_v2_radix_literal_narrowed_to_type() {
+    // A radix literal such as `0xFF` is parsed as its unsigned magnitude, so a
+    // narrow signed type must truncate and re-sign it exactly as native codegen
+    // does. The earlier lowering emitted the raw magnitude, so `let x: i8 =
+    // 0xFF` held 255 in the VM while native held -1, and `x < 0`, `x >> 1` and
+    // `x as i32` all disagreed.
+    runVmSource("radix-literal-narrowed",
+                "fn main(): i32 {\n"
+                "    let a: i8 = 0xFF\n"
+                "    if (a as i32 != -1) { return 1; }\n"
+                "    var b: i8 = 0xFF\n"
+                "    b = b >> 1\n"
+                "    if (b as i32 != -1) { return 2; }\n"
+                "    let c: i16 = 0xFFFF\n"
+                "    if (c as i32 != -1) { return 3; }\n"
+                "    let d: i32 = 0x80000000\n"
+                "    if (d >= 0) { return 4; }\n"
+                "    let e: u8 = 0xFF\n"
+                "    if (e as i32 != 255) { return 5; }\n"
+                "    return 0;\n"
+                "}\n",
+                0, "radix-literal source lowers into the v2 VM",
+                "v2 VM runs a function with a narrowed radix literal",
+                "v2 VM normalizes a radix literal to its declared type");
+}
+
 void test_vm_v2_layout_intrinsics() {
     // `@sizeOf`/`@alignOf`/`@offsetOf` are compile-time constants. The earlier
     // lowering returned the unassigned register without failing, so the store
@@ -3138,6 +3164,7 @@ void test_vm_v2() {
     test_vm_v2_array_return_copies_by_value();
     test_vm_v2_array_binding_copies_by_value();
     test_vm_v2_narrow_arithmetic_wraps();
+    test_vm_v2_radix_literal_narrowed_to_type();
     test_vm_v2_layout_intrinsics();
     test_vm_v2_hir_control_flow_and_dynamic_array_index();
     test_vm_v2_dynamic_array_index_traps();

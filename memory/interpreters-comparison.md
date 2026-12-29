@@ -531,6 +531,19 @@ member tag exactly as the value path does, gated on a tagged union and a set
 `member_index`. Regression: the `addr.zithm` case added to
 `test_tagged_union_member_cast_sets_tag_runtime` in `tests/test-codegen.cpp`.
 
+### AD. VM stored a radix literal at its magnitude without narrowing to the type
+
+`lowerLiteral` (`src/vm/hir-to-vm.cpp`) emitted a `Char`/`Int` literal's
+`lit.i` magnitude directly (`LoadConstI32` when it fit 16 bits, the i64 pool
+otherwise). Native `emitLiteral` (`src/codegen/codegen-emit-expr.cpp`) instead
+truncates to the declared width and re-signs for a signed target, so a radix
+bit-pattern literal such as `let x: i8 = 0xFF` is `-1` natively but was `255`
+in the VM. `x < 0`, `x >> 1` and `x as i32` all then diverged. Fix: mask
+`lit.i` to `intWidthOf(type)` and re-sign when `!isUnsignedIntType` before
+emitting, a no-op for in-range decimal literals and for 64-bit values.
+Regression: `test_vm_v2_radix_literal_narrowed_to_type` in
+`tests/test-vm-v2.cpp`.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return

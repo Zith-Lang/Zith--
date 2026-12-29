@@ -780,8 +780,6 @@ auto lowerLiteral(LowerState &state, const hir::HirLiteral &lit) -> std::uint16_
     const auto reg = newReg(state, lit.type);
     switch (state.types.kindOf(lit.type)) {
     case types::TypeKind::Bool:
-    case types::TypeKind::Char:
-    case types::TypeKind::Int:
         // The literal value can exceed 16 bits (any `i32`/`u64` literal above
         // 65535). Values that fit stay on `LoadConstI32`; larger ones route
         // through the i64 constant pool instead of being truncated to 16 bits.
@@ -791,6 +789,33 @@ auto lowerLiteral(LowerState &state, const hir::HirLiteral &lit) -> std::uint16_
             emitI64ConstantInto(state, reg, lit.i);
         }
         break;
+    case types::TypeKind::Char:
+    case types::TypeKind::Int: {
+        // A radix literal such as `0xFF`/`0x80` (an idiomatic bit-pattern
+        // spelling for a narrow type) is parsed as its unsigned magnitude, so
+        // the register must be normalized to the declared width and signedness
+        // exactly as native codegen truncates and re-signs it. Without this a
+        // `let x: i8 = 0xFF` held 255 in the VM but -1 natively, so `x < 0`,
+        // `x >> 1` and `x as i32` all disagreed. Decimal literals are already
+        // in range, so this is a no-op for them, and a 64-bit value is
+        // unchanged (`intWidthOf` returns 64 and the mask is skipped).
+        std::int64_t value   = lit.i;
+        const unsigned width = intWidthOf(state.types, lit.type);
+        if (width != 0U && width < 64U) {
+            const auto mask      = (std::uint64_t{1} << width) - 1U;
+            const auto low       = static_cast<std::uint64_t>(value) & mask;
+            const bool is_signed = !isUnsignedIntType(state.types, lit.type);
+            value = (is_signed && (low & (std::uint64_t{1} << (width - 1U))) != 0U)
+                        ? static_cast<std::int64_t>(low | ~mask)
+                        : static_cast<std::int64_t>(low);
+        }
+        if (value >= 0 && static_cast<std::uint64_t>(value) <= 0xFFFFU) {
+            emit(state, Instr::withImm(Op::LoadConstI32, reg, static_cast<std::uint16_t>(value)));
+        } else {
+            emitI64ConstantInto(state, reg, value);
+        }
+        break;
+    }
     case types::TypeKind::Float: {
         const auto rawIndex = state.out.f64Constants.size();
         const auto index    = u16(rawIndex, state.result);
