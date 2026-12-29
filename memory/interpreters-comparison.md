@@ -454,6 +454,17 @@ constructs. `kVmSemanticVersion` is 10. Regressions:
 `test_vm_v2_rejects_128_bit_integers` and the `wide_integer_rejected` parity
 case.
 
+The scan walks the whole expression graph, not just top-level block
+instructions, because layout constants appear as nested operands. That matters
+for `@sizeOf`/`@alignOf`/`@offsetOf`: their *result* type is `u64`, but the
+queried type lives in the intrinsic node, so a naive scan missed
+`@sizeOf(u128)` (the VM reported 8 where native reports 16) and
+`@sizeOf(StructWithU128)`. `moduleUsesWideInt` now checks both the intrinsic's
+`operand_type` and its queried `type`, and recurses through every operand.
+Regression: the `wide-sizeof`/`wide-sizeof-struct` cases in
+`test_vm_v2_rejects_128_bit_integers` and the
+`wide_integer_layout_query_rejected` parity case.
+
 ## Known issue (not fixed)
 
 ### Returning a `dyn`/`?dyn` built from a temporary is a use-after-return

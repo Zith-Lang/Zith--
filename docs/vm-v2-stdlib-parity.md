@@ -73,6 +73,7 @@ diagnostic measured on the current tree.
 | `allocator_heap_dyn_dispatch` | allocator and `dyn Allocator` contracts | passes on both paths |
 | `inplace_opaque_contract` | allocator and `InPlace` contracts | passes on both paths |
 | `wide_integer_rejected` | 128-bit integer has no 64-bit VM register | status 5, VM lowering: `128-bit integers and floats are not supported in VM v2 lowering`; native computes the full-width result |
+| `wide_integer_layout_query_rejected` | `@sizeOf`/`@alignOf`/`@offsetOf` on a 128-bit type (or a type containing one) | status 5, VM lowering: same message; the result type is `u64` but the queried type has no VM slot (native `@sizeOf(u128)` is 16, the VM layout model would report 8) |
 
 The slot-size rule (`unsupported slot size in v2 lowering`) is not the blocker
 for any of these cases. It applies to memory-backed slots whose rounded size

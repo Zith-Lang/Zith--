@@ -25,8 +25,12 @@ inline constexpr uint16_t kVirSchemaVersion = 2;
 // slice-typed struct field as a `{ptr, len}` pair rather than a bare pointer;
 // v10 rejects a module that uses a 128-bit integer or float (no 64-bit register
 // representation) instead of silently wrapping it, so a cached module from
-// earlier versions must re-lower rather than serve the wrapped result.
-inline constexpr uint32_t kVmSemanticVersion = 10;
+// earlier versions must re-lower rather than serve the wrapped result;
+// v11 extends that rejection to `@sizeOf`/`@alignOf`/`@offsetOf` layout queries
+// on a 128-bit type (whose result is `u64` but whose queried type has no VM
+// slot), and walks the whole expression graph so nested layout constants are
+// seen, so a v10 cache must re-lower too.
+inline constexpr uint32_t kVmSemanticVersion = 11;
 
 /// Typed value categories used by the v2 execution IR.
 enum class ValueType : uint8_t {

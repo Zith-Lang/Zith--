@@ -219,7 +219,13 @@ that are easy to get wrong when editing that plan.
   or nested in a struct/pack/union/array/slice/optional/enum/alias/nominal, and
   `lowerModule` fails loudly with status 5 instead of miscompiling. Covered by
   `test_vm_v2_rejects_128_bit_integers` and the `wide_integer_rejected` parity
-  case; `kVmSemanticVersion` is 10.
+  case. The scan walks the whole expression graph rather than only top-level
+  block instructions, so a layout query like `@sizeOf(u128)` is seen even though
+  its *result* type is `u64` and the queried type lives in the intrinsic node;
+  `@sizeOf(u128)` used to lower (VM reported 8 where native reports 16) and is
+  now rejected too. Covered by the `wide-sizeof`/`wide-sizeof-struct` cases and
+  the `wide_integer_layout_query_rejected` parity case; `kVmSemanticVersion`
+  is 11.
 - `tests/test-stdlib-parity.cpp` runs stdlib programs through both `zithc` and
   the VM v2 path and diffs stdout plus exit code. A status-5-only divergence is
   allowed only with a documented reason in the case table, so silent output

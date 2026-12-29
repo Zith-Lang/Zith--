@@ -377,6 +377,14 @@ constexpr ParityCase kCases[] = {
      "}\n",
      "excluded: 128-bit integers have no 64-bit VM register; VM lowering rejects "
      "them with status 5 instead of wrapping (native computes the full width)"},
+    {"wide_integer_layout_query_rejected",
+     "fn main(): i32 {\n"
+     "    let n: u64 = @sizeOf(u128);\n"
+     "    return n as i32;\n"
+     "}\n",
+     "excluded: @sizeOf(u128) is a layout query whose result type is u64, but the "
+     "queried 128-bit type has no VM slot; VM lowering rejects it with status 5 "
+     "(native reports 16, the VM layout model would report 8)"},
     {"slice_return_by_value",
      "fn head(a: *char, n: u64): []char {\n"
      "    raw a[0u64..n]\n"

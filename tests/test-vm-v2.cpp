@@ -1581,6 +1581,39 @@ void test_vm_v2_rejects_128_bit_integers() {
           "a struct with a u128 field reaches the VM lowering stage");
     CHECK(!nested.ok, "a nested u128 field is rejected by VM lowering");
     CHECK(nested.message == kMessage, "the nested u128 rejection reports the wide-int message");
+
+    // `@sizeOf`/`@alignOf`/`@offsetOf` are layout constants whose *result* type
+    // is `u64`, but the queried type lives in the intrinsic node. The VM's
+    // layout model has no 128-bit slot (it would report 8, not 16), so the
+    // query must be rejected even though no 128-bit value is ever materialised.
+    vm::LowerResult sizeOfWide;
+    CHECK(lowerSource("wide-sizeof",
+                      "fn main(): i32 {\n"
+                      "    let n: u64 = @sizeOf(u128);\n"
+                      "    return n as i32;\n"
+                      "}\n",
+                      sizeOfWide),
+          "@sizeOf(u128) reaches the VM lowering stage");
+    CHECK(!sizeOfWide.ok, "a 128-bit layout query is rejected by VM lowering");
+    CHECK(sizeOfWide.message == kMessage,
+          "the 128-bit layout query rejection reports the wide-int message");
+
+    vm::LowerResult sizeOfStructWide;
+    CHECK(lowerSource("wide-sizeof-struct",
+                      "struct Big {\n"
+                      "    a: u128,\n"
+                      "    b: u64,\n"
+                      "}\n"
+                      "fn main(): i32 {\n"
+                      "    let n: u64 = @sizeOf(Big);\n"
+                      "    return n as i32;\n"
+                      "}\n",
+                      sizeOfStructWide),
+          "@sizeOf of a struct with a u128 field reaches the VM lowering stage");
+    CHECK(!sizeOfStructWide.ok,
+          "a layout query over a struct with a u128 field is rejected by VM lowering");
+    CHECK(sizeOfStructWide.message == kMessage,
+          "the aggregate layout query rejection reports the wide-int message");
 }
 
 void test_vm_v2_extern_putchar() {

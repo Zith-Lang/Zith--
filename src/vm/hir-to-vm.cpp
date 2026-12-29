@@ -3128,10 +3128,11 @@ auto reachableFunctions(const hir::HirModule &hir, const memory::StringInterner 
 /// allocas and dead blocks, which the VM still lowers) are inspected.
 auto moduleUsesWideInt(const hir::HirModule &hir, const types::TypeIntern &types,
                        const std::vector<std::uint8_t> &reachable) -> bool {
-    const auto exprUsesWideInt = [&](const hir::HirExprId id) -> bool {
-        if (id == hir::kInvalidHirExpr || id >= hir.exprCount())
-            return false;
-        const auto &expr = hir.getExpr(id);
+    // `nodeUsesWideInt` inspects one expression's own recorded types; the
+    // recursive `exprUsesWideInt` also walks operands, because layout intrinsics
+    // and other constants appear as nested operands rather than top-level block
+    // instructions (e.g. `@sizeOf(u128)` is an operand of the `let` store).
+    const auto nodeUsesWideInt = [&](const hir::HirExpr &expr) -> bool {
         return std::visit(
             [&](const auto &node) -> bool {
                 using T = std::decay_t<decltype(node)>;
@@ -3173,7 +3174,13 @@ auto moduleUsesWideInt(const hir::HirModule &hir, const types::TypeIntern &types
                         typeUsesWideInt(types, node.bound_type))
                         return true;
                 if constexpr (std::is_same_v<T, hir::HirLayoutIntrinsic>)
-                    if (typeUsesWideInt(types, node.operand_type))
+                    // `@lengthOf`/`@ptrOf` set `operand_type`; the layout
+                    // queries (`@sizeOf`/`@alignOf`/`@offsetOf`) leave the
+                    // operand unset and carry the queried type in `type`, so
+                    // `@sizeOf(u128)` must be rejected too: the VM's layout
+                    // model has no 128-bit slot and would report 8, not 16.
+                    if (typeUsesWideInt(types, node.operand_type) ||
+                        typeUsesWideInt(types, node.type))
                         return true;
                 if constexpr (std::is_same_v<T, hir::HirCall>) {
                     for (const auto arg_type : node.argument_types)
@@ -3202,6 +3209,107 @@ auto moduleUsesWideInt(const hir::HirModule &hir, const types::TypeIntern &types
             expr);
     };
 
+    std::vector<std::uint8_t> seen(hir.exprCount(), 0U);
+    const auto exprUsesWideInt = [&](auto &&self, hir::HirExprId id) -> bool {
+        if (id == hir::kInvalidHirExpr || id >= hir.exprCount() || seen[id] != 0U)
+            return false;
+        seen[id]         = 1U;
+        const auto &expr = hir.getExpr(id);
+        if (nodeUsesWideInt(expr))
+            return true;
+        // Recurse into operands so nested constants and intrinsics are checked
+        // even when they are not top-level block instructions.
+        return std::visit(
+            [&](const auto &node) -> bool {
+                using T = std::decay_t<decltype(node)>;
+                if constexpr (std::is_same_v<T, hir::HirBinary>)
+                    return self(self, node.lhs) || self(self, node.rhs);
+                if constexpr (std::is_same_v<T, hir::HirUnary>)
+                    return self(self, node.operand);
+                if constexpr (std::is_same_v<T, hir::HirMakeSome> ||
+                              std::is_same_v<T, hir::HirCast> ||
+                              std::is_same_v<T, hir::HirUnionCast> ||
+                              std::is_same_v<T, hir::HirUnionCheck> ||
+                              std::is_same_v<T, hir::HirOpaqueCast> ||
+                              std::is_same_v<T, hir::HirOpaqueCheck>)
+                    return self(self, node.value);
+                if constexpr (std::is_same_v<T, hir::HirLet>)
+                    return self(self, node.init);
+                if constexpr (std::is_same_v<T, hir::HirCall>) {
+                    if (self(self, node.callee))
+                        return true;
+                    for (const auto argument : node.args)
+                        if (self(self, argument))
+                            return true;
+                    return false;
+                }
+                if constexpr (std::is_same_v<T, hir::HirRet>)
+                    return self(self, node.value);
+                if constexpr (std::is_same_v<T, hir::HirBranch>)
+                    return self(self, node.cond);
+                if constexpr (std::is_same_v<T, hir::HirPhi>) {
+                    for (const auto incoming : node.incoming)
+                        if (self(self, incoming))
+                            return true;
+                    return false;
+                }
+                if constexpr (std::is_same_v<T, hir::HirAssign>)
+                    return self(self, node.target) || self(self, node.value);
+                if constexpr (std::is_same_v<T, hir::HirIndex>)
+                    return self(self, node.object) || self(self, node.index);
+                if constexpr (std::is_same_v<T, hir::HirField>)
+                    return self(self, node.object);
+                if constexpr (std::is_same_v<T, hir::HirStructLiteral>) {
+                    for (const auto value : node.values)
+                        if (self(self, value))
+                            return true;
+                    return false;
+                }
+                if constexpr (std::is_same_v<T, hir::HirArrayLiteral>) {
+                    for (const auto value : node.elements)
+                        if (self(self, value))
+                            return true;
+                    return false;
+                }
+                if constexpr (std::is_same_v<T, hir::HirSlotStore>)
+                    return self(self, node.value);
+                if constexpr (std::is_same_v<T, hir::HirMakeSlice>)
+                    return self(self, node.object) || self(self, node.lo) || self(self, node.hi);
+                if constexpr (std::is_same_v<T, hir::HirLayoutIntrinsic>)
+                    return self(self, node.operand);
+                if constexpr (std::is_same_v<T, hir::HirStateTailCall>) {
+                    if (self(self, node.call.callee))
+                        return true;
+                    for (const auto argument : node.call.args)
+                        if (self(self, argument))
+                            return true;
+                    return false;
+                }
+                if constexpr (std::is_same_v<T, hir::HirCleanup>) {
+                    for (const auto cleanup : node.exprs)
+                        if (self(self, cleanup))
+                            return true;
+                    return false;
+                }
+                if constexpr (std::is_same_v<T, hir::HirMakeDyn>)
+                    return self(self, node.value);
+                if constexpr (std::is_same_v<T, hir::HirDynCall>) {
+                    if (self(self, node.receiver))
+                        return true;
+                    for (const auto argument : node.args)
+                        if (self(self, argument))
+                            return true;
+                    return false;
+                }
+                if constexpr (std::is_same_v<T, hir::HirMakeOpaque>)
+                    return self(self, node.value);
+                if constexpr (std::is_same_v<T, hir::HirPipe>)
+                    return self(self, node.stage);
+                return false;
+            },
+            expr);
+    };
+
     for (std::size_t i = 0; i < hir.getFnCount(); ++i) {
         const auto &fn = hir.getFn(i);
         if (i >= reachable.size() || reachable[i] == 0U)
@@ -3213,9 +3321,9 @@ auto moduleUsesWideInt(const hir::HirModule &hir, const types::TypeIntern &types
                 return true;
         for (const auto &block : fn.blocks) {
             for (const auto inst : block.insts)
-                if (exprUsesWideInt(inst))
+                if (exprUsesWideInt(exprUsesWideInt, inst))
                     return true;
-            if (exprUsesWideInt(block.terminator))
+            if (exprUsesWideInt(exprUsesWideInt, block.terminator))
                 return true;
         }
     }
