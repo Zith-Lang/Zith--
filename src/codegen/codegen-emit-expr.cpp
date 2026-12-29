@@ -535,17 +535,23 @@ llvm::Value *CodeGenEmit::emitLiteral(const hir::HirLiteral &lit) {
                     bits = 64;
                     break;
                 }
-                bool is_signed = types::isSignedWidth(int_t.width);
                 return llvm::ConstantInt::get(
                     builder_.getContext(),
-                    // `implicitTrunc` keeps the low `bits` of the literal as its
-                    // bit pattern, so a signed value such as `-128` (i8) or a hex
-                    // mask such as `0xFFFFFFFF` (i32) lowers to the right constant
-                    // instead of tripping the APInt `isIntN`/`isUIntN` assertion.
-                    // Sema rejects the literals whose mathematical value does not
-                    // fit the target, so the truncation only ever realises an
-                    // accepted bit pattern.
-                    llvm::APInt(bits, static_cast<uint64_t>(lit.i), is_signed,
+                    // `lit.i` holds the literal's magnitude (a `-` is a separate
+                    // unary node over a positive magnitude literal), so the 64-bit
+                    // value is zero-extended to the target width, never
+                    // sign-extended. `implicitTrunc` keeps the low `bits` as the
+                    // bit pattern, so a hex mask such as `0xFFFFFFFF` (i32) lowers
+                    // to the right constant instead of tripping the APInt
+                    // `isIntN`/`isUIntN` assertion. Sign-extending here corrupted
+                    // every `i128` literal whose magnitude landed in
+                    // `[2^63, 2^64)`: `9223372036854775808` became negative, and a
+                    // negative literal such as `-9223372036854775809` (a unary
+                    // `-` over the magnitude `9223372036854775809`) flipped sign
+                    // once the operand was negated. For widths <= 64 the two
+                    // extensions agree because the truncation keeps the low 64
+                    // bits, so only 128-bit targets were affected.
+                    llvm::APInt(bits, static_cast<uint64_t>(lit.i), /*isSigned=*/false,
                                 /*implicitTrunc=*/true));
             },
             [&](const types::TypeBool &) -> llvm::Value * {

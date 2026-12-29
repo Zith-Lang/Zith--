@@ -2942,6 +2942,58 @@ static void test_narrowing_numeric_cast_literal_diagnostics() {
           "raw narrowing casts intentionally bypass the compile-time overflow diagnostic");
 }
 
+static void test_128_bit_literal_sign_extension_runtime() {
+    ModernFileCodegenTest t;
+
+    // An i128 literal whose magnitude lands in [2^63, 2^64) must keep its
+    // positive sign. The literal is a 64-bit magnitude zero-extended to 128
+    // bits; sign-extending it (as an i64) made `9223372036854775808` negative,
+    // and a negative literal (a unary `-` over a positive magnitude) flipped
+    // sign once negated. A plain `2^63-1` never exposed the bug because its top
+    // bit is clear.
+    t.write("wide-positive.zithm", "fn main(): i32 {\n"
+                                   "    let a: i128 = 9223372036854775808;\n"
+                                   "    if (a < 0) { return 1; }\n"
+                                   "    if (a == -9223372036854775808) { return 2; }\n"
+                                   "    if (a > 0) { return 0; }\n"
+                                   "    return 3;\n"
+                                   "}\n");
+    auto pos = t.run("wide-positive.zithm");
+    CHECK(pos.usedModern, "the 128-bit literal probe uses the modern pipeline");
+    CHECK(pos.ok, "the i128 positive-literal probe compiles, links, and runs");
+    CHECK_EQ(pos.errorCount, 0u, "the i128 positive-literal probe passes LLVM verification");
+    CHECK_EQ(pos.exitCode, 0, "an i128 literal in [2^63, 2^64) stays positive");
+
+    t.write("wide-negative.zithm", "fn main(): i32 {\n"
+                                   "    let a: i128 = -9223372036854775809;\n"
+                                   "    if (a > 0) { return 1; }\n"
+                                   "    if (a == 9223372036854775807) { return 2; }\n"
+                                   "    if (a < 0) { return 0; }\n"
+                                   "    return 3;\n"
+                                   "}\n");
+    auto neg = t.run("wide-negative.zithm");
+    CHECK(neg.ok, "the i128 negative-literal probe compiles, links, and runs");
+    CHECK_EQ(neg.errorCount, 0u, "the i128 negative-literal probe passes LLVM verification");
+    CHECK_EQ(neg.exitCode, 0,
+             "a negative i128 literal with magnitude in [2^63, 2^64) stays negative");
+
+    // A value at the 64-bit boundary must survive the widening as a positive
+    // 2^64-1, not the sign-extended 2^128-1. If the magnitude were sign
+    // extended, `a + 1` would wrap to 0 at 128 bits; with zero extension it is
+    // the (still positive) 2^64, so it must be strictly greater than `a`.
+    t.write("wide-boundary.zithm", "fn main(): i32 {\n"
+                                   "    let a: u128 = 18446744073709551615;\n"
+                                   "    let b: u128 = a + 1;\n"
+                                   "    if (b == 0) { return 1; }\n"
+                                   "    if (b > a) { return 0; }\n"
+                                   "    return 2;\n"
+                                   "}\n");
+    auto boundary = t.run("wide-boundary.zithm");
+    CHECK(boundary.ok, "the u128 boundary probe compiles, links, and runs");
+    CHECK_EQ(boundary.exitCode, 0,
+             "u128 2^64-1 widens positively so 2^64-1 + 1 is not a 128-bit wrap to zero");
+}
+
 static void test_narrowing_numeric_cast_const_diagnostics() {
     ModernFileCodegenTest t;
 
@@ -6476,6 +6528,8 @@ static void test_codegen() {
     test_char_and_enum_comparison_signedness_runtime();
     printf("Running test_narrowing_numeric_cast_literal_diagnostics\n");
     test_narrowing_numeric_cast_literal_diagnostics();
+    printf("Running test_128_bit_literal_sign_extension_runtime\n");
+    test_128_bit_literal_sign_extension_runtime();
     printf("Running test_narrowing_numeric_cast_const_diagnostics\n");
     test_narrowing_numeric_cast_const_diagnostics();
     printf("Running test_state_machine_loop_executes\n");

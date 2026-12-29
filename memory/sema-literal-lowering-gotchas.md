@@ -267,3 +267,27 @@ here because the current messages satisfy the acceptance criteria.
 Similarly, the lowering hardening could be generalized to return a reason enum
 from lowerers instead of a boolean invalid id, but that would touch every
 `lower*` function and is out of scope for fixing these two user-visible bugs.
+
+## Integer Literal Magnitude Is Zero-Extended In Codegen
+
+`HirLiteral.i` stores the literal's **magnitude**, not a two's-complement
+value. A negative literal is a unary `-` node over a positive magnitude
+literal, so the constant emitter never sees a negative `lit.i`.
+
+`CodeGenEmit::emitLiteral` (`src/codegen/codegen-emit-expr.cpp`) builds the
+LLVM constant with
+`llvm::APInt(bits, static_cast<uint64_t>(lit.i), /*isSigned=*/false, /*implicitTrunc=*/true)`.
+The `isSigned` flag must be `false`: passing `true` sign-extends the 64-bit
+magnitude to the target width, which corrupts every `i128`/`u128` literal whose
+magnitude lands in `[2^63, 2^64)`. For example `9223372036854775808` (i128)
+became negative, and `-9223372036854775809` (unary `-` over the magnitude
+`9223372036854775809`) flipped sign once the operand was negated. Widths `<= 64`
+were unaffected because `implicitTrunc` keeps the low 64 bits, so the two
+extensions agree there. Sema still rejects literals whose mathematical value
+does not fit the target (magnitudes at or above `2^64` report `E0004`), so the
+truncation only ever realises an accepted bit pattern.
+
+Regression: `test_128_bit_literal_sign_extension_runtime` in
+`tests/test-codegen.cpp` covers a positive magnitude in `[2^63, 2^64)`, a
+negative literal with magnitude in that range, and the `u128 2^64-1` boundary
+(`2^64-1 + 1` must stay positive, not wrap to zero).
