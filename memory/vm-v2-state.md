@@ -123,6 +123,16 @@ that are easy to get wrong when editing that plan.
     Add/Sub/Mul/Shl result (`wrapArithResult`). 64-bit results use class 0 (no
     mask). Div/Rem need no mask (quotient is already in range; the one overflow
     case is signed MIN/-1, which traps).
+  - `@sizeOf`/`@alignOf`/`@offsetOf` used to fall through to
+    `return kUnassignedReg` without failing, so the store was silently dropped
+    and the target held garbage. They now emit a compile-time constant from the
+    VM's own layout (`typeSize`/`layoutSize`/`fieldByteOffset`) via
+    `emitI64ConstantInto`, the same model `FieldPtr` offsets use, so a buffer
+    sized with `@sizeOf` and then indexed stays self-consistent. Note the VM
+    stores every scalar in an 8-byte slot, so `@sizeOf(i32)` is 8 in the VM
+    while native ABI is 4; that is a VM memory-model property, not a
+    miscompile. `LengthOf`/`PtrOf` on an unsupported operand still return
+    `kUnassignedReg`.
 - `realloc` preserves live allocation contents through the allocator's block
   tracking.
 - `tests/test-stdlib-parity.cpp` runs stdlib programs through both `zithc` and

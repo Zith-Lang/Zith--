@@ -2365,6 +2365,40 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                 return dst;
             },
             [&](const hir::HirLayoutIntrinsic &intrinsic) -> std::uint16_t {
+                // `@sizeOf`/`@alignOf`/`@offsetOf` are compile-time layout
+                // constants and have no operand. They must be produced from the
+                // VM's own layout (`typeSize`/`layoutSize`/`fieldByteOffset`),
+                // the same model the aggregate allocations and `FieldPtr`
+                // offsets use, so a collection that sizes a buffer with
+                // `@sizeOf` and then indexes it stays consistent. Returning
+                // `kUnassignedReg` silently dropped the store instead of
+                // failing.
+                switch (intrinsic.which) {
+                case hir::HirLayoutIntrinsic::Which::SizeOf:
+                case hir::HirLayoutIntrinsic::Which::AlignOf:
+                case hir::HirLayoutIntrinsic::Which::OffsetOf: {
+                    std::uint64_t layout_value = 0;
+                    if (intrinsic.which == hir::HirLayoutIntrinsic::Which::SizeOf) {
+                        layout_value = typeSize(state.types, intrinsic.type);
+                    } else if (intrinsic.which == hir::HirLayoutIntrinsic::Which::AlignOf) {
+                        std::size_t align = 1U;
+                        (void)layoutSize(state.types, intrinsic.type, align);
+                        layout_value = align;
+                    } else {
+                        layout_value =
+                            fieldByteOffset(state.types, intrinsic.type, intrinsic.field_index);
+                    }
+                    // `intrinsic.type` is the *measured* type, not the result
+                    // type, so the register must be an integer regardless of
+                    // whether the operand is a scalar or an aggregate.
+                    const auto result_reg = newTypedReg(state, ValueType::I64);
+                    emitI64ConstantInto(state, result_reg, static_cast<std::int64_t>(layout_value));
+                    return result_reg;
+                }
+                case hir::HirLayoutIntrinsic::Which::LengthOf:
+                case hir::HirLayoutIntrinsic::Which::PtrOf:
+                    break;
+                }
                 if (intrinsic.operand == hir::kInvalidHirExpr)
                     return kUnassignedReg;
                 const auto operand = lowerOperand(state, intrinsic.operand);

@@ -2539,6 +2539,30 @@ void test_vm_v2_narrow_arithmetic_wraps() {
                 "v2 VM wraps narrow arithmetic results to the declared width");
 }
 
+void test_vm_v2_layout_intrinsics() {
+    // `@sizeOf`/`@alignOf`/`@offsetOf` are compile-time constants. The earlier
+    // lowering returned the unassigned register without failing, so the store
+    // was silently dropped and the variable held garbage. The lowering must
+    // emit the constant from the VM's own layout (`layoutSize`/`fieldByteOffset`),
+    // the same model `FieldPtr` offsets use, so a buffer sized with `@sizeOf`
+    // and then indexed stays self-consistent. The VM stores every scalar in an
+    // 8-byte slot, so `@sizeOf(i32)` is 8 here even though native ABI is 4.
+    runVmSource("layout-intrinsics",
+                "struct P { a: i32, b: i64 }\n"
+                "fn main(): i32 {\n"
+                "    if (@sizeOf(i32) != 8) { return 1; }\n"
+                "    if (@sizeOf(u8) != 8) { return 2; }\n"
+                "    if (@sizeOf(i64) != 8) { return 3; }\n"
+                "    if (@sizeOf(P) != 16) { return 4; }\n"
+                "    if (@offsetOf(P, b) != 8) { return 5; }\n"
+                "    if (@alignOf(i32) != 8) { return 6; }\n"
+                "    return 0;\n"
+                "}\n",
+                0, "layout-intrinsic source lowers into the v2 VM",
+                "v2 VM runs @sizeOf/@alignOf/@offsetOf",
+                "v2 VM emits layout constants instead of dropping the store");
+}
+
 void test_vm_v2_hir_control_flow_and_dynamic_array_index() {
     const auto root = std::filesystem::temp_directory_path() / "zith-vm-v2-cfg-array-tests";
     std::filesystem::remove_all(root);
@@ -2717,6 +2741,7 @@ void test_vm_v2() {
     test_vm_v2_unsigned_operators();
     test_vm_v2_numeric_casts();
     test_vm_v2_narrow_arithmetic_wraps();
+    test_vm_v2_layout_intrinsics();
     test_vm_v2_hir_control_flow_and_dynamic_array_index();
     test_vm_v2_dynamic_array_index_traps();
 }
