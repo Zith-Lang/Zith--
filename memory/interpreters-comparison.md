@@ -621,12 +621,9 @@ so `printf("%g", 3.5)` printed `3.500000` (native `3.5`). Fix: a new
 `externSnprintf`. Regression: `printf_general_format_matches_libc` in
 `tests/test-stdlib-parity.cpp`.
 
-The remaining VM variadic gaps are loud, not silent: `%s` traps (unsupported
-format specifier) and `%d`/`%u` are 64-bit only, so a 32-bit `i32` argument
-prints its sign/zero-extended 64-bit value (`-1i32` as `%u` gives
-`18446744073709551615`) where native's libc reads the low 32 bits. Those are
-the documented width-only variadic limitation (the VM has no sub-64-bit
-variadic promotion), not a miscompile of well-typed code.
+The `%g`-only and 64-bit-only limitations described here were superseded by
+entry AM, which routes every conversion through the host `snprintf` and
+applies C's `int` promotion.
 
 ### AJ. VM extern `putchar`/`puts`/`snprintf` returned the wrong value
 
@@ -678,6 +675,40 @@ return the byte difference, including the NUL-terminator case for a prefix.
 Regression: `extern_comparison_magnitudes_match_libc` in
 `tests/test-stdlib-parity.cpp` and
 `test_vm_v2_ffi_comparisons_return_byte_difference` in `tests/test-vm-v2.cpp`.
+
+### AM. VM `printf`/`snprintf` trapped on `%c`/`%x`/`%s`/`%o`/`%f` and ignored C's `int` promotion
+
+Native lowers `printf`/`snprintf` to libc, so every conversion is rendered by
+the host C library. The v2 VM's `formatVariadic` only understood `%u`/`%d`/`%g`
+and returned false for anything else, so `printf("%c", 65)` (and `%x`, `%X`,
+`%o`, `%s`, `%f`, `%.2f`, width/precision flags) *trapped* under
+`--virtual-machine` where native printed the value. It also ignored C's default
+argument promotion: an integer conversion without a length modifier must read
+the low 32 bits (the promoted `int`), but the VM formatted the whole 64-bit
+register, so `printf("%u", -1i32)` printed `18446744073709551615` where native
+printed `4294967295`. A `%s` argument (a guest offset) was not read from linear
+memory either.
+
+Fix in `src/vm/vm-v2.cpp`: `formatVariadic` now parses flags, width, precision
+and the length modifier, then delegates the actual rendering to the host
+`snprintf` (the exact reference native links) through a new `appendSnprintf`
+helper that sizes the result with a null-buffer `snprintf`. Integer conversions
+read the width the modifier implies (`hh`/`h` 8/16 bits, none 32, `l`/`ll`/
+`z`/`t`/`j` 64) and sign-extend or zero-extend from that width; `%s` reads a
+NUL-terminated guest string; float conversions memcpy the register as a
+`double`. `externSnprintf` (the scalar dispatch, which carries one variadic
+value) now shares the same helper instead of matching `%u`/`%d`/`%g` by
+substring. Regressions: `printf_conversions_match_libc` in
+`tests/test-stdlib-parity.cpp` and `test_vm_v2_extern_printf_conversions` in
+`tests/test-vm-v2.cpp`.
+
+Residual (documented, not fixed): a width-mismatched specifier still differs.
+`printf("%ld", x)` where `x` is an `i32` prints the whole 64-bit register in
+the VM (`-1`) while native's ABI zero-extends the 32-bit argument to 64 bits
+(`4294967295`). This is a C programmer bug (specifier/argument width must
+agree), and the VM variadic row widens every argument to a 64-bit register,
+losing the declared width before the conversion is chosen. It only surfaces
+when the specifier names a width the argument does not have.
 
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 

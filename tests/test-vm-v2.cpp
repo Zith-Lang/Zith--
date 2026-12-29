@@ -1796,6 +1796,54 @@ void test_vm_v2_extern_snprintf_subset() {
     CHECK_EQ(result.exitCode, 0, "v2 VM keeps the main exit code");
 }
 
+void test_vm_v2_extern_printf_conversions() {
+    const auto root = std::filesystem::temp_directory_path() / "zith-vm-v2-tests";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+
+    const auto source = root / "main.zithm";
+    {
+        std::ofstream output(source, std::ios::binary | std::ios::trunc);
+        output << "extern fn printf(fmt: *char, ...): i32\n"
+                  "\n"
+                  "fn main(): i32 {\n"
+                  "    _ = printf(\"%c|%x|%X|%o\\n\", 65, 255, 255, 8);\n"
+                  "    _ = printf(\"%s|%f|%.2f|%g\\n\", \"hi\", 3.5, 3.5, 3.5);\n"
+                  "    _ = printf(\"[%5d][%-5d][%05d]\\n\", 42, 42, 42);\n"
+                  "    var n: i32 = -1i32;\n"
+                  "    _ = printf(\"%u|%d\\n\", n, n);\n"
+                  "    0\n"
+                  "}\n";
+    }
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "printf conversion source lowers through the modern pipeline");
+
+    memory::Arena vmArena;
+    vm::Module module(vmArena);
+    const auto lowered =
+        vm::lowerModule(session.hirModule(), session.interner(), session.types(), vmArena, module);
+    CHECK(lowered.ok, "HIR with printf conversions lowers into v2");
+
+    vm::Vm vm;
+    const auto result = vm.runMain(module);
+    CHECK(result.status == vm::RunStatus::Ok,
+          "v2 VM runs printf conversions instead of trapping");
+    CHECK_EQ(result.output,
+             std::string("A|ff|FF|10\n"
+                         "hi|3.500000|3.50|3.5\n"
+                         "[   42][42   ][00042]\n"
+                         "4294967295|-1\n"),
+             "v2 VM renders %c/%x/%X/%o/%s/%f/%.2f/%g/widths and the C int promotion");
+    CHECK_EQ(result.exitCode, 0, "v2 VM keeps the main exit code");
+}
+
 void test_vm_v2_call_range_multi_args() {
     const auto root = std::filesystem::temp_directory_path() / "zith-vm-v2-call-range-tests";
     std::filesystem::remove_all(root);
@@ -3261,6 +3309,7 @@ void test_vm_v2() {
     test_vm_v2_extern_putchar();
     test_vm_v2_extern_putchar_puts_return_values();
     test_vm_v2_extern_snprintf_subset();
+    test_vm_v2_extern_printf_conversions();
     test_vm_v2_call_range_multi_args();
     test_vm_v2_variadic_slice_call_forms();
     test_vm_v2_dynamic_slice_index_bounds();

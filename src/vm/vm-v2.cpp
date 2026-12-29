@@ -761,45 +761,166 @@ auto invalidJumpTarget(const Function &fn, const Instr &instr) -> bool {
     return instr.imm >= fn.body.size();
 }
 
-/// Render a double the way C's default `%g` does (precision 6, trailing zeros
-/// trimmed, shortest of fixed/scientific). `std::to_string` always emits six
-/// fixed decimals, so `printf("%g", 3.5)` printed `3.500000` in the VM while
-/// native printed `3.5`. `std::snprintf` is the exact reference, so delegate to
-/// it rather than reimplementing the exponent/tie rules.
-auto formatGeneralDouble(double value) -> std::string {
-    char buffer[64];
-    const int written = std::snprintf(buffer, sizeof(buffer), "%g", value);
-    if (written <= 0)
+/// Render one conversion with the host `snprintf`. A null buffer with size 0
+/// returns the exact byte count, so the result is sized once and filled in
+/// place. Returning a fresh string keeps the caller's buffer out of the C call.
+template <typename T>
+auto renderSnprintf(const std::string &spec, T value) -> std::string {
+    const int needed = std::snprintf(nullptr, 0, spec.c_str(), value);
+    if (needed <= 0)
         return std::string();
-    return std::string(buffer, static_cast<std::size_t>(written));
+    std::string rendered(static_cast<std::size_t>(needed) + 1U, '\0');
+    (void)std::snprintf(rendered.data(), rendered.size(), spec.c_str(), value);
+    rendered.resize(static_cast<std::size_t>(needed));
+    return rendered;
 }
 
-auto formatVariadic(std::string_view format, std::span<const int64_t> args,
+/// Emulate the host C library's `printf` conversions. Native links the real
+/// libc, so the VM must render every conversion the same way. Instead of
+/// reimplementing flags/width/precision (and getting `%c`, `%x`, `%s` or `%f`
+/// wrong, or trapping on them), each conversion is parsed here and the actual
+/// rendering is delegated to the host `snprintf`, which is the exact reference.
+/// The register model keeps every value in 64 bits, so an integer conversion
+/// without a length modifier reads the low 32 bits (the C `int` promotion) and
+/// one with `l`/`ll`/`z`/`t`/`j` reads all 64, matching what libc reads from
+/// the varargs on x86-64. A `%s` argument is a guest offset, so the bytes are
+/// read out of linear memory and passed to the host as a C string.
+auto formatVariadic(RunState &state, std::string_view format, std::span<const int64_t> args,
                     std::size_t firstArgument, std::string &output) -> bool {
     std::size_t nextArgument = firstArgument;
-    for (std::size_t i = 0; i < format.size(); ++i) {
-        if (format[i] != '%') {
-            output.push_back(format[i]);
+    std::size_t i            = 0;
+    while (i < format.size()) {
+        const char ch = format[i];
+        if (ch != '%') {
+            output.push_back(ch);
+            ++i;
             continue;
         }
-        if (++i >= format.size())
+        ++i;
+        if (i >= format.size())
             return false;
         if (format[i] == '%') {
             output.push_back('%');
+            ++i;
             continue;
         }
+
+        std::string spec = "%";
+        while (i < format.size() &&
+               (format[i] == '-' || format[i] == '+' || format[i] == ' ' ||
+                format[i] == '#' || format[i] == '0')) {
+            spec.push_back(format[i]);
+            ++i;
+        }
+        if (i < format.size() && format[i] == '*') {
+            if (nextArgument >= args.size())
+                return false;
+            spec += std::to_string(static_cast<int>(args[nextArgument++]));
+            ++i;
+        } else {
+            while (i < format.size() && format[i] >= '0' && format[i] <= '9') {
+                spec.push_back(format[i]);
+                ++i;
+            }
+        }
+        if (i < format.size() && format[i] == '.') {
+            spec.push_back('.');
+            ++i;
+            if (i < format.size() && format[i] == '*') {
+                if (nextArgument >= args.size())
+                    return false;
+                spec += std::to_string(static_cast<int>(args[nextArgument++]));
+                ++i;
+            } else {
+                while (i < format.size() && format[i] >= '0' && format[i] <= '9') {
+                    spec.push_back(format[i]);
+                    ++i;
+                }
+            }
+        }
+        // Length modifier. Only the width it implies matters here; the
+        // conversion is re-emitted with a normalised `ll` for integers.
+        unsigned integerBits = 32;
+        if (i < format.size() && format[i] == 'h') {
+            integerBits = 16;
+            ++i;
+            if (i < format.size() && format[i] == 'h') {
+                integerBits = 8;
+                ++i;
+            }
+        } else if (i < format.size() && format[i] == 'l') {
+            integerBits = 64;
+            ++i;
+            if (i < format.size() && format[i] == 'l')
+                ++i;
+        } else if (i < format.size() &&
+                   (format[i] == 'z' || format[i] == 't' || format[i] == 'j')) {
+            integerBits = 64;
+            ++i;
+        } else if (i < format.size() && format[i] == 'L') {
+            ++i; // long double: the VM stores doubles, so render as `double`.
+        }
+        if (i >= format.size())
+            return false;
+        const char conversion = format[i];
+        ++i;
         if (nextArgument >= args.size())
             return false;
-        const auto value = args[nextArgument++];
-        if (format[i] == 'u') {
-            output += std::to_string(static_cast<std::uint64_t>(value));
-        } else if (format[i] == 'd') {
-            output += std::to_string(value);
-        } else if (format[i] == 'g') {
+        const std::int64_t rawValue = args[nextArgument++];
+        const auto mask = integerBits >= 64 ? ~std::uint64_t{0}
+                                            : ((std::uint64_t{1} << integerBits) - 1U);
+
+        switch (conversion) {
+        case 'd':
+        case 'i': {
+            const std::uint64_t masked = static_cast<std::uint64_t>(rawValue) & mask;
+            const std::int64_t signedValue =
+                integerBits >= 64
+                    ? static_cast<std::int64_t>(masked)
+                    : (static_cast<std::int64_t>(masked << (64U - integerBits)) >>
+                       (64U - integerBits));
+            spec += "ll";
+            spec.push_back(conversion);
+            output += renderSnprintf(spec, static_cast<long long>(signedValue));
+            break;
+        }
+        case 'o':
+        case 'u':
+        case 'x':
+        case 'X': {
+            const std::uint64_t masked = static_cast<std::uint64_t>(rawValue) & mask;
+            spec += "ll";
+            spec.push_back(conversion);
+            output += renderSnprintf(spec, static_cast<unsigned long long>(masked));
+            break;
+        }
+        case 'c': {
+            spec.push_back('c');
+            output += renderSnprintf(spec, static_cast<int>(static_cast<std::int32_t>(rawValue)));
+            break;
+        }
+        case 's': {
+            const std::string text(
+                state.memory->cstring(static_cast<std::size_t>(rawValue)));
+            spec.push_back('s');
+            output += renderSnprintf(spec, text.c_str());
+            break;
+        }
+        case 'f':
+        case 'F':
+        case 'e':
+        case 'E':
+        case 'g':
+        case 'G':
+        case 'a':
+        case 'A': {
             double floating = 0;
-            std::memcpy(&floating, &value, sizeof(floating));
-            output += formatGeneralDouble(floating);
-        } else {
+            std::memcpy(&floating, &rawValue, sizeof(floating));
+            spec.push_back(conversion);
+            output += renderSnprintf(spec, floating);
+            break;
+        }
+        default:
             return false;
         }
     }
@@ -907,17 +1028,12 @@ auto externRealloc(RunState &state, const ExternCall &args, std::int64_t &result
 auto externSnprintf(RunState &state, const ExternCall &args, std::int64_t &result) -> bool {
     const std::string_view text = state.memory->cstring(static_cast<std::size_t>(args.arg2));
     std::string formatted;
-    if (text.find("%u") != std::string_view::npos) {
-        formatted = std::to_string(static_cast<std::uint64_t>(args.arg3));
-    } else if (text.find("%d") != std::string_view::npos) {
-        formatted = std::to_string(args.arg3);
-    } else if (text.find("%g") != std::string_view::npos) {
-        double floating = 0;
-        std::memcpy(&floating, &args.arg3, sizeof(floating));
-        formatted = formatGeneralDouble(floating);
-    } else {
-        formatted = std::string(text);
-    }
+    // The scalar dispatch carries a single variadic value in `arg3`; the range
+    // dispatch handles the general case. Render it through the shared emulation
+    // so `%c`/`%x`/`%s`/`%f` and the C `int` promotion behave like native.
+    const std::array<std::int64_t, 1> variadic{args.arg3};
+    if (!formatVariadic(state, text, variadic, 0, formatted))
+        return false;
     // C's `snprintf` returns the number of bytes that *would* have been written
     // had the buffer been large enough, not the truncated count, and it writes
     // nothing (but still returns that length) for size 0. The VM returned the
@@ -1145,7 +1261,7 @@ auto executeNativeExternRange(NativeSimpleContext &context, const Instr &instr) 
     std::string formatted;
     if (name == "printf") {
         const auto format = state.memory->cstring(static_cast<std::size_t>(args[0]));
-        if (!formatVariadic(format, args, 1, formatted))
+        if (!formatVariadic(state, format, args, 1, formatted))
             return false;
         appendOutput(state, formatted);
         return setReg(regs, instr.a, static_cast<int64_t>(formatted.size()));
@@ -1153,7 +1269,7 @@ auto executeNativeExternRange(NativeSimpleContext &context, const Instr &instr) 
         const auto buffer = args[0];
         const auto capacity = args[1];
         const auto format = state.memory->cstring(static_cast<std::size_t>(args[2]));
-        if (!formatVariadic(format, args, 3, formatted))
+        if (!formatVariadic(state, format, args, 3, formatted))
             return false;
         // C's `snprintf` returns the untruncated length and writes nothing for
         // capacity 0, so the result must be captured before truncation.
@@ -1836,7 +1952,7 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
                     if (name == "printf") {
                         const auto format =
                             state.memory->cstring(static_cast<std::size_t>(args[0]));
-                        if (!formatVariadic(format, args, 1, formatted))
+                        if (!formatVariadic(state, format, args, 1, formatted))
                             return {false, 0};
                         appendOutput(state, formatted);
                         if (!setReg(regs, dst, static_cast<int64_t>(formatted.size())))
@@ -1848,7 +1964,7 @@ auto runFunction(RunState &state, const Function &fn, std::vector<int64_t> &regs
                         const auto capacity = args[1];
                         const auto format =
                             state.memory->cstring(static_cast<std::size_t>(args[2]));
-                        if (!formatVariadic(format, args, 3, formatted))
+                        if (!formatVariadic(state, format, args, 3, formatted))
                             return {false, 0};
                         // C's `snprintf` returns the untruncated length and
                         // writes nothing for capacity 0.

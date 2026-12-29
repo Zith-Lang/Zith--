@@ -675,6 +675,25 @@ constexpr ParityCase kCases[] = {
      "    return 0;\n"
      "}\n",
      nullptr},
+    // `printf` must render every conversion the way native's libc does. The VM
+    // only handled `%u`/`%d`/`%g` and *trapped* on `%c`/`%x`/`%s`/`%o`/`%f`; it
+    // also ignored C's `int` promotion, printing a 64-bit `%u` where libc reads
+    // the low 32 bits. Both are covered here through the observable output.
+    {"printf_conversions_match_libc",
+     "extern fn printf(fmt: *char, ...): i32\n"
+     "fn main(): i32 {\n"
+     "    _ = printf(\"c=%c\\n\", 65);\n"
+     "    _ = printf(\"x=%x X=%X o=%o\\n\", 255, 255, 8);\n"
+     "    _ = printf(\"s=%s\\n\", \"hi\");\n"
+     "    _ = printf(\"f=%.2f g=%g\\n\", 3.5, 3.5);\n"
+     "    _ = printf(\"padded=[%5d][%-5d][%05d]\\n\", 42, 42, 42);\n"
+     "    var n: i32 = -1i32;\n"
+     "    _ = printf(\"i32 u=%u d=%d\\n\", n, n);\n"
+     "    var big: u64 = 4294967297u64;\n"
+     "    _ = printf(\"u64 u=%u lu=%lu\\n\", big, big);\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
 };
 
 std::string readFile(const fs::path &path) {
