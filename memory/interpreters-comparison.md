@@ -559,6 +559,33 @@ both interpreter loops plus the native-dispatch fast path
 operand keeps width class 0, so the mask is a no-op. Regression:
 `test_vm_v2_narrow_unary_wraps` in `tests/test-vm-v2.cpp`.
 
+### AF. VM/interp run path truncated captured output at the first NUL byte
+
+`zithc run`/`execute` flush a VM v2 or HIR-interpreter program's captured
+stdout with `std::fputs(result.output.c_str(), stdout)`
+(`src/cli/cmd/run.cpp`). `fputs` stops at the first embedded NUL, so a program
+that printed `putchar(0)` lost that byte and everything printed after it, while
+the native path (which writes straight to the process stdout) kept the whole
+stream. Repro: `putchar(65); putchar(0); putchar(66)` printed `AB` natively but
+only `A` under `--virtual-machine` and `--interpreted`. Fix: both sites use
+`std::fwrite(result.output.data(), 1U, result.output.size(), stdout)`. The other
+captured-output sites (`tool.cpp` test runner, `wasm/playground.cpp`) already
+used `fwrite`/moved the string. Regression:
+`test_run_virtual_machine_preserves_embedded_nul_output` in
+`tests/test-cli-commands.cpp`.
+
+### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
+
+Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on
+`INT_MIN / -1` (exit 136 at `-O0`). The HIR interpreter divides the raw int64
+and inherits the same hardware trap. The VM v2 `Div`/`Rem` path
+(`src/vm/vm-v2.cpp`) guards only `right == 0`; it computes the overflow case
+silently (e.g. `i32 INT_MIN / -1` returns 0 where native traps). This is *not*
+a well-defined-behaviour divergence to pin: LLVM treats `sdiv` overflow as UB,
+so native is itself unstable (at `-O1`+ the `sdiv` folds to `poison`, exit 44,
+and `5 / 0` stops trapping). It is documented here rather than patched, since
+there is no spec'd behaviour for the VM to match.
+
 ## Known issue (not fixed)
 
 ### Function references used as first-class values are not lowered by the VM
