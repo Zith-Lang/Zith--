@@ -95,7 +95,8 @@ std::string readFile(const fs::path &path) {
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
-int runExample(const fs::path &workdir, const char *name, std::string *capturedStdout = nullptr) {
+int runExample(const fs::path &workdir, const char *name, std::string *capturedStdout = nullptr,
+               const char *extraFlags = "") {
     std::error_code ec;
     fs::remove_all(workdir / "cache", ec);
     fs::remove_all(workdir / "target", ec);
@@ -109,7 +110,8 @@ int runExample(const fs::path &workdir, const char *name, std::string *capturedS
         fs::remove(stdoutPath, ec);
     }
     std::string command = std::string("cd \"") + workdir.string() + "\" && \"" + ZITHC_BINARY +
-                          "\" --include \"" + ZITH_STDLIB_DIR + "\" run \"" + staged + "\"";
+                          "\" --include \"" + ZITH_STDLIB_DIR + "\" " + extraFlags + " run \"" +
+                          staged + "\"";
     if (capturedStdout != nullptr) {
         command += " > \"" + stdoutPath.string() + "\"";
     }
@@ -232,6 +234,15 @@ void test_examples() {
 
     test_run_separates_program_stdout_from_compiler_logs();
     test_debug_sema_probes();
+
+    // Regression for module-wide HIR slot ids: the checked generic HashMap's
+    // `put`/`putOrGrow` mutators and `get` reader collided on a per-function
+    // slot id, so the reader's `view` overwrote the mutators' `lend`, LLVM
+    // marked them `readonly`, and at -O1+ the writes were elided (the example
+    // then read a stale, empty map). The default example run uses -O0, so this
+    // case pins the optimized path explicitly.
+    const int optimized = runExample(workdir, "hash-map.zithm", nullptr, "--opt-level 2");
+    CHECK_EQ(optimized, 0, "hash-map.zithm exits 0 at -O2");
 }
 
 } // namespace

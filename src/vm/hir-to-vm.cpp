@@ -95,6 +95,11 @@ struct LowerState {
     /// Hidden return-slot pointer for functions that return an aggregate by
     /// value. Register 0 of such a function; kUnassignedReg otherwise.
     std::uint16_t sretReg = kUnassignedReg;
+    /// Lowest HIR slot id used by the current function. The slot attribute
+    /// arrays are sized to `max slot - slotBase + 1` and indexed by
+    /// `slot - slotBase`, so module-wide slot ids do not inflate every
+    /// function's register array.
+    hir::HirSlotId slotBase = 0;
     LowerResult *result   = nullptr;
 };
 
@@ -736,9 +741,16 @@ auto valueRegisterWidth(const types::TypeIntern &types, types::TypeId type) -> s
 }
 
 auto slotRegister(const LowerState &state, hir::HirSlotId slot) -> std::uint16_t {
-    if (slot >= state.slotRegs.size())
+    if (slot < state.slotBase ||
+        static_cast<std::size_t>(slot - state.slotBase) >= state.slotRegs.size())
         return kUnassignedReg;
-    return state.slotRegs[slot];
+    return state.slotRegs[slot - state.slotBase];
+}
+
+/// True when `slot` belongs to the current function's compacted slot range.
+auto slotInRange(const LowerState &state, hir::HirSlotId slot) -> bool {
+    return slot >= state.slotBase &&
+           static_cast<std::size_t>(slot - state.slotBase) < state.slotRegs.size();
 }
 
 auto lowerSlotValue(LowerState &state, hir::HirSlotId slot, types::TypeId type)
@@ -1038,12 +1050,12 @@ auto materializeBorrowedSlice(LowerState &state, hir::HirExprId argument,
         slot = address->slot;
     else if (const auto *load = std::get_if<hir::HirSlotLoad>(&argumentExpr))
         slot = load->slot;
-    if (slot == hir::kInvalidHirSlot || slot >= state.slotTypes.size() ||
-        state.types.kindOf(state.slotTypes[slot]) != types::TypeKind::Slice)
+    if (slot == hir::kInvalidHirSlot || !slotInRange(state, slot) ||
+        state.types.kindOf(state.slotTypes[slot - state.slotBase]) != types::TypeKind::Slice)
         return kUnassignedReg;
 
     handled           = true;
-    const auto source = lowerSlotValue(state, slot, state.slotTypes[slot]);
+    const auto source = lowerSlotValue(state, slot, state.slotTypes[slot - state.slotBase]);
     if (source == kUnassignedReg || static_cast<std::size_t>(source) + 1U >= state.fn->regCount) {
         state.result->ok      = false;
         state.result->message = "invalid slice slot in borrowed v2 call argument";
@@ -2137,8 +2149,9 @@ auto lowerSlotValue(LowerState &state, hir::HirSlotId slot, types::TypeId type) 
         state.result->message = "unknown HIR slot in v2 lowering";
         return kUnassignedReg;
     }
+    const auto local = static_cast<std::size_t>(slot - state.slotBase);
 
-    if (slot < state.slotBacked.size() && state.slotBacked[slot] != 0U &&
+    if (state.slotBacked[local] != 0U &&
         state.types.kindOf(type) == types::TypeKind::Slice) {
         const auto value = newTypedReg(state, ValueType::Ptr);
         (void)newTypedReg(state, ValueType::I64);
@@ -2150,8 +2163,8 @@ auto lowerSlotValue(LowerState &state, hir::HirSlotId slot, types::TypeId type) 
         return value;
     }
 
-    const bool memoryScalar = slot < state.slotBacked.size() && state.slotBacked[slot] != 0U &&
-                              !isPointerValued(state.types, type);
+    const bool memoryScalar =
+        state.slotBacked[local] != 0U && !isPointerValued(state.types, type);
     if (!memoryScalar)
         return base;
 
@@ -2167,10 +2180,11 @@ auto lowerSlotStore(LowerState &state, const hir::HirSlotStore &store) -> std::u
         state.result->message = "invalid HIR slot store in v2 lowering";
         return kUnassignedReg;
     }
+    const auto local = static_cast<std::size_t>(store.slot - state.slotBase);
 
     const auto slotType =
-        store.slot < state.slotTypes.size() ? state.slotTypes[store.slot] : types::kInvalidType;
-    if (store.slot < state.slotBacked.size() && state.slotBacked[store.slot] != 0U &&
+        local < state.slotTypes.size() ? state.slotTypes[local] : types::kInvalidType;
+    if (state.slotBacked[local] != 0U &&
         state.types.kindOf(slotType) == types::TypeKind::Slice) {
         const auto value = lowerOperand(state, store.value);
         if (value == kUnassignedReg ||
@@ -2194,7 +2208,7 @@ auto lowerSlotStore(LowerState &state, const hir::HirSlotStore &store) -> std::u
             copyBytes(state, destination, source, typeSize(state.types, slotType));
         return source;
     }
-    if (store.slot < state.slotBacked.size() && state.slotBacked[store.slot] != 0U &&
+    if (state.slotBacked[local] != 0U &&
         state.types.kindOf(slotType) == types::TypeKind::Array) {
         const auto source = aggregateAddress(state, store.value);
         if (source == kUnassignedReg)
@@ -2207,15 +2221,14 @@ auto lowerSlotStore(LowerState &state, const hir::HirSlotStore &store) -> std::u
     const auto value = lowerOperand(state, store.value);
     if (value == kUnassignedReg)
         return kUnassignedReg;
-    const bool memoryScalar = store.slot < state.slotBacked.size() &&
-                              state.slotBacked[store.slot] != 0U &&
+    const bool memoryScalar = state.slotBacked[local] != 0U &&
                               !isAggregateType(state.types, slotType);
     if (memoryScalar) {
         emit(state, Instr::simple(Op::StoreI64, destination, value));
         return value;
     }
 
-    const bool isSliceSlot = state.slotWidths[store.slot] == 2U;
+    const bool isSliceSlot = state.slotWidths[local] == 2U;
     if (isSliceSlot && (static_cast<std::size_t>(destination) + 1U >= state.fn->regCount ||
                         static_cast<std::size_t>(value) + 1U >= state.fn->regCount)) {
         state.result->ok      = false;
@@ -2996,14 +3009,20 @@ auto prepareFunctionRegisters(LowerState &state) -> bool {
     if (!state.result->ok)
         return false;
 
-    std::size_t slotCount = 0;
-    auto includeSlot      = [&](hir::HirSlotId slot) {
-        if (slot == hir::kInvalidHirSlot || slot >= 0xFFFFU) {
+    // Slot ids are module-wide, so track the lowest and highest id this
+    // function uses and index the attribute arrays by `slot - slotBase`.
+    hir::HirSlotId minSlot = hir::kInvalidHirSlot;
+    hir::HirSlotId maxSlot = 0;
+    const auto includeSlot = [&](hir::HirSlotId slot) {
+        if (slot == hir::kInvalidHirSlot) {
             state.result->ok      = false;
-            state.result->message = "HIR slot index exceeds v2 register limit";
+            state.result->message = "invalid HIR slot index in v2 lowering";
             return false;
         }
-        slotCount = std::max(slotCount, static_cast<std::size_t>(slot) + 1U);
+        if (minSlot == hir::kInvalidHirSlot || slot < minSlot)
+            minSlot = slot;
+        if (slot > maxSlot)
+            maxSlot = slot;
         return true;
     };
     for (const auto slot : state.hirFn->param_slots)
@@ -3027,6 +3046,9 @@ auto prepareFunctionRegisters(LowerState &state) -> bool {
             }
         }
     }
+    state.slotBase        = minSlot == hir::kInvalidHirSlot ? 0U : minSlot;
+    const std::size_t slotCount =
+        minSlot == hir::kInvalidHirSlot ? 0U : static_cast<std::size_t>(maxSlot - minSlot) + 1U;
     state.slotRegs.resize(slotCount, kUnassignedReg);
     state.slotWidths.resize(slotCount, 0U);
     state.slotTypes.resize(slotCount, types::kInvalidType);
@@ -3036,42 +3058,44 @@ auto prepareFunctionRegisters(LowerState &state) -> bool {
     for (const auto &block : state.hirFn->blocks) {
         for (const auto instId : block.insts) {
             const auto *alloca = std::get_if<hir::HirSlotAlloca>(&state.hir.getExpr(instId));
-            if (alloca == nullptr || alloca->slot >= state.slotWidths.size())
+            if (alloca == nullptr || !slotInRange(state, alloca->slot))
                 continue;
+            const auto local = static_cast<std::size_t>(alloca->slot - state.slotBase);
             const auto width =
                 static_cast<std::uint8_t>(valueRegisterWidth(state.types, alloca->type));
-            if (state.slotWidths[alloca->slot] != 0U && state.slotWidths[alloca->slot] != width) {
+            if (state.slotWidths[local] != 0U && state.slotWidths[local] != width) {
                 state.result->ok      = false;
                 state.result->message = "inconsistent HIR slot widths in v2 lowering";
                 return false;
             }
-            state.slotWidths[alloca->slot] = width;
-            state.slotTypes[alloca->slot]  = alloca->type;
-            state.slotAlignments[alloca->slot] =
-                std::max(state.slotAlignments[alloca->slot], alloca->alignmentBytes);
+            state.slotWidths[local]     = width;
+            state.slotTypes[local]      = alloca->type;
+            state.slotAlignments[local] =
+                std::max(state.slotAlignments[local], alloca->alignmentBytes);
         }
     }
     for (std::size_t i = 0; i < state.hirFn->param_slots.size() && i < state.hirFn->params.size();
          ++i) {
         const auto slot = state.hirFn->param_slots[i];
-        if (slot >= state.slotRegs.size())
+        if (!slotInRange(state, slot))
             continue;
+        const auto local = static_cast<std::size_t>(slot - state.slotBase);
         const auto width = valueRegisterWidth(state.types, state.hirFn->params[i]);
-        if (state.slotWidths[slot] == 0U)
-            state.slotWidths[slot] = static_cast<std::uint8_t>(width);
-        if (state.slotWidths[slot] != width) {
+        if (state.slotWidths[local] == 0U)
+            state.slotWidths[local] = static_cast<std::uint8_t>(width);
+        if (state.slotWidths[local] != width) {
             state.result->ok      = false;
             state.result->message = "parameter slot width disagrees with its v2 ABI";
             return false;
         }
-        if (state.slotTypes[slot] == types::kInvalidType)
-            state.slotTypes[slot] = state.hirFn->params[i];
+        if (state.slotTypes[local] == types::kInvalidType)
+            state.slotTypes[local] = state.hirFn->params[i];
         // Slices and arrays keep their value in the incoming register pair (a
         // {ptr, len} pair or a base pointer), so they can share it. Scalars and
         // aggregates are memory-backed and need their own storage, so their
         // slot register is allocated below and the prologue fills it.
         if (!isMemorySlotType(state.types, state.hirFn->params[i]))
-            state.slotRegs[slot] = state.paramRegs[i];
+            state.slotRegs[local] = state.paramRegs[i];
     }
 
     // Register-backed values need storage when their binding has an explicit
@@ -3580,6 +3604,7 @@ auto lowerModule(const hir::HirModule &hir, const memory::StringInterner &intern
                          memory::DynArray<std::uint32_t>(arena),
                          memory::DynArray<std::uint8_t>(arena),
                          kUnassignedReg,
+                         0U,
                          &result};
         state.regs.resize(hir.exprCount(), kUnassignedReg);
         if (!prepareFunctionRegisters(state))
@@ -3591,7 +3616,8 @@ auto lowerModule(const hir::HirModule &hir, const memory::StringInterner &intern
         for (std::size_t slot = 0; slot < state.slotBacked.size(); ++slot) {
             if (state.slotBacked[slot] == 0U || state.slotTypes[slot] == types::kInvalidType)
                 continue;
-            const auto destination = slotRegister(state, static_cast<hir::HirSlotId>(slot));
+            const auto destination =
+                slotRegister(state, static_cast<hir::HirSlotId>(state.slotBase + slot));
             if (destination == kUnassignedReg) {
                 result.ok      = false;
                 result.message = "invalid memory HIR slot in v2 lowering";

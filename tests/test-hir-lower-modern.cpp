@@ -790,6 +790,48 @@ void test_same_named_parameters_use_distinct_slots() {
     CHECK(loadsOnlyOwnSlots(hir, *g), "g only loads slots it allocated");
 }
 
+/// Slot ids are module-wide, so a `lend self` parameter in one function must
+/// not share its id (and therefore its residual ownership attr) with a `view
+/// self` parameter in another. A per-function id counter let the later
+/// function's attr overwrite the earlier one, which made LLVM treat a mutated
+/// receiver as readonly and return stale counts at -O1+.
+void test_param_slot_ownership_is_not_shared_across_functions() {
+    Workspace workspace;
+    workspace.writeFile("main.zithm", "struct S { x: i32 }\n"
+                                     "fn put(var self: lend S): i32 { self.x = self.x + 1; self.x }\n"
+                                     "fn len(self: view S): i32 { self.x }\n");
+
+    memory::Arena arena;
+    Options options(arena);
+    auto session = makeSession(workspace, arena, options, "main.zithm");
+
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "lend/view parameter program lowers to HIR");
+
+    const auto &hir   = session.hirModule();
+    const auto &attrs = hir.attrs();
+    const auto *put   = findFunction(hir, session.interner(), "put");
+    const auto *len   = findFunction(hir, session.interner(), "len");
+    CHECK(put != nullptr && len != nullptr, "both functions are present in HIR");
+    if (put == nullptr || len == nullptr)
+        return;
+    CHECK_EQ(put->param_slots.size(), 1u, "put has one parameter slot");
+    CHECK_EQ(len->param_slots.size(), 1u, "len has one parameter slot");
+    if (put->param_slots.empty() || len->param_slots.empty())
+        return;
+
+    const auto put_slot = put->param_slots[0];
+    const auto len_slot = len->param_slots[0];
+    CHECK(put_slot != len_slot, "lend and view parameters get distinct module-wide slots");
+
+    const auto *put_attrs = attrs.trySlot(put_slot);
+    const auto *len_attrs = attrs.trySlot(len_slot);
+    CHECK(put_attrs != nullptr && put_attrs->ownership == hir::HirOwnership::Lend,
+          "the lend parameter keeps its Lend ownership attr");
+    CHECK(len_attrs != nullptr && len_attrs->ownership == hir::HirOwnership::View,
+          "the view parameter keeps its View ownership attr");
+}
+
 /// Expression ids referenced by `fn`, plus every id below them. `HirModule` exposes no
 /// expression count, and an operand is always added before the instruction consuming it, so
 /// scanning `0..=max(referenced id)` reaches every expression the function built, including
@@ -3897,6 +3939,7 @@ static void test_hir_lower_modern() {
     test_while_break_lowers_loop_exit();
     test_labeled_nested_loop_lowers();
     test_same_named_parameters_use_distinct_slots();
+    test_param_slot_ownership_is_not_shared_across_functions();
 #ifdef ZITH_ENABLE_C_INTEROP
     test_c_pointers_lower_to_optional_pointer();
 #endif

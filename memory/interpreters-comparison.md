@@ -729,6 +729,41 @@ false arm to `merge_block`, then lower the body into that block. Regression:
 `test_else_condition_lowers_to_branch_and_merge` only covered the chained
 `else (b) {} else {}` form).
 
+### AO. Per-function HIR slot ids collided in the module-global attr table (wrong answer at -O1+)
+
+`HirAttrs::slots_` (`src/hir/hir-attrs.hpp`) is a single module-global
+`DynArray<HirSlotAttrs>` keyed by `HirSlotId`, but `HirLowerModern` reset
+`next_slot_ = 0` at the start of every function body
+(`src/sema/hir-lower-modern.cpp` `lowerFunctionBody`, and `buildTestDriver`).
+Every function therefore reused ids 0,1,2,... and a later function's `slot(s)`
+overwrote an earlier one's residual ownership facts. In
+`stdlib/soon/collections/hash-map.zithm` the mutators `put`/`putOrGrow`
+(`lend self`) and the reader `get` (`view self`) both took slot 0, so `get`'s
+`view` clobbered the mutators' `lend`. `CodeGenEmit::registerParams`
+(`src/codegen/codegen-emit-stmt.cpp`) then saw `View` for the mutators and added
+LLVM `readonly` to their `self` pointer, so at `-O1`+ the writes to the map were
+dead-code eliminated and `hash-map.zithm` returned 5 (a stale, empty map). At
+`-O0` it was correct, which is why the example suite (which runs at `-O0`) did
+not catch it. The HIR verifier already models slot ids as module-wide
+(`module_slots` in `src/hir/hir-verify.cpp`), so the fix is to keep the counter
+module-wide (never reset it per function).
+
+Fix: `src/sema/hir-lower-modern.cpp` no longer resets `next_slot_`;
+`hir-lower-modern.hpp` documents the invariant; `hir-lower-test.cpp` drops its
+reset too. Regression: `test_param_slot_ownership_is_not_shared_across_functions`
+in `tests/test-hir-lower-modern.cpp` (asserts a `lend` and a `view` parameter get
+distinct slots and keep their ownership attrs), and an explicit `-O2` run of
+`examples/hash-map.zithm` in `tests/test-examples.cpp`. Both fail with the reset
+restored and pass without it.
+
+Because the ids are now module-wide, the VM v2 register builder
+(`prepareFunctionRegisters` in `src/vm/hir-to-vm.cpp`) would otherwise size each
+function's slot arrays to the module-wide max. It now tracks the function's
+lowest id (`LowerState::slotBase`) and indexes every slot array by
+`slot - slotBase`, so a function only allocates registers for the slots it uses.
+The native codegen `CodeGenEmit::slots_` grows only to the current function's
+max id (it is per-function and freed after), so it was left as-is.
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on
