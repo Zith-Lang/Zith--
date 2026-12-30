@@ -23,6 +23,19 @@ std::string_view sourceName(std::string_view linkage) {
     return linkage;
 }
 
+// Narrow `bits` to an integer of `width` bits, sign- or zero-extending the low
+// bits back into the int64 register model. Mirrors `normalizeIntBits` in the
+// VM so a narrow result wraps and re-signs exactly as the native backend does.
+std::int64_t normalizeIntBits(std::uint64_t bits, unsigned width, bool is_signed) {
+    if (width == 0U || width >= 64U)
+        return static_cast<std::int64_t>(bits);
+    const auto mask = (std::uint64_t{1} << width) - 1U;
+    const auto low  = bits & mask;
+    if (is_signed && (low & (std::uint64_t{1} << (width - 1U))) != 0U)
+        return static_cast<std::int64_t>(low | ~mask);
+    return static_cast<std::int64_t>(low);
+}
+
 } // namespace
 
 HirInterpreter::HirInterpreter(const hir::HirModule &module, const memory::StringInterner &interner,
@@ -82,6 +95,17 @@ bool HirInterpreter::isAggregateType(types::TypeId type) const {
     default:
         return false;
     }
+}
+
+bool HirInterpreter::intWidthOf(types::TypeId type, unsigned &width, bool &is_signed) const {
+    if (types_.kindOf(type) == types::TypeKind::Enum)
+        type = types_.getEnumDef(type).underlying;
+    const auto *int_type = std::get_if<types::TypeInt>(&types_.lookup(type));
+    if (int_type == nullptr)
+        return false;
+    width     = types::intWidthBits(int_type->width);
+    is_signed = types::isSignedWidth(int_type->width);
+    return width != 0U;
 }
 
 HirInterpreter::Value HirInterpreter::cloneAggregate(const Value &value) {
@@ -556,21 +580,41 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                         ")";
                     return value;
                 }
+                // Integer arithmetic must honour the operand's declared width
+                // and signedness, not the interpreter's signed int64 register
+                // model. Without this, add/sub/mul never wrapped to the width,
+                // div/rem used signed division for unsigned operands, `>>` was
+                // arithmetic for unsigned operands, and `<`/`>` compared signed.
+                // The native backend operates at the LLVM type width, so every
+                // one of those diverged for narrow and/or unsigned integers.
+                unsigned width     = 64U;
+                bool is_signed     = true;
+                (void)intWidthOf(node.operand_type, width, is_signed);
+                const auto lu = static_cast<std::uint64_t>(lhs.i);
+                const auto ru = static_cast<std::uint64_t>(rhs.i);
                 switch (node.op) {
                 case hir::HirBinaryOp::Add:
-                    value.i = lhs.i + rhs.i;
+                    value.i = normalizeIntBits(lu + ru, width, is_signed);
                     break;
                 case hir::HirBinaryOp::Sub:
-                    value.i = lhs.i - rhs.i;
+                    value.i = normalizeIntBits(lu - ru, width, is_signed);
                     break;
                 case hir::HirBinaryOp::Mul:
-                    value.i = lhs.i * rhs.i;
+                    value.i = normalizeIntBits(lu * ru, width, is_signed);
                     break;
                 case hir::HirBinaryOp::Div:
-                    value.i = lhs.i / rhs.i;
+                    if (is_signed) {
+                        value.i = rhs.i == 0 ? 0 : lhs.i / rhs.i;
+                    } else {
+                        value.i = ru == 0 ? 0 : static_cast<std::int64_t>(lu / ru);
+                    }
                     break;
                 case hir::HirBinaryOp::Rem:
-                    value.i = lhs.i % rhs.i;
+                    if (is_signed) {
+                        value.i = rhs.i == 0 ? 0 : lhs.i % rhs.i;
+                    } else {
+                        value.i = ru == 0 ? 0 : static_cast<std::int64_t>(lu % ru);
+                    }
                     break;
                 case hir::HirBinaryOp::Eq:
                     value.i = lhs.i == rhs.i;
@@ -579,31 +623,32 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                     value.i = lhs.i != rhs.i;
                     break;
                 case hir::HirBinaryOp::Lt:
-                    value.i = lhs.i < rhs.i;
+                    value.i = is_signed ? (lhs.i < rhs.i) : (lu < ru);
                     break;
                 case hir::HirBinaryOp::Le:
-                    value.i = lhs.i <= rhs.i;
+                    value.i = is_signed ? (lhs.i <= rhs.i) : (lu <= ru);
                     break;
                 case hir::HirBinaryOp::Gt:
-                    value.i = lhs.i > rhs.i;
+                    value.i = is_signed ? (lhs.i > rhs.i) : (lu > ru);
                     break;
                 case hir::HirBinaryOp::Ge:
-                    value.i = lhs.i >= rhs.i;
+                    value.i = is_signed ? (lhs.i >= rhs.i) : (lu >= ru);
                     break;
                 case hir::HirBinaryOp::And:
-                    value.i = lhs.i & rhs.i;
+                    value.i = normalizeIntBits(lu & ru, width, is_signed);
                     break;
                 case hir::HirBinaryOp::Or:
-                    value.i = lhs.i | rhs.i;
+                    value.i = normalizeIntBits(lu | ru, width, is_signed);
                     break;
                 case hir::HirBinaryOp::Xor:
-                    value.i = lhs.i ^ rhs.i;
+                    value.i = normalizeIntBits(lu ^ ru, width, is_signed);
                     break;
                 case hir::HirBinaryOp::Shl:
-                    value.i = lhs.i << rhs.i;
+                    value.i = normalizeIntBits(lu << (ru & 63U), width, is_signed);
                     break;
                 case hir::HirBinaryOp::Shr:
-                    value.i = lhs.i >> rhs.i;
+                    value.i = is_signed ? (lhs.i >> (ru & 63U))
+                                        : static_cast<std::int64_t>(lu >> (ru & 63U));
                     break;
                 default:
                     result.status   = HirInterpStatus::UnsupportedExpr;
@@ -614,11 +659,18 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                 return value;
             } else if constexpr (std::is_same_v<T, hir::HirUnary>) {
                 const auto operand = eval(node.operand, frame, result);
+                unsigned width = 64U;
+                bool is_signed = true;
+                (void)intWidthOf(node.type, width, is_signed);
                 Value value;
                 switch (node.op) {
                 case hir::HirUnaryOp::Neg:
                     value.kind = operand.kind;
-                    value.i = -operand.i;
+                    // Negation wraps at the declared width: `i8` -(-128) stays
+                    // -128 and a narrow unsigned negates modulo its width.
+                    value.i = normalizeIntBits(
+                        static_cast<std::uint64_t>(0U) - static_cast<std::uint64_t>(operand.i),
+                        width, is_signed);
                     break;
                 case hir::HirUnaryOp::Not:
                     value.kind = Value::Kind::Int;
@@ -626,7 +678,8 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                     break;
                 case hir::HirUnaryOp::BitNot:
                     value.kind = Value::Kind::Int;
-                    value.i = ~operand.i;
+                    value.i = normalizeIntBits(~static_cast<std::uint64_t>(operand.i), width,
+                                               is_signed);
                     break;
                 case hir::HirUnaryOp::Ref:
                     return addressOf(node.operand, frame, result);

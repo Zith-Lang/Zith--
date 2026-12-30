@@ -93,6 +93,9 @@ private:
     bool writeByte(const Value &pointer, size_t index, char value);
     Value cloneAggregate(const Value &value);
     bool isAggregateType(types::TypeId type) const;
+    /// Declared integer width and signedness of `type`, resolving an enum to
+    /// its underlying integer. Returns false for a non-integer type.
+    bool intWidthOf(types::TypeId type, unsigned &width, bool &is_signed) const;
     Value eval(hir::HirExprId id, Frame &frame, HirInterpResult &result);
     bool runFunction(const hir::HirFunction &fn, memory::DynArray<Value> &args,
                      Value &returnValue, HirInterpResult &result);

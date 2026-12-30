@@ -1300,3 +1300,34 @@ container's element type. When the `Optional` result is the element's own type
 HIR interpreter. The interpreter's separate `?T` limitation (a plain
 `var x: ?i32 = 5; must x` also fails there with "expected a pointer value") is
 unrelated and not addressed here.
+
+### BI. HIR interpreter did integer arithmetic in a signed int64, ignoring width and signedness
+
+The HIR interpreter (`src/interp/hir-interpreter.cpp`) stored every integer in
+a single signed `int64_t` register and evaluated `HirBinary`/`HirUnary` with
+plain C++ `int64_t` operators. Nothing re-narrowed a result to the operand's
+declared width, `Div`/`Rem`/`Shr` were always signed, and `<`/`>`/`<=`/`>=`
+always compared signed. The native backend operates at the LLVM type width, so
+every unsigned or narrow case diverged. Repros, each native vs interpreter:
+
+- `u64` `18446744073709551615 / 2` gave `9223372036854775807` (255 as `i32`)
+  natively and `0` in the interpreter (signed division of the all-ones pattern).
+- `u64 >> 60` of the same value gave `15` natively and `-1` in the interpreter
+  (arithmetic shift).
+- `u32 2147483648 > 1` was `true` natively and `false` in the interpreter
+  (signed comparison).
+- `i32 2147483647 + 1` compared `< 0` was `true` natively and `false` in the
+  interpreter (no wrap), and `u8 250 + 10` wrapped to `4` natively but stayed
+  `260` in the interpreter.
+- `i8` negation of `-128` stayed `-128` natively but became `128` in the
+  interpreter, and `~0u8` was `255` natively but `-1` in the interpreter.
+
+Fix: a local `normalizeIntBits` (mirroring the VM's helper) narrows a result to
+the declared width and re-signs it, and `intWidthOf` resolves the width and
+signedness from `HirBinary::operand_type` / `HirUnary::type` (enums through
+their underlying integer). `Add`/`Sub`/`Mul`/`And`/`Or`/`Xor`/`Shl` now wrap,
+`Div`/`Rem`/`Shr` branch on signedness, the comparisons branch on signedness,
+and `Neg`/`BitNot` wrap. The `>>`/`<<` shift count is masked by 63 (the VM's
+rule). Regression: `test_abi_exec_12_integer_width_and_signedness` in
+`tests/test-abi-execution.cpp` (returns 31; each bit is one of the checks
+above). Verified against the native backend on 24 probe programs.

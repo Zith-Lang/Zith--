@@ -137,6 +137,58 @@ void test_abi_exec_11_broadcast_initialization() {
              "broadcasting preserves binding kinds and pack aliases destructure positionally");
 }
 
+// The HIR interpreter evaluates integer arithmetic in a signed int64 register
+// model, so it must re-narrow every result to the operand's declared width and
+// signedness, exactly as the native backend's LLVM-width ops do. Before the fix
+// add/sub/mul never wrapped, unsigned div/rem and `>>` used signed semantics,
+// and `<`/`>` compared signed, so every one of these probes diverged from the
+// native run. Each check sets one bit of the returned value.
+void test_abi_exec_12_integer_width_and_signedness() {
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-widths";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "fn main(): i32 {\n"
+              "    var a: u64 = 18446744073709551615;\n"
+              "    var b: u64 = 2;\n"
+              "    var q: u64 = a / b;\n"
+              "    var r: u64 = a % 10;\n"
+              "    var s: u64 = a >> 60;\n"
+              "    var c: u32 = 2147483648;\n"
+              "    var big: bool = c > 2147483647;\n"
+              "    var x: i32 = 2147483647;\n"
+              "    var y: i32 = x + 1;\n"
+              "    var wrapped: bool = y < 0;\n"
+              "    var result: i32 = 0;\n"
+              "    if (q == 9223372036854775807) { result = result + 1; }\n"
+              "    if (r == 5) { result = result + 2; }\n"
+              "    if (s == 15) { result = result + 4; }\n"
+              "    if (big) { result = result + 8; }\n"
+              "    if (wrapped) { result = result + 16; }\n"
+              "    return result;\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "unsigned/narrow arithmetic source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter runs unsigned and narrow integer arithmetic");
+    CHECK_EQ(result.exitCode, 31,
+             "u64 div/rem/shift, u32 compare and i32 overflow all match native");
+}
+
 void test_abi_exec_02_cli_interpreted() {
 #ifdef ZITHC_BINARY
     const fs::path root = fs::temp_directory_path() / "zith-abi-execution-cli";
@@ -177,6 +229,7 @@ void test_abi_execution() {
     test_abi_exec_09_hello_world();
     test_abi_exec_10_control_flow();
     test_abi_exec_11_broadcast_initialization();
+    test_abi_exec_12_integer_width_and_signedness();
     test_abi_exec_02_cli_interpreted();
 }
 
