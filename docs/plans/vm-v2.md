@@ -4,8 +4,8 @@ Status: conforming (host baseline); Zith-- parity slice implemented and
 verified by host tests (2026-10-18)
 
 This is the contract for a second runtime path, kept separate from the
-existing `src/ir` + `src/interp` execution IR v1 so the shipped `Zith--`
-fallback is not destabilized. The signed ADR is
+execution IR v1 that was active when this plan was written (`src/ir` and
+`src/interp`, now archived under `archive/execution-ir-v1/`; see ADR-0024). The signed ADR is
 `docs/adr/0021-vm-v2-portable-execution.md`. Its host slice is conforming and
 the sources now live in `zithcLib`, but the browser/WASM packaging is still
 later work. The accepted parity-scope extension is recorded in

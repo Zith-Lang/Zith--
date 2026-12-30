@@ -156,7 +156,7 @@ tests for consistent descriptions. No compiler target change is expected.
 current compiler rejects both forms, but no beta-facing route has been shown
 to depend on blanket optional/slice conformance.
 
-**Evidence:** `docs/Zith--.md:187-219` names `?T` and `[]T` as owner forms but
+**Evidence:** `docs/Zith--.md:197-229` names `?T` and `[]T` as owner forms but
 demonstrates concrete `?char` and `[]char` owners. The focused conformance test
 passes concrete `?char` and `[]u8` implementations. In the current dirty
 worktree, both preserved probes in

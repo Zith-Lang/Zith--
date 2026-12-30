@@ -166,13 +166,21 @@ omissão e a fonte só é partilhada quando o distribuidor a inclui.
 
 A identidade da cache inclui a identidade e a versão do pacote, a impressão
 digital da fonte ou do ZIRL distribuído que originou o artefacto e os metadados
-de compatibilidade relevantes, como formato ZIRL, compilador, alvo e opções
-aplicáveis. Alterações à fonte produzem uma entrada de cache distinta sem
-exigir novo `resolve`. A escolha entre cache local ao projeto e cache
-partilhada é configurável por projeto. A cache partilhada reutiliza artefactos,
-não copia pacotes para cada projeto e não muda a seleção do lockfile.
+versionados necessários para validar a compatibilidade antes de o consumir.
+Esses metadados devem identificar o formato ZIRL e o conjunto de instruções
+intermédias; ABI, alvo e opções entram na validação quando afetarem o artefacto
+ou o seu uso. A intenção de manter o formato estável entre versões não elimina
+a validação explícita. Se um artefacto não for compatível e existir fonte,
+compila-se a fonte; sem fonte, produz-se um erro explícito. O esquema exato e as
+regras de compatibilidade continuam por definir antes da implementação desta
+etapa.
 
-Não executar scripts personalizados fornecidos por pacotes.
+A cache de pacotes local ao projeto usa por omissão `.zith-cache/packages/`.
+Uma cache partilhada pode ser configurada como âmbito alternativo, mas não é
+necessária para o primeiro percurso funcional. Os artefactos produzidos
+explicitamente por `publish` ficam em `publish/`, separado da cache e do
+lockfile. Alterações à fonte produzem uma entrada de cache distinta sem exigir
+novo `resolve`. Não executar scripts personalizados fornecidos por pacotes.
 
 ### Imports e grafo de dependências
 
@@ -195,7 +203,9 @@ implícita de scripts arbitrários.
 
 ## Fora do Âmbito do MVP
 
-- Referências Git, registry, autenticação, publicação e proveniência remota.
+- Referências Git, registry remoto, autenticação e proveniência remota. O comando
+  `publish` do MVP prepara artefactos localmente em `publish/`; publicação remota
+  continua fora do âmbito.
 - Intervalos de versão, aliases, comando `update` e coexistência de versões.
   A coexistência continua uma direção possível para versões futuras de Zith,
   mas não para Zith-- inicial.

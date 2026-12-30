@@ -16,7 +16,7 @@ worktree, not an approved beta candidate.
 The optional-coercion inference rules in the spec and implementation guide do
 not describe all expected-result inference recorded in status. That
 documentation reconciliation is already captured as an audit-only disposition
-(`docs/impl-status.md:49`, `docs/Zith--.md:478-502`,
+(`docs/impl-status.md:49`, `docs/Zith--.md:488-512`,
 `docs/Zith---implementation.md:624-635`). See “Expected-result generic
 inference documentation” in `docs/research/generics-traits-beta-queries.md`.
 Alias-qualified generic bounds and whether optional/slice owners denote

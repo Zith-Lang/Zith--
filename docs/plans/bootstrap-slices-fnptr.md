@@ -43,8 +43,8 @@ round-trips for function and slice compact types.
 
 ## Example artifacts
 
-`examples/bootstrap-slices-fnptr.zithm` and its C helper show a C-provided
-slice and function value in one program. The automated example suite only runs
-self-contained `.zithm` programs, so the codegen test links the equivalent C
-runtime directly and also covers cold and warm cache paths with the same
-compact fields.
+No example program was shipped for this step. The codegen test in
+`tests/test-codegen.cpp` (the function-pointer case builds a C runtime that
+receives a function value from Zith) links the C runtime directly, because the
+automated example suite only runs self-contained `.zithm` programs. Cold and
+warm cache paths are covered separately in `tests/test-cache.cpp`.

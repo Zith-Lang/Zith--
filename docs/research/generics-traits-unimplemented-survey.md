@@ -25,7 +25,7 @@ lookup on a generic parameter is limited to its declared bounds, and explicitly
 puts constraints inferred from usage out of scope
 (`docs/plans/archive/traits-interfaces-step-05-constraints.old.md:28-36`).
 The active Zith-- spec documents explicit `T: Trait` bounds and their
-application-selected behavior (`docs/Zith--.md:216-233`). Current status marks
+application-selected behavior (`docs/Zith--.md:226-243`). Current status marks
 generic instantiation and generic parameter lists working, including explicit
 bound checking (`docs/impl-status.md:49,73`); the trait/interface status is
 working for conformance (`docs/impl-status.md:104-105`).

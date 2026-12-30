@@ -16,10 +16,15 @@ that retains an allocator as a `?dyn Allocator` field.
 `Zith--` supports `dyn Trait` as a struct field, a local, a parameter,
 and a return type, and dispatches methods through the embedded vtable. The
 optional form `?dyn Trait` is broken end to end. The motivating consumer is the
-standard-library allocator retention field:
+standard-library allocator retention field. The line references below describe
+the 2026-12 checkout. In the current tree the hash map lives at
+`stdlib/soon/collections/hash-map.zithm` and takes its allocator as a `dyn
+Allocator` parameter in `init` (no `?dyn` field), and the `?dyn` slots that
+remain are `stdlib/soon/memory/free-list.zithm:27` and
+`stdlib/soon/memory/arena.zithm:27`:
 
-- `stdlib/std/collections/hash_map.zithm:18` declares `allocator: ?dyn Allocator = null,`.
-- `stdlib/std/collections/hash_map.zithm:107` writes `self->allocator = allocator;`.
+- `stdlib/std/collections/hash_map.zithm:18` declared `allocator: ?dyn Allocator = null,`.
+- `stdlib/std/collections/hash_map.zithm:107` wrote `self->allocator = allocator;`.
 - `stdlib/std/collections/hash_map.zithm:70` and `:118` read `self.allocator` back.
 
 This plan does not change `dyn Trait`. That path already passes `zithc check`

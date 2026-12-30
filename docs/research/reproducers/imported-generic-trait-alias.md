@@ -4,8 +4,8 @@ Date: 2026-12-23
 
 This minimal two-module runtime probe distinguishes direct imports from an
 alias-qualified generic trait bound. The sources are
-[`lib.zithm`](lib.zithm), [`main-direct.zithm`](main-direct.zithm), and
-[`main-alias.zithm`](main-alias.zithm). It is a local reproduction, not yet a
+[`lib.zithm`](imported-generic-trait-alias/lib.zithm), [`main-direct.zithm`](imported-generic-trait-alias/main-direct.zithm), and
+[`main-alias.zithm`](imported-generic-trait-alias/main-alias.zithm). It is a local reproduction, not yet a
 registered regression test or evidence from an approved beta candidate.
 
 ## Direct Import

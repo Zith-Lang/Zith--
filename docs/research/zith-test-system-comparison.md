@@ -3,7 +3,7 @@
 **Access date:** 2026-10-28
 
 This is a design comparison, not a proposal to copy another runner. “Zith now”
-describes the repository baseline in [`impl-status.md`](../impl-status.md#L198)
+describes the repository baseline in [`impl-status.md`](../impl-status.md#L225)
 and [ADR 0045](../adr/0045-native-test-command-and-driver.md#L68).
 
 ## Comparison
@@ -16,7 +16,7 @@ and [ADR 0045](../adr/0045-native-test-command-and-driver.md#L68).
   `test_*.py` / `*_test.py` files and `test`-prefixed functions and methods.
   [Vitest] discovers `.test.*` / `.spec.*` files and allows named, grouped
   tests inside them.
-  ([Zith](../impl-status.md#L198), [Rust](https://doc.rust-lang.org/rustc/tests/index.html),
+  ([Zith](../impl-status.md#L225), [Rust](https://doc.rust-lang.org/rustc/tests/index.html),
   [Go](https://pkg.go.dev/testing), [pytest](https://docs.pytest.org/en/stable/explanation/goodpractices.html),
   [Vitest](https://vitest.dev/guide/learn/writing-tests))
 
@@ -53,7 +53,7 @@ and [ADR 0045](../adr/0045-native-test-command-and-driver.md#L68).
   regular expression and matches hierarchical subtest name components.
   [pytest] provides file/node selection and `-k` boolean keyword expressions.
   [Vitest] filters by file, regex over the full test name, source line, or tag.
-  ([Zith](../impl-status.md#L198),
+  ([Zith](../impl-status.md#L225),
   [Rust](https://doc.rust-lang.org/book/ch11-02-running-tests.html),
   [Go](https://pkg.go.dev/testing),
   [pytest](https://docs.pytest.org/en/stable/how-to/usage.html),
@@ -77,7 +77,7 @@ and [ADR 0045](../adr/0045-native-test-command-and-driver.md#L68).
   `go test -json` for machine-readable events. [pytest] captures output by
   default and includes assertion detail in failure reports. [Vitest] reports
   tests and files with durations and supports configurable reporters.
-  ([Zith](../impl-status.md#L198),
+  ([Zith](../impl-status.md#L225),
   [Rust](https://doc.rust-lang.org/book/ch11-02-running-tests.html),
   [Go](https://pkg.go.dev/testing),
   [pytest capture](https://docs.pytest.org/en/stable/how-to/capture-stdout-stderr.html),
@@ -90,7 +90,7 @@ and [ADR 0045](../adr/0045-native-test-command-and-driver.md#L68).
   `pytest-xdist` plugin distributes tests across worker processes. [Vitest]
   runs files in parallel by default and supports opt-in concurrency within a
   file.
-  ([Zith](../impl-status.md#L198),
+  ([Zith](../impl-status.md#L225),
   [Rust](https://doc.rust-lang.org/book/ch11-02-running-tests.html),
   [Go](https://pkg.go.dev/testing),
   [pytest-xdist](https://pytest-xdist.readthedocs.io/en/stable/distribution.html),
@@ -117,7 +117,7 @@ These are staged choices for discussion, not a wholesale replacement design.
    family that records multiple failures before the test ends. Whichever
    semantics are chosen, make diagnostics consistent across native, VM, and
    interpreter; the current interpreter has a known gap in rich
-   `std/test` formatting ([baseline](../impl-status.md#L198)).
+   `std/test` formatting ([baseline](../impl-status.md#L225)).
 
 2. **Priority 1 — Improve crash isolation without recompiling every test.**
    Keep compilation per file, but consider selecting one test in the

@@ -2,6 +2,11 @@
 
 Status: signed
 
+Note: the execution IR v1 sources named in this plan (`src/ir/`, `src/interp/ir-vm.*`)
+were moved to `archive/execution-ir-v1/` (commit `a0064570`) and are not in the
+active tree. The decisions below are kept as history. The active runtime is VM v2
+(`docs/adr/0024-wasm-vm-v2-abi.md`).
+
 Signed by `docs/adr/0018-execution-ir-interpreter-contract.md`.
 
 Size: system, first slice is a single unit.

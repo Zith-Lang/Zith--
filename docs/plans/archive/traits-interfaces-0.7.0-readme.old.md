@@ -1,5 +1,9 @@
 # Zith 0.7.0 Implementation Steps
 
+> Archived full-Zith plan. This file describes the old Zith track (`interface`,
+> `requires`, `extends`), not `Zith--`. Preserved for history. Current `Zith--`
+> status is in `docs/impl-status.md`; see `docs/plans/archive/0.7.0-zith/README.md`.
+
 This directory contains the execution plan for Zith 0.7.0: **Comptime, Generics,
 Traits, and the Capability Base**. Each file is a self-contained guide for a
 separate agent session. A session should read this README and its own step file,

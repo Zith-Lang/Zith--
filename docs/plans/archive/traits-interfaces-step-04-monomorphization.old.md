@@ -1,5 +1,9 @@
 # Step 04 — Pre-HIR Generic Monomorphization
 
+> Archived full-Zith plan. This file describes the old Zith track (`interface`,
+> `requires`, `extends`), not `Zith--`. Preserved for history. Current `Zith--`
+> status is in `docs/impl-status.md`; see `docs/plans/archive/0.7.0-zith/README.md`.
+
 ## Goal
 
 After this step, `id<i32>(3)`, inferred `id(3)`, `Pair<T, U>`, and

@@ -54,7 +54,7 @@ evidence that direct imported generic bounds generally fail.
 - **Expected-result generic inference documentation:** `docs/impl-status.md:49`
   claims result-only inference from binding/return contexts and weak-literal
   precedence. The active spec and implementation guide sections at
-  `docs/Zith--.md:478-502` and `docs/Zith---implementation.md:624-635`
+  `docs/Zith--.md:488-512` and `docs/Zith---implementation.md:624-635`
   describe optional-coercion inference, not this separate behavior. Tests
   exercise result-only inference and weak-literal precedence in
   `tests/test-enum-union-generics.cpp:209-263`; the current implementation
@@ -93,7 +93,7 @@ release-candidate evidence.
 
 - Inferring trait bounds from generic method use is explicitly outside the
   current constraint contract; the active Zith-- examples use declared bounds
-  (`docs/Zith--.md:222-236`), and the archived constraints plan records
+  (`docs/Zith--.md:232-246`), and the archived constraints plan records
   inferred constraints as out of scope
   (`docs/plans/archive/traits-interfaces-step-05-constraints.old.md:28-36`).
   The current negative test only asserts compilation failure, an already
@@ -103,7 +103,7 @@ release-candidate evidence.
   `docs/research/generics-traits-beta-queries.md`).
 - Generic pointer (`*T`) and fixed-array (`[N]T`) trait owners are explicitly
   excluded except for the canonical `*char` owner
-  (`docs/Zith--.md:215-219`); they are not newly uncovered generic-owner
+  (`docs/Zith--.md:225-229`); they are not newly uncovered generic-owner
   defects.
 - `dyn Interface` exposes methods, not fields, and field access is documented
   to report `E3001` (`docs/impl-status.md:102`).
@@ -118,7 +118,7 @@ release-candidate evidence.
 
 - **Optional/slice blanket owners:** the spec names `?T` and `[]T` but gives
   concrete `?char` and `[]char` examples
-  (`docs/Zith--.md:180-219`). The parser derives inherited generic parameters
+  (`docs/Zith--.md:190-229`). The parser derives inherited generic parameters
   for named generic owners, not these composite owners
   (`src/frontend/frontend-decl.cpp:429-463`); sema lowers composite owners as
   concrete types (`src/sema/sema-decl.cpp:124-140`). Concrete optional/slice

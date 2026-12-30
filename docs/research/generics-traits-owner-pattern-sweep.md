@@ -42,7 +42,7 @@ exclusion. An owner-scope decision is needed to close the ambiguity.
 
 ## Evidence
 
-- `docs/Zith--.md:187-219` says an `implement` owner may be a primitive,
+- `docs/Zith--.md:197-229` says an `implement` owner may be a primitive,
   `?T`, `[]T`, or `*char`, but its examples are `implement ?char` and
   `implement []char`. It explicitly excludes generic pointer `*T` and
   fixed-array `[N]T`; it does not say whether optional/slice `T` is a blanket

@@ -1,5 +1,9 @@
 # Step 01 — Trait And Interface Bodies
 
+> Archived full-Zith plan. This file describes the old Zith track (`interface`,
+> `requires`, `extends`), not `Zith--`. Preserved for history. Current `Zith--`
+> status is in `docs/impl-status.md`; see `docs/plans/archive/0.7.0-zith/README.md`.
+
 ## Goal
 
 After this step, `trait` and `interface` declarations store their members in the

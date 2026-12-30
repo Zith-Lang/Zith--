@@ -30,7 +30,7 @@ Files likely modified:
 
 Forbidden actions:
 
-- Do not touch `stdlib/std/collections/hash_map_u64.zithm`.
+- Do not touch `stdlib/soon/collections/hash_map_u64.zithm`.
 - Do not create a separate imported-template instantiation path.
 - Do not add raw debug printing.
 - Do not revert unrelated user changes.

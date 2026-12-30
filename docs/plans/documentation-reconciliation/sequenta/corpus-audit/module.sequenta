@@ -1,0 +1,15 @@
+# module: corpus-audit
+
+1. inventory() -> classified_documentation_corpus
+
+2. reconcile_core() -> status_and_contract_ledger
+   depends_on: corpus-audit::inventory
+
+3. reconcile_supporting() -> supporting_document_dispositions
+   depends_on: corpus-audit::reconcile_core
+
+4. reconcile_conflicts() -> complete_open_decision_register
+   depends_on: corpus-audit::reconcile_supporting
+
+5. verify_coverage() -> verified_documentation_reconciliation
+   depends_on: corpus-audit::reconcile_conflicts

@@ -350,7 +350,7 @@ unrelated to existing generic unions.
 
 The status documents describe result-only generic inference and weak-literal precedence. Focused tests cover binding and return contexts, a generic method, and imported `Result` runtime behavior. The canonical spec and implementation notes describe optional-coercion inference, but omit this separate result-context inference behavior.
 
-Evidence: [impl-status.md](../impl-status.md#L49), [Zith--.md](../Zith--.md#L478), [Zith---implementation.md](../Zith---implementation.md#L625), [test-enum-union-generics.cpp](../../tests/test-enum-union-generics.cpp#L209), [test-codegen.cpp](../../tests/test-codegen.cpp#L1467).
+Evidence: [impl-status.md](../impl-status.md#L49), [Zith--.md](../Zith--.md#L488), [Zith---implementation.md](../Zith---implementation.md#L625), [test-enum-union-generics.cpp](../../tests/test-enum-union-generics.cpp#L209), [test-codegen.cpp](../../tests/test-codegen.cpp#L1467).
 
 **Candidate ticket:** Document expected-result generic inference.
 

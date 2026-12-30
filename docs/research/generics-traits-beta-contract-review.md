@@ -19,7 +19,7 @@ The spec's **Parâmetros e Self** trait-application passage says that a bound
 `T: Convert<i32>` selects that exact application. It does not show an imported
 trait or an alias-qualified bound. Its **Imports Platform-Specific** section
 documents path resolution for `import foo`, not the combination of module
-aliases and generic trait bounds (`docs/Zith--.md:222-237, 1408-1444`).
+aliases and generic trait bounds (`docs/Zith--.md:232-247, 1418-1454`).
 
 The status table separately marks `import path as name` and qualified access
 in types as working, and says generic `T: A + B` bounds are enforced. The
@@ -46,7 +46,7 @@ owners `*T` are outside this iteration. This is affirmative evidence for
 optional/slice owner patterns. However, the examples instantiate only
 `?char` and `[]char`; the passage does not define `T` as a pattern binder or
 show a blanket `implement ?T` / `implement []T` declaration
-(`docs/Zith--.md:183-220`).
+(`docs/Zith--.md:193-230`).
 
 The implementation guide says the parser accepts concrete optional and slice
 owners such as `?char` and `[]char`, and describes generic `implement` blocks

@@ -1,5 +1,9 @@
 # Step 05 — Generic Constraint Enforcement
 
+> Archived full-Zith plan. This file describes the old Zith track (`interface`,
+> `requires`, `extends`), not `Zith--`. Preserved for history. Current `Zith--`
+> status is in `docs/impl-status.md`; see `docs/plans/archive/0.7.0-zith/README.md`.
+
 ## Goal
 
 After this step, generic bounds like `T: Printable + Clone` are enforced at call

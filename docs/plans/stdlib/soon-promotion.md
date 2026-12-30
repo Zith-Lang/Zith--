@@ -68,7 +68,7 @@ module instance, and no forwarding file under `soon/`. When both `soon/X` and
 promotion never lets the legacy path shadow the stable module.
 
 This mirrors the platform-variant resolution in
-[Zith-- § Imports Platform-Specific](../Zith--.md#imports-platform-specific): the
+[Zith-- § Imports Platform-Specific](../../Zith--.md#imports-platform-specific): the
 resolver selects one file per import and the resolved path is what the artifact
 and the cache record.
 

@@ -31,16 +31,16 @@ candidates.
 
 - Generic trait applications and bounded calls are specified as distinct
   applications with static selection, substituted `Self` and trait arguments,
-  and compatible method bounds (`docs/Zith--.md:222-236`). The implementation
+  and compatible method bounds (`docs/Zith--.md:232-246`). The implementation
   guide describes the same substitution and concrete target selection
   (`docs/Zith---implementation.md:429-440`), and status marks conformance and
   `implement` dispatch as working (`docs/impl-status.md:104-105`).
 - Generic enum/union methods, trait implementations, and concrete
-  monomorphization are part of the contract (`docs/Zith--.md:330-376`) and
+  monomorphization are part of the contract (`docs/Zith--.md:340-386`) and
   have focused implementation tests (`tests/test-enum-union-generics.cpp:78-129`).
 - The pointer-field static-dispatch edge was checked because it is a separate
   generic route from pointer-owner support. The contract permits the canonical
-  `*char` implementation (`docs/Zith--.md:216-220`). Its runtime regression
+  `*char` implementation (`docs/Zith--.md:226-230`). Its runtime regression
   instantiates `KeyHolder<T>` with `*char`, compiles and links, and checks the
   concrete implementation's result (`tests/test-codegen.cpp:1949-1972`).
   This is passing coverage, not a new candidate.
@@ -86,4 +86,4 @@ global gates remain outside this focused audit.
 The report does not change the contract or assign implementation work. The
 canonical specification keeps Zith-- separate from Zith and states that
 accepted design without implementation order does not itself change the
-contract (`docs/Zith--.md:1476-1480`, `1545-1563`).
+contract (`docs/Zith--.md:1486-1490`, `1555-1573`).

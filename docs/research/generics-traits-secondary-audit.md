@@ -49,7 +49,7 @@ application with a caller generic bound.
 
 This combination is within the stated beta surface: the spec says a concrete
 `Convert<A>` is distinct and `T: Convert<i32>` selects it
-(`docs/Zith--.md:222-227`); the implementation guide says sema preserves
+(`docs/Zith--.md:232-237`); the implementation guide says sema preserves
 `Trait<A>` through generic calls (`docs/Zith---implementation.md:429-438`).
 Status marks qualified imported type access and generic bounds **Working**
 (`docs/impl-status.md:46,73`), and generic trait conformance plus
@@ -87,7 +87,7 @@ cases; imported generic trait-bound behavior is summarized above.
 - `dyn Trait` and `dyn Interface` expose methods only. Interface fields remain
   usable on concrete values and through generic interface bounds, while
   `dyn` field access is intentionally rejected with `E3001`
-  (`docs/Zith--.md:283-287`, `docs/impl-status.md:102`,
+  (`docs/Zith--.md:293-297`, `docs/impl-status.md:102`,
   `docs/Zith---implementation.md:335-343`; negative coverage:
   `test_dyn_interface_field_access_is_rejected` in
   `tests/test-codegen.cpp:2352-2367`). Positive runtime coverage exists for
@@ -96,7 +96,7 @@ cases; imported generic trait-bound behavior is summarized above.
   `test_dyn_interface_method_dispatch_runtime` in `tests/test-codegen.cpp:2064-2134`).
 - Generic pointer (`*T`) and fixed-array (`[N]T`) owners are outside this
   iteration except for the canonical `*char` owner
-  (`docs/Zith--.md:213-219`). Do not file these exclusions as defects without
+  (`docs/Zith--.md:223-229`). Do not file these exclusions as defects without
   changing the approved language surface.
 
 ## Issue Drafts

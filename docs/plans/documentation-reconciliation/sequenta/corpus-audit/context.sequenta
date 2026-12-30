@@ -1,0 +1,77 @@
+[1]
+task: corpus-audit::inventory
+status: done
+desc: Establish and publish the complete repository documentation inventory and authority map.
+impl:
+  - Inventory all discoverable Markdown files under the checkout while excluding generated build trees.
+  - Inventory non-Markdown reference artifacts under docs, including the LSP API schema, and distinguish docs from fixtures and assets.
+  - Classify root files, docs, memory, scripts, tests, examples, benchmarks, and archives by authority, language scope, purpose, and historical status.
+  - Create docs/research/documentation-reconciliation-audit.md with revision, worktree caveat, boundaries, and the per-file coverage ledger.
+  - Do not label uninspected material as reviewed.
+tests:
+  | id | dado | quando | então |
+  | INV-1 | rg --files Markdown and docs reference-artifact inventories | classify the corpus | every documentation file has a ledger disposition or explicit pending state |
+  | INV-2 | authority hierarchy in AGENTS.md and domain docs | inspect the audit map | language contract and implementation status have distinct owners |
+  | INV-3 | archives and drafts | inspect classifications | historical and proposed material is not treated as current contract |
+
+[2]
+task: corpus-audit::reconcile_core
+status: partial
+desc: Reconcile every implementation-status claim against the canonical Zith-- contract, implementation notes, and governing decisions.
+impl:
+  - Compare every row in docs/impl-status.md with docs/Zith--.md and docs/Zith---implementation.md.
+  - Check relevant accepted Zith-- ADRs and implemented feature specs.
+  - Record exact document anchors and cited test/source evidence for each status row.
+  - Classify missing runtime evidence as unverified, never as a confirmed implementation defect.
+  - Correct only contradictions resolved by an explicit authority and record all dispositions in the audit report.
+tests:
+  | id | dado | quando | então |
+  | CORE-1 | every implementation-status feature row | inspect the ledger | each row has spec, implementation-note, decision, and evidence references or explicit gaps |
+  | CORE-2 | accepted, proposed, superseded, and full-Zith decisions | compare normative claims | scope and decision status are not conflated |
+  | CORE-3 | contradictory language claims without later decision | classify findings | every unresolved normative question is open in the register |
+
+[3]
+task: corpus-audit::reconcile_supporting
+status: planned
+desc: Reconcile all supporting specifications, ADRs, chapters, plans, research, deltas, and memory notes with the authority map.
+impl:
+  - Inspect every inventoried file outside the core spec, status, and implementation guide, including root governance, scripts, tests, examples, benchmarks, and repository archives.
+  - Record current owner document, language scope, status, and disposition for each file.
+  - Keep history intact and correct only unambiguous stale statements in active documents.
+  - Remove duplicated status assertions only when the owning status source is linked.
+  - Do not edit pre-existing unstaged changes without first proving the change belongs to this audit.
+tests:
+  | id | dado | quando | então |
+  | SUP-1 | every supporting inventory entry | compare it to its authority | each file has a disposition and source reference |
+  | SUP-2 | archived and proposal documents | inspect active indexes | they are visibly non-normative and not presented as current behavior |
+  | SUP-3 | memory notes | compare to docs owners | unique implementation facts remain and duplicated contracts point to docs |
+
+[4]
+task: corpus-audit::reconcile_conflicts
+status: planned
+desc: Make the local conflict register complete and non-duplicated against all audit findings and issue dossiers.
+impl:
+  - Compare each unresolved normative finding with docs/research/local-issues/open-contract-conflicts.md.
+  - Compare register entries with every local issue dossier and README category.
+  - Keep evidence-only tasks and unpublished completed tests separate from owner decisions.
+  - Preserve unresolved decisions without choosing a contract or prescribing implementation.
+tests:
+  | id | dado | quando | então |
+  | CON-1 | unresolved normative findings | inspect the register | every decision appears exactly once with evidence, boundary, and dossier |
+  | CON-2 | evidence-only or resolved dossier | inspect register categories | it is not presented as an open contract conflict |
+  | CON-3 | accepted decision supersedes prior issue | inspect historical links | prior evidence remains while open status is removed |
+
+[5]
+task: corpus-audit::verify_coverage
+status: planned
+desc: Verify complete inventory coverage, consistency links, focused documentation gates, and preserved unrelated changes.
+impl:
+  - Re-run the same Markdown inventory and reconcile it against the audit ledger.
+  - Run docs consistency, delta consistency, concept consistency, and the focused CTest documentation selection through agent-run.
+  - Inspect git diff --check and git status without altering pre-existing user changes.
+  - Mark this task done only when every inventoried file has a disposition and every unresolved normative issue is indexed.
+tests:
+  | id | dado | quando | então |
+  | VER-1 | current rg --files inventory | compare to audit ledger | no in-scope file is missing or falsely marked reviewed |
+  | VER-2 | documentation validators | run focused checks | each applicable checker exits 0 |
+  | VER-3 | pre-existing unstaged docs and stdlib changes | inspect status and diff | they remain untouched and outside audit commits unless explicitly reconciled |

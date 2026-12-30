@@ -11,7 +11,7 @@ draw-to-conform cycle.
 This plan fixes the string contract: ownership, byte and bounds behavior, and
 the signature of every public symbol. It lists one testable promise id per
 public symbol and the test home under `tests/soon/`. The promises are signed by
-[`ADR-0068`](../adr/0068-soon-string-contract.md) and conformed: the
+[`ADR-0068`](../../adr/0068-soon-string-contract.md) and conformed: the
 `tests/soon/string/` corpus passes 18/18 on native and on VM v2, and the
 `test-soon-modules` harness passes 31/31. Promotion to `std/` is not part of
 this step; the gate stays in [soon promotion](soon-promotion.md) and is
@@ -135,7 +135,7 @@ implement stringIterator {
 ## Promises
 
 These promise ids are the testable contract for the first set. They are signed
-by [`ADR-0068`](../adr/0068-soon-string-contract.md) and conformed by the
+by [`ADR-0068`](../../adr/0068-soon-string-contract.md) and conformed by the
 `tests/soon/string/` corpus.
 
 ### ABI-STRING-01
@@ -332,7 +332,7 @@ tests pass on native and on VM v2, and the harness passes 31/31.
 ## Pendências
 
 - None for the contract: the promises are signed by
-  [`ADR-0068`](../adr/0068-soon-string-contract.md) and conformed (18/18 on
+  [`ADR-0068`](../../adr/0068-soon-string-contract.md) and conformed (18/18 on
   native and VM v2; harness 31/31). The module stays under `soon/` and is not
   promoted; promotion still needs the [soon promotion](soon-promotion.md) gate.
 - `tests/soon/README.md` documents an open, pre-existing compiler defect
