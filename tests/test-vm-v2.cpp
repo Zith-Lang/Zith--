@@ -2468,8 +2468,26 @@ void test_vm_v2_char_slice_indexing() {
                 "    let text: []char = \"zith\";\n"
                 "    return (raw text[3]) as i32;\n"
                 "}\n",
-                104, "char slice source lowers through the modern pipeline",
+               104, "char slice source lowers through the modern pipeline",
                 "v2 VM indexes char slices by byte", "v2 VM reads the last string byte");
+}
+
+void test_vm_v2_borrowed_char_for_binding() {
+    // A `for (c in s)` element binding over a char slice/array is a borrowed
+    // scalar lowered as `Deref(Ref(element))`. The deref read the element with
+    // an 8-byte load, so a one-byte `char` compared wrong (only the final
+    // element, whose trailing bytes were zero, matched). The deref must use the
+    // element width, so every matching element counts.
+    runVmSource("borrowed-char-for-binding",
+                "fn main(): i32 {\n"
+                "    let text: []char = \"aba\";\n"
+                "    var hits: i32 = 0;\n"
+                "    for (c in text) { if (c == 'a') { hits = hits + 1; } }\n"
+                "    return hits;\n"
+                "}\n",
+                2, "borrowed char for-binding source lowers through the modern pipeline",
+                "v2 VM reads a borrowed char binding at its element width",
+                "v2 VM counts both matching chars in the slice");
 }
 
 void test_vm_v2_aggregate_array_slice() {
@@ -3325,6 +3343,7 @@ void test_vm_v2() {
     test_vm_v2_optional_equality_compares_payload_and_tag();
     test_vm_v2_array_index_assignment();
     test_vm_v2_char_slice_indexing();
+    test_vm_v2_borrowed_char_for_binding();
     test_vm_v2_aggregate_array_slice();
     test_vm_v2_scalar_deref_assignment();
     test_vm_v2_scalar_address_aliasing();

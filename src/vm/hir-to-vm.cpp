@@ -2546,7 +2546,14 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                     if (state.types.kindOf(un.type) == types::TypeKind::Slice)
                         return loadSlicePair(state, pointer);
                     const auto dst = newReg(state, un.type);
-                    emit(state, Instr::simple(Op::LoadI64, dst, pointer, 0));
+                    // A borrowed scalar binding lowers as `Deref(Ref(value))`.
+                    // `char` storage is one byte, so an 8-byte load would read
+                    // past the element and never match the value (a borrowed
+                    // `for (c in "abc")` binding compared wrong). Match the
+                    // element width the same way the index path does.
+                    const auto load_op =
+                        scalarElementSize(state.types, un.type) == 1U ? Op::LoadI8 : Op::LoadI64;
+                    emit(state, Instr::simple(load_op, dst, pointer, 0));
                     return dst;
                 }
                 const auto operand = lowerOperand(state, un.operand);

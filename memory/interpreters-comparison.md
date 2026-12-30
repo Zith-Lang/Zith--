@@ -1082,3 +1082,19 @@ patched.
 - `for (i in lo..hi)` is closed-closed per `docs/Zith--.md` (`0..4` iterates
   0..=4), so reading `arr[4]` from `for (i in 0..4)` is the specified behavior,
   not an off-by-one.
+
+### AZ. VM read a borrowed `char` for-binding with an 8-byte load
+
+`for (c in s) { if (c == 'a') { hits = hits + 1; } }` over a `[]char`/`[N]char`
+counted one fewer match in the VM than native (e.g. `"aba"` -> native 2, VM 1;
+`"aaa"` -> native 3, VM 1). A `for (c in s)` element binding is a borrowed
+scalar lowered as `Deref(Ref(element))`. The VM's `HirUnaryOp::Deref` handler
+(`src/vm/hir-to-vm.cpp`) always emitted `Op::LoadI64`, so it read 8 bytes from
+a 1-byte `char` element. Only the final element (whose trailing bytes happen to
+be zero) ever matched, so the count was `s.length - 1` for a run of matches.
+Direct indexing (`raw s[i]`) was unaffected because that path already selects
+`LoadI8` for a `char`.
+
+Fix: the deref now picks `LoadI8` when `scalarElementSize` of the pointee is 1,
+matching the index path. Regression: `test_vm_v2_borrowed_char_for_binding` in
+`tests/test-vm-v2.cpp`.
