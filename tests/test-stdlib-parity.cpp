@@ -759,6 +759,35 @@ constexpr ParityCase kCases[] = {
      "    return 0;\n"
      "}\n",
      nullptr},
+    // Forwarding an array into a variadic slice with `...` (`sum(...values)`)
+    // records the source array type in the call's `argument_types` for the
+    // slice parameter. The v2 lowering's variadic-plan guard consulted only
+    // that array type and rejected a valid plan ("invalid variadic slice plan
+    // in v2 lowering") while native ran it. The guard now accepts a slice on
+    // either the callee parameter or the argument, and the width loop uses the
+    // callee parameter, so both backends agree.
+    {"variadic_slice_array_spread",
+     "extern fn printf(fmt: *char, ...): i32\n"
+     "fn tally(rest: [...]i32): i32 {\n"
+     "    var t: i32 = 0;\n"
+     "    for (x in rest) { t = t + x; }\n"
+     "    return t;\n"
+     "}\n"
+     "fn tagged(base: i32, rest: [...]i32): i32 {\n"
+     "    var t: i32 = base;\n"
+     "    for (x in rest) { t = t + x; }\n"
+     "    return t;\n"
+     "}\n"
+     "fn main(): i32 {\n"
+     "    var values: [4]i32 = [1, 2, 3, 6];\n"
+     "    var s: []i32 = raw values[0..4];\n"
+     "    _ = printf(\"a=%d\\n\", tally(...values));\n"
+     "    _ = printf(\"b=%d\\n\", tally(1, 2, 3, 6));\n"
+     "    _ = printf(\"c=%d\\n\", tally(...s));\n"
+     "    _ = printf(\"d=%d\\n\", tagged(100, ...values));\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
 };
 
 std::string readFile(const fs::path &path) {

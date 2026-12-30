@@ -1224,11 +1224,23 @@ auto lowerCall(LowerState &state, const hir::HirCall &call, bool tailTransfer = 
                 ? state.functionIndices[call.resolved_fn]
                 : kUnassignedReg;
         if (functionIndex != kUnassignedReg) {
+                // The variadic slice parameter is a slice in the callee's
+                // signature, but `argument_types` records the *source* type of
+                // the argument: forwarding an array (`sum(...values)` where
+                // `values: [N]T`) leaves an array type there, so checking only
+                // `argument_types` rejected a valid plan. Accept a slice either
+                // way and let the width loop below use the callee parameter.
+                const bool variadicParamIsSlice =
+                    call.isVariadicSlice && call.variadicSliceParam < hirFn.params.size() &&
+                    state.types.kindOf(hirFn.params[call.variadicSliceParam]) ==
+                        types::TypeKind::Slice;
+                const bool variadicArgIsSlice =
+                    call.isVariadicSlice && call.variadicSliceParam < call.argument_types.size() &&
+                    state.types.kindOf(call.argument_types[call.variadicSliceParam]) ==
+                        types::TypeKind::Slice;
                 if (call.isVariadicSlice &&
                     (call.variadicSliceParam >= call.args.size() ||
-                     call.variadicSliceParam >= call.argument_types.size() ||
-                     state.types.kindOf(call.argument_types[call.variadicSliceParam]) !=
-                         types::TypeKind::Slice)) {
+                     !(variadicParamIsSlice || variadicArgIsSlice))) {
                     state.result->ok      = false;
                     state.result->message = "invalid variadic slice plan in v2 lowering";
                     return kUnassignedReg;
