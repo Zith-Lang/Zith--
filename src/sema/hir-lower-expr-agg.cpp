@@ -426,12 +426,28 @@ hir::HirExprId HirLowerModern::lowerArrayLiteral(const frontend::Expression &exp
             } else if (element_kind == sema::modern::TypeKind::Opaque) {
                 value = lowerCoerceToOpaque(element_sema, operand, value);
             } else if (element_kind == sema::modern::TypeKind::Optional) {
-                const auto erased =
-                    lowerCoerceToOptionalErased(target_array != nullptr ? target_array->elem
-                                                                        : type,
-                                                element_sema, operand, value);
-                if (erased != hir::kInvalidHirExpr)
-                    value = erased;
+                // A bare element value must be wrapped in `Some`, exactly as a
+                // `?T` struct field is. The erased helper only handles a
+                // `dyn`/`opaque` payload; every other payload (including a
+                // plain `?i32`) needs the plain wrap. Without this an array
+                // literal of `?i32` stored a `[N x i32]` value into the
+                // `[N x { i32, i1 }]` slot, so the presence tag read as the
+                // next element's bits and `must` saw a garbage tag
+                // (`[3]?i32 = [10,20,30]; must (raw arr[0])` trapped R10003).
+                const auto source_sema =
+                    sema_.typeTable().stripQualifiers(semaTypeOfExpr(operand));
+                const bool source_is_optional =
+                    source_sema != sema::modern::kInvalidTypeId &&
+                    sema_.typeTable().kindOf(source_sema) == sema::modern::TypeKind::Optional;
+                if (!source_is_optional) {
+                    const auto element_hir =
+                        target_array != nullptr ? target_array->elem : type;
+                    const auto erased = lowerCoerceToOptionalErased(element_hir, element_sema,
+                                                                    operand, value);
+                    value = erased != hir::kInvalidHirExpr
+                                ? erased
+                                : lowerCoerceToOptional(element_hir, value);
+                }
             }
         }
         lit.elements.push(value);

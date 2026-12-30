@@ -1165,3 +1165,21 @@ Fix: `lowerArrayLiteral` now recovers the array's sema element kind and routes a
 `lowerCoerceToOpaque` or `lowerCoerceToOptionalErased`, exactly as the
 struct-literal path does. Regression: `test_array_of_dyn_elements_runtime` in
 `tests/test-codegen.cpp` (fails before the fix on IR verification).
+
+### BD. An array literal of plain `?T` elements stored a `[N x T]` into the tagged slot
+
+`var arr: [3]?i32 = [10, 20, 30]; must (raw arr[0])` trapped `R10003`
+("unwrapped null/None"), and `arr[2]` returned a garbage magnitude. The BC fix
+routed an optional *element* through `lowerCoerceToOptionalErased`, but that
+helper only erases a `dyn`/`opaque` payload: for a plain `?i32` it returns
+`kInvalidHirExpr` and the element was pushed unwrapped. Codegen then stored a
+`[3 x i32]` literal into the `[3 x { i32, i1 }]` slot (the `store` coerced the
+aggregate), so the presence tag of element 0 read element 1's low bits (`20` ->
+nonzero, but element 1's tag read element 2's bits, and element 2's tag read
+past the array), giving a false `must` and garbage payloads.
+
+Fix: `lowerArrayLiteral` now wraps a non-erased optional element with the plain
+`lowerCoerceToOptional` (`Some`), mirroring the struct-literal field path, and
+skips the wrap when the element is already optional. Regression:
+`test_array_of_optional_elements_runtime` in `tests/test-codegen.cpp` (fails
+before the fix with an R10003 trap).

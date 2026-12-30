@@ -401,6 +401,30 @@ static void test_array_of_dyn_elements_runtime() {
     CHECK_EQ(r.exitCode, 24, "each dyn element dispatches to the concrete method");
 }
 
+static void test_array_of_optional_elements_runtime() {
+    // An array literal whose element type is a non-erased `?T` must wrap each
+    // bare element in `Some`, exactly as a `?T` struct field is. The erased
+    // helper only covers a `dyn`/`opaque` payload; every other payload needs
+    // the plain wrap. Without it `[3]?i32 = [10, 20, 30]` stored a
+    // `[3 x i32]` value into the `[3 x { i32, i1 }]` slot, so the presence tag
+    // read the next element's bits and `must (raw arr[0])` trapped R10003.
+    ModernFileCodegenTest t;
+    t.write("main.zithm",
+            "fn main(): i32 {\n"
+            "    var arr: [3]?i32 = [10, 20, 30];\n"
+            "    var s: i32 = 0;\n"
+            "    for (var i = 0), (i < 3), (i = i + 1) {\n"
+            "        s = s + must (raw arr[i]);\n"
+            "    }\n"
+            "    return s;\n"
+            "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "array of optional elements uses the modern codegen pipeline");
+    CHECK(r.ok, "an array literal of optional elements compiles, links and runs");
+    CHECK_EQ(r.exitCode, 60, "each optional element round-trips its payload");
+}
+
 static void test_optional_pointer_narrowing_runtime() {
     ModernFileCodegenTest t;
     t.write("main.zithm", "struct S { value: i32 }\n"
@@ -6631,6 +6655,8 @@ static void test_codegen() {
     test_pointer_index();
     printf("Running test_array_of_dyn_elements_runtime\n");
     test_array_of_dyn_elements_runtime();
+    printf("Running test_array_of_optional_elements_runtime\n");
+    test_array_of_optional_elements_runtime();
     printf("Running test_optional_pointer_narrowing_runtime\n");
     test_optional_pointer_narrowing_runtime();
     printf("Running test_array_variable_indexing\n");
