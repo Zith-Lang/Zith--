@@ -825,6 +825,29 @@ optional, null optional, niche optional pointer) and the
 `when_null_pattern_on_optional` parity case in `tests/test-stdlib-parity.cpp`
 (both fail before the fix, pass after).
 
+### AR. Array-to-slice coercion at a call argument passed a zero-length slice in the VM
+
+An implicit array-to-slice coercion at a call argument (`sum(arr)` where
+`fn sum(a: []i32)`) passed a valid `{ptr, len}` pair in HIR (the sema lowering
+builds a `HirMakeSlice`), but the VM copied only the pointer half into the
+callee's argument window, so the length register read back as 0. Native printed
+the correct sum/length, the VM printed `0`. The register width of an argument
+was decided in `lowerCall` from `call.argument_types[i]`, which holds the
+*source* argument type; for a coerced argument that is the array type, so the
+width was 1 instead of 2. The callee's prologue (`prepareFunctionRegisters`)
+correctly reserves two registers per `[]T` parameter, so the caller
+under-supplied the length word.
+
+The fix derives the width from the callee's declared parameter type
+(`hirFn.params[i]`) in addition to the existing variadic-slice and
+`argument_types` checks. The receiver, when present, is `args[0]`/`params[0]`
+on both sides, so indices stay aligned. Passing an explicit slice or iterating
+a local array was never affected.
+
+Fix: `src/vm/hir-to-vm.cpp` `lowerCall`. Regression: the
+`array_to_slice_call_argument` parity case in `tests/test-stdlib-parity.cpp`
+(fails before the fix, passes after).
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on
