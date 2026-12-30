@@ -186,6 +186,13 @@ PerModuleSema::selectOverload(const frontend::Expression &call,
             const TypeId arg_type    = arg.type;
             const size_t param_index = index + implicit_args;
             const TypeId param_type  = candidate.fn->params[param_index];
+            // A generic template's placeholder parameter cannot be tested for a
+            // concrete fit: it stands for any type, so it matches. The concrete
+            // type is resolved when the chosen template is instantiated.
+            if (candidate.genericTemplate && typeHasGenericParam(param_type)) {
+                exact = false;
+                continue;
+            }
             // Probe without mutating the recorded type: a rejected candidate must
             // not leave a literal retyped for a signature that was not chosen.
             std::vector<std::pair<frontend::ExprId, types::OwnershipKind>> seen_roots;
@@ -278,6 +285,11 @@ TypeId PerModuleSema::inferCall(frontend::ExprId id, TypeId expected_result) {
     const auto &expr = snapshot.expressions()[id.value - 1U];
     if (expr.operands.empty())
         return error_type;
+    // Set when an overload set resolved to a generic template: the concrete
+    // instance is produced by the generic path further down.
+    frontend::DeclId preselected_generic_decl{};
+    session::ModuleKey preselected_generic_module;
+    bool direct_override = false;
 
     const auto report_call_boundary = [&](const frontend::Declaration *declaration,
                                           bool is_c_header_function) {
@@ -382,12 +394,35 @@ TypeId PerModuleSema::inferCall(frontend::ExprId id, TypeId expected_result) {
                 candidate.span    = binding->span;
                 candidate.module = binding->target.module.empty() ? module : binding->target.module;
                 candidate.decl   = binding->declaration;
-                if (candidate.fn != nullptr && !typeContainsGeneric(candidate.fn))
+                // A generic template keeps `GenericParam`s in its lowered
+                // signature; those parameters never coerce an argument, so the
+                // template cannot be the overload `selectOverload` picks. It
+                // must still take part in arity selection though: two generic
+                // overloads that differ only in parameter count share one name,
+                // and dropping them here makes the call fall through to the
+                // single-signature arity check and fail with `E2007`. The
+                // template is marked generic so its placeholder parameters are
+                // scored as matching; the chosen template is then instantiated
+                // by the generic path below.
+                candidate.genericTemplate =
+                    candidate.fn != nullptr && typeContainsGeneric(candidate.fn);
+                if (candidate.fn != nullptr)
                     candidates.push_back(candidate);
             }
             if (candidates.size() > 1U) {
                 bool reported = false;
                 if (const auto *chosen = selectOverload(expr, candidates, 0U, reported)) {
+                    // A chosen generic template is not callable as-is: its
+                    // signature still holds `GenericParam` placeholders. Record
+                    // the chosen declaration and fall through to the generic
+                    // instantiation path below, which resolves the concrete
+                    // arguments and binds the instance.
+                    if (chosen->genericTemplate) {
+                        preselected_generic_decl = chosen->binding->declaration;
+                        preselected_generic_module =
+                            chosen->binding->target.module.empty() ? module
+                                                                   : chosen->binding->target.module;
+                    } else {
                     const ExpandedCallArguments expanded =
                         expandCallArguments(expr.operands, expr.argIsSpread);
                     std::vector<std::pair<frontend::ExprId, types::OwnershipKind>> seen_roots;
@@ -445,6 +480,7 @@ TypeId PerModuleSema::inferCall(frontend::ExprId id, TypeId expected_result) {
                     report_call_boundary(declarationForResolved(*chosen->binding),
                                          chosen->binding->foreignFunction != nullptr);
                     return chosen->fn->result;
+                    }
                 }
                 if (reported)
                     return error_type;
@@ -470,7 +506,18 @@ TypeId PerModuleSema::inferCall(frontend::ExprId id, TypeId expected_result) {
         resolved_callee != nullptr && bindingIsVariadicSlice(*resolved_callee);
     TypeId callee_type =
         direct_function ? typeOfResolvedBinding(*resolved_callee) : inferExpr(expr.operands[0]);
-    if (direct_function)
+    // An overload set that resolved to a generic template records the chosen
+    // declaration above. Its signature (the matching arity) replaces the name's
+    // single binding for the arity check and the instantiation path below.
+    if (preselected_generic_decl) {
+        const TypeId chosen_type =
+            typeOfDeclInModule(preselected_generic_module, preselected_generic_decl);
+        if (chosen_type) {
+            callee_type  = chosen_type;
+            direct_override = true;
+        }
+    }
+    if (direct_function || direct_override)
         setExprType(callee.id, callee_type);
     const auto *fn = type_table.function(callee_type);
     if (!fn) {
@@ -537,7 +584,7 @@ TypeId PerModuleSema::inferCall(frontend::ExprId id, TypeId expected_result) {
         }
     }
 
-    if (!expr.genericArgs.empty() || typeContainsGeneric(fn)) {
+    if (!expr.genericArgs.empty() || typeContainsGeneric(fn) || preselected_generic_decl) {
         if (instantiations == nullptr) {
             report(expr.span, "generic function calls require the instantiation pass",
                    diagnostics::err::GenericCannotInfer);
@@ -545,15 +592,20 @@ TypeId PerModuleSema::inferCall(frontend::ExprId id, TypeId expected_result) {
         }
 
         frontend::DeclId decl_id{};
-        if (resolved_callee != nullptr) {
+        if (preselected_generic_decl) {
+            decl_id = preselected_generic_decl;
+        } else if (resolved_callee != nullptr) {
             if (resolved_callee->declaration)
                 decl_id = resolved_callee->declaration;
             else if (resolved_callee->target.localSymbol)
                 decl_id = frontend::DeclId{resolved_callee->target.localSymbol.value};
         }
         session::ModuleKey target_module = module;
-        if (resolved_callee != nullptr && !resolved_callee->target.module.empty())
+        if (preselected_generic_decl) {
+            target_module = preselected_generic_module;
+        } else if (resolved_callee != nullptr && !resolved_callee->target.module.empty()) {
             target_module = resolved_callee->target.module;
+        }
         const PerModuleSema *decl_sema =
             owner != nullptr ? owner->findModuleSema(target_module) : nullptr;
         if (decl_sema == nullptr)
@@ -975,6 +1027,67 @@ TypeId PerModuleSema::checkVariadicTailArgs(frontend::TextSpan span,
     }
     return type_table.internSlice(element);
 }
+bool PerModuleSema::typeHasGenericParam(TypeId type) const noexcept {
+    const auto contains = [&](auto &&self, TypeId current, unsigned depth = 0U) -> bool {
+        if (!current || depth >= 16U)
+            return false;
+        current = type_table.stripQualifiers(current);
+        if (type_table.kindOf(current) == TypeKind::GenericParam)
+            return true;
+        if (const auto *alias = type_table.alias(current))
+            return self(self, alias->target, depth + 1U);
+        if (const auto *nominal = type_table.nominal(current))
+            return self(self, nominal->target, depth + 1U);
+        if (const auto *opt = type_table.optional(current))
+            return self(self, opt->inner, depth + 1U);
+        if (const auto *ptr = type_table.pointer(current))
+            return self(self, ptr->pointee, depth + 1U);
+        if (const auto *slice = type_table.slice(current))
+            return self(self, slice->element, depth + 1U);
+        if (const auto *array = type_table.array(current))
+            return self(self, array->element, depth + 1U);
+        if (const auto *nested = type_table.function(current)) {
+            for (const auto param : nested->params)
+                if (self(self, param, depth + 1U))
+                    return true;
+            return self(self, nested->result, depth + 1U);
+        }
+        if (const auto *failable = type_table.failable(current))
+            return self(self, failable->inner, depth + 1U);
+        if (const auto *dyn = type_table.dyn_type(current))
+            return self(self, dyn->target, depth + 1U);
+        if (const auto *st = type_table.struct_type(current)) {
+            for (const auto field : st->fields)
+                if (self(self, field, depth + 1U))
+                    return true;
+            for (const auto arg : st->args)
+                if (self(self, arg, depth + 1U))
+                    return true;
+            return false;
+        }
+        if (const auto *ut = type_table.union_type(current)) {
+            for (const auto member : ut->members)
+                if (self(self, member, depth + 1U))
+                    return true;
+            return false;
+        }
+        if (const auto *sum = type_table.sum(current)) {
+            for (const auto member : sum->members)
+                if (self(self, member, depth + 1U))
+                    return true;
+            return false;
+        }
+        if (const auto *pack = type_table.pack(current)) {
+            for (const auto member : pack->members)
+                if (self(self, member, depth + 1U))
+                    return true;
+            return false;
+        }
+        return false;
+    };
+    return contains(contains, type);
+}
+
 bool PerModuleSema::typeContainsGeneric(const FunctionType *fn) const noexcept {
     const auto contains = [&](auto &&self, TypeId type, unsigned depth = 0U) -> bool {
         if (!type || depth >= 16U)

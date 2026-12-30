@@ -765,11 +765,12 @@ TypeId TypeTable::findOrCreateNamed(std::string_view name, TypeKind kind) {
 }
 
 void TypeTable::registerNamed(std::string_view name, TypeId id) {
-    const auto *existing = named_registry_.get(name);
-    if (existing != nullptr && *existing != id) {
-        if (const auto *entry = findEntry(*existing); entry != nullptr)
-            setDefiningModule(id, entry->defining_module);
-    }
+    // The registry is keyed by bare name, so a second module that declares a
+    // homonym overwrites the first. Do NOT copy the previous entry's defining
+    // module onto the new id: that would stamp the *first* module onto the
+    // *second* type and make two distinct declarations share one identity
+    // (ADR-0066 D6). Each id owns the module recorded by its own
+    // `setDefiningModule` call at registration time.
     named_registry_.insert(persistString(name), id);
 }
 

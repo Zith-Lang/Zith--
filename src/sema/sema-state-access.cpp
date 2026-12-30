@@ -46,10 +46,18 @@ TypeId PerModuleSema::typeOfResolvedName(frontend::ExprId id) {
     }
     if (resolved->declaration) {
         if (!resolved->target.module.empty() && resolved->target.module != module) {
+            // Prefer the type the *defining* module registered for its own
+            // declaration. A bare-name `lookupNamed` is global: two modules that
+            // both export `S` share one registry entry, so returning it here
+            // substitutes one module's type for the other's and collapses their
+            // canonical identity (ADR-0066 D6). The per-module decl type keeps
+            // the two distinct, which is what `canonicalTypeId` already hashes.
             const TypeId resolved_target = typeOfDeclInModule(
                 resolved->target.module,
                 resolved->declaration ? resolved->declaration
                                       : frontend::DeclId{resolved->target.localSymbol.value});
+            if (resolved_target)
+                return resolved_target;
             if (resolved->declKind == frontend::DeclKind::Struct ||
                 resolved->declKind == frontend::DeclKind::Enum ||
                 resolved->declKind == frontend::DeclKind::Union ||
@@ -72,6 +80,16 @@ TypeId PerModuleSema::typeOfResolvedName(frontend::ExprId id) {
     if (!resolved->target.module.empty() && resolved->target.localSymbol) {
         const TypeId resolved_target = typeOfDeclInModule(
             resolved->target.module, frontend::DeclId{resolved->target.localSymbol.value});
+        // Prefer the defining module's own decl type for a named type. A
+        // bare-name `lookupNamed` is global, so returning it for `liba.S` would
+        // hand back whichever homonym registered last (`libb.S`), collapsing the
+        // two identities (ADR-0066 D6).
+        if (resolved_target &&
+            (resolved->declKind == frontend::DeclKind::Struct ||
+             resolved->declKind == frontend::DeclKind::Enum ||
+             resolved->declKind == frontend::DeclKind::Union ||
+             resolved->declKind == frontend::DeclKind::TypeAlias))
+            return resolved_target;
         if (resolved->declKind == frontend::DeclKind::Struct ||
             resolved->declKind == frontend::DeclKind::Enum ||
             resolved->declKind == frontend::DeclKind::Union ||

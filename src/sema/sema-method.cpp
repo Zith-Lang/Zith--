@@ -72,13 +72,17 @@ PerModuleSema::findMethodsForOwner(std::string_view owner_name,
                 ResolvedMethod{alias.target.module, &decl, decl.traitName, is_trait_method});
         }
     }
-    // Deduplicate by declaration id: a method can be both an imported type's
-    // member and a trait-default/requirement declaration.
+    // Deduplicate by (module, declaration id): a method can be both an
+    // imported type's member and a trait-default/requirement declaration.
+    // Declaration ids are module-local, so two modules that both declare `S.go`
+    // share the same id and must not collapse into one entry here.
     std::vector<ResolvedMethod> dedup;
     for (const auto &method : methods) {
-        const bool seen = std::any_of(dedup.begin(), dedup.end(), [&](const ResolvedMethod &other) {
-            return other.decl != nullptr && other.decl->id == method.decl->id;
-        });
+        const bool seen =
+            std::any_of(dedup.begin(), dedup.end(), [&](const ResolvedMethod &other) {
+                return other.decl != nullptr && method.decl != nullptr &&
+                       other.decl->id == method.decl->id && other.module == method.module;
+            });
         if (!seen)
             dedup.push_back(method);
     }
@@ -922,6 +926,14 @@ TypeId PerModuleSema::resolveStructMethodCall(const frontend::Expression &call,
         std::any_of(resolved_methods.begin(), resolved_methods.end(), [](const ResolvedMethod &m) {
             return !m.isTraitMethod && m.decl != nullptr && m.decl->traitName.empty();
         });
+    // The receiver's own module owns its inherent and impl methods. Two modules
+    // that both declare `S` and `implement S as Conv` produce same-named methods
+    // whose declaration ids collide (ids are module-local), so without this a
+    // call through one module's `S` can select the other module's impl. Methods
+    // declared directly on the owner (inherent methods, `traitName` empty) stay
+    // visible regardless, so a local extension of an imported type keeps working;
+    // only `implement S as Trait` methods are scoped to the receiver's module.
+    const std::string_view receiver_module = type_table.definingModule(pointee);
     for (const auto &method : resolved_methods) {
         const bool is_trait_decl = method.isTraitMethod;
         if (is_trait_decl) {
@@ -938,6 +950,9 @@ TypeId PerModuleSema::resolveStructMethodCall(const frontend::Expression &call,
         // trait calls still reach impl methods because they supply no
         // owner-local candidate and keep the impl method in `resolved_methods`.
         if (has_owner_local_method && !method.traitName.empty())
+            continue;
+        if (!method.traitName.empty() && !receiver_module.empty() &&
+            method.module != receiver_module)
             continue;
         method_decls.push_back(method.decl);
         method_modules.push_back(method.module);

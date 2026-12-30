@@ -363,6 +363,12 @@ private:
 
     /// True when the callee's signature mentions a generic parameter.
     [[nodiscard]] bool typeContainsGeneric(const FunctionType *fn) const noexcept;
+    /// True when a single type mentions a `GenericParam` anywhere (through
+    /// aliases, pointers, containers, or a nested function). Used while probing
+    /// overload candidates: a parameter that is still a generic placeholder
+    /// cannot be tested for a concrete fit, so it is scored as matching and the
+    /// concrete type is resolved by instantiation afterwards.
+    [[nodiscard]] bool typeHasGenericParam(TypeId type) const noexcept;
 
     /// Function kind of the declaration currently being lowered/inferred.
     frontend::FunctionKind currentFunctionKind_ = frontend::FunctionKind::Standard;
@@ -900,6 +906,10 @@ private:
         TypeId type                          = kInvalidTypeId;
         const FunctionType *fn               = nullptr;
         bool variadicSlice                   = false;
+        /// True when the signature still carries `GenericParam` placeholders
+        /// (a generic template). Placeholder parameters are scored as matching
+        /// during overload selection; the concrete type is resolved later.
+        bool genericTemplate                 = false;
         VariadicCallPlan variadicPlan;
         frontend::TextSpan span{};
         session::ModuleKey module;

@@ -323,6 +323,12 @@ void PerModuleSema::lowerDeclarationTypes() {
                                                 nullptr, requestedStructAlignment(decl),
                                                 decl.isComponent);
             setDeclType(decl.id, st);
+            // `internStruct` returns a fresh id; it never reuses the
+            // placeholder `registerNamedTypes` may have created for this name.
+            // Stamp this module on the fresh id *before* it overwrites the
+            // registry entry, or the placeholder's module (the first module that
+            // declared the homonym) is the one that sticks.
+            type_table.setDefiningModule(st, module);
             type_table.registerNamed(decl.name, st);
             break;
         }

@@ -834,6 +834,14 @@ GenericInstantiationPass::substituteTypeSplit(const sema::modern::TypeId type,
     }
     case sema::modern::TypeKind::Struct: {
         if (const auto *st = type_table_.struct_type(resolved)) {
+            // A struct that mentions no generic parameter needs no substitution:
+            // reifying it here would append the enclosing instance's arguments
+            // and mint a bogus `Inner<i32>` from a plain `Inner`. That wrong id
+            // then fails `sameType` against the unparameterized field type
+            // (ADR-0066 D6). Only types whose fields/args actually mention a
+            // generic parameter are reified.
+            if (!typeMentionsGeneric(resolved))
+                return type;
             auto &fields = type_table_.makeTypeStorage();
             auto &meta   = type_table_.makeFieldMetaStorage();
             for (const auto field : st->fields)
@@ -860,6 +868,12 @@ GenericInstantiationPass::substituteTypeSplit(const sema::modern::TypeId type,
     }
     case sema::modern::TypeKind::Enum: {
         if (const auto *et = type_table_.enum_type(resolved)) {
+            // A non-generic enum (`PushError`, `Color`) has no parameters to
+            // substitute; reifying it would append the enclosing instance's
+            // arguments and mint a bogus `PushError<i32>` that no longer matches
+            // the plain `PushError` field type (ADR-0066 D6).
+            if (!typeMentionsGeneric(resolved))
+                return type;
             const std::string concrete =
                 concreteTypeName(baseTypeName(et->name), combined, type_table_);
             if (const sema::modern::TypeId existing = type_table_.lookupNamed(concrete))
@@ -880,6 +894,10 @@ GenericInstantiationPass::substituteTypeSplit(const sema::modern::TypeId type,
     }
     case sema::modern::TypeKind::Union: {
         if (const auto *ut = type_table_.union_type(resolved)) {
+            // Same as the struct/enum arms: a union with no generic members must
+            // not be reified against the enclosing instance's arguments.
+            if (!typeMentionsGeneric(resolved))
+                return type;
             auto &members = type_table_.makeTypeStorage();
             for (const auto member : ut->members)
                 members.push(recurse(member));

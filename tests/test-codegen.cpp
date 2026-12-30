@@ -2984,6 +2984,33 @@ static void test_duplicate_struct_field_names_do_not_collide_globally() {
     CHECK_EQ(r.exitCode, 3, "reading homonymous fields returns the sum of both stored values");
 }
 
+// Two modules export the same type name and the same trait-impl method name. The
+// method must dispatch to the receiver's own module, not the homonym that
+// registered last. Before the fix both call sites emitted the same symbol, so
+// `b.go()` ran `liba`'s implementation and the program exited 22 instead of 33.
+static void test_homonym_type_method_dispatch_is_module_scoped() {
+    ModernFileCodegenTest t;
+    t.write("liba.zithm", "pub trait Conv { fn go<U>(self, v: U): i32 }\n"
+                          "pub struct S { pub x: i32 }\n"
+                          "implement S as Conv { fn go<U>(self, v: U): i32 { return 11; } }\n");
+    t.write("libb.zithm", "pub trait Conv { fn go<U>(self, v: U): i32 }\n"
+                          "pub struct S { pub x: i32 }\n"
+                          "implement S as Conv { fn go<U>(self, v: U): i32 { return 22; } }\n");
+    t.write("main.zithm", "import liba\n"
+                          "import libb\n"
+                          "fn main(): i32 {\n"
+                          "    let a = liba.S { x: 1 };\n"
+                          "    let b = libb.S { x: 2 };\n"
+                          "    return a.go<f64>(0.0) + b.go<f64>(0.0);\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "homonym-type method dispatch uses the modern codegen pipeline");
+    CHECK(r.ok, "two modules declaring the same type and trait impl compile together");
+    CHECK_EQ(r.exitCode, 33,
+             "each homonym receiver dispatches to its own module's implementation (11 + 22)");
+}
+
 static void test_f32_literal_stores_in_32_width() {
     ModernFileCodegenTest t;
     t.opts.flags.emitIr(true);
@@ -7052,6 +7079,8 @@ static void test_codegen() {
     test_dyn_interface_field_access_is_rejected();
     printf("Running test_duplicate_struct_field_names_do_not_collide_globally\n");
     test_duplicate_struct_field_names_do_not_collide_globally();
+    printf("Running test_homonym_type_method_dispatch_is_module_scoped\n");
+    test_homonym_type_method_dispatch_is_module_scoped();
     printf("Running test_f32_literal_stores_in_32_width\n");
     test_f32_literal_stores_in_32_width();
     printf("Running test_float_literal_suffix_and_exponent\n");
