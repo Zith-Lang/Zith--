@@ -829,6 +829,22 @@ constexpr ParityCase kCases[] = {
      "    var arr: [3]i32 = [1, 2, 3];\n"
      "    for (x in lend arr) { x = x + 100; }\n"
      "    for (x in arr) { _ = printf(\"v=%d\\n\", x); }\n"
+    "    return 0;\n"
+    "}\n",
+     nullptr},
+    // `also` over a pipeline whose stage is a `for` is a void-valued pipeline,
+    // so its source slot has type `void`. Native codegen materialized an alloca
+    // of `void` and asked LLVM's DataLayout for its alignment, which loops
+    // forever; the compiler hung on valid input (the VM ran it fine). The slot
+    // is now left unallocated and the `also` reload is a no-op. Native and VM
+    // must agree on the accumulated sum.
+    {"also_over_void_for_stage",
+     "extern fn printf(fmt: *char, ...): i32\n"
+     "fn main(): i32 {\n"
+     "    var arr: [3]i32 = [1, 2, 3];\n"
+     "    var s: i32 = 0;\n"
+     "    _ = arr |> for (x in it) { s = s + x; } also (s);\n"
+     "    _ = printf(\"s=%d\\n\", s);\n"
      "    return 0;\n"
      "}\n",
      nullptr},

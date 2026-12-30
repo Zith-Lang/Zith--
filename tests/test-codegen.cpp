@@ -670,6 +670,28 @@ static void test_null_member_in_pack_literal_runtime() {
           "a directly bound bare null pack literal is rejected without hanging codegen");
 }
 
+// `also` over a pipeline whose stage is a `for` has a `void` result, so the
+// `also` source slot is `void`. Native codegen used to materialize an alloca of
+// `void` and query LLVM's DataLayout for its alignment, which never returns, so
+// the compiler hung at 100% CPU on valid input (the VM ran it fine). The void
+// slot must be left unallocated and the program must compile, link and run.
+static void test_also_over_void_for_stage_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm",
+            "fn main(): i32 {\n"
+            "    var arr: [3]i32 = [1, 2, 3];\n"
+            "    var s: i32 = 0;\n"
+            "    _ = arr |> for (x in it) { s = s + x; } also (s);\n"
+            "    return s;\n"
+            "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "a void `also` over a for stage uses the modern codegen pipeline");
+    CHECK(r.ok, "`arr |> for (...) also (expr)` compiles, links and runs without hanging");
+    CHECK_EQ(r.errorCount, 0u, "the void-`also` module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 6, "the for stage still runs and accumulates 1+2+3");
+}
+
 // A runtime panic aborts through `llvm.trap`, which does not flush the C
 // streams. When the program's stdout is a pipe (the captured `zithc run`
 // path), `puts` output is fully buffered, so a message written just before the
@@ -6588,6 +6610,8 @@ static void test_codegen() {
     test_structural_equality_runtime();
     printf("Running test_float_nan_comparison_runtime\n");
     test_float_nan_comparison_runtime();
+    printf("Running test_also_over_void_for_stage_runtime\n");
+    test_also_over_void_for_stage_runtime();
     printf("Running test_aggregate_ordering_is_rejected\n");
     test_aggregate_ordering_is_rejected();
     printf("Running test_aggregate_arithmetic_is_rejected\n");
