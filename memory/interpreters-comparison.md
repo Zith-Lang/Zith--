@@ -901,6 +901,32 @@ literal, index-load, and assign paths). Regression: the
 `array_of_slices_for_in_and_assignment` parity case in
 `tests/test-stdlib-parity.cpp` (fails before the fix, passes after).
 
+### AU. Assigning a `lend`/`view` for-in binding name was an internal compiler error
+
+A `for (x in lend a)` / `for (x in lend s)` binding is an alias of the current
+element, not a slot-backed local: the loop lowering records it in
+`for_in_binding_aliases_` and reads/writes of the name go through the element
+address. Reading the name and assigning a *field* of it (`p.x = ...`) already
+used the alias, but assigning the bare name (`x = x + 100`) took the plain
+`Name`-assignment path, which emitted a store into a slot that was never
+allocated. HIR verification then failed with E5001 ("HIR slot use has no
+function-local allocation" / "HIR slot attributes refer to an undefined slot"),
+so *both* native and VM rejected the program with an internal-compiler-error
+message. `for (x in lend a) { x = ... }` is the documented way to mutate the
+element in place, so this was a correctness hole, not a value divergence.
+
+The `Name` assignment path in `lowerAssign` now checks
+`for_in_binding_aliases_` first and stores through `Deref(Ref(element))`, the
+same address the read path uses. Mutation now reaches the underlying element on
+both backends (nested `lend` loops, `lend` over an array, a slice, and a slice
+passed by value all agree). A `view` binding still reports E4004 (read-only);
+that is sema, unchanged.
+
+Fix: `src/sema/hir-lower-expr-value.cpp` `lowerAssign`. Regressions:
+`test_lend_for_in_binding_assignment_lowers_through_element` in
+`tests/test-hir-lower-modern.cpp` (the verifier rejects the old store) and the
+`lend_for_in_binding_mutation` parity case in `tests/test-stdlib-parity.cpp`.
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on
