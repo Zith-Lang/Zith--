@@ -731,6 +731,41 @@ void test_abi_exec_26_pipe_do() {
     CHECK_EQ(result.exitCode, 84, "the pipe value and `also` side effect agree with native");
 }
 
+void test_abi_exec_27_printf() {
+    // Regression: a raw `printf("... %d\n", x)` boundary call failed with
+    // "does not support extern 'printf'" under --interpreted, while native
+    // links libc printf and the VM renders the same subset.
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-printf";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "extern fn printf(format: *char, ...): i32\n"
+              "fn main(): i32 {\n"
+              "    _ = printf(\"bucket=%d\\n\", 7);\n"
+              "    0\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "printf source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter renders a raw printf boundary call");
+    CHECK_EQ(result.output, std::string("bucket=7\n"), "the interpreter matches native printf output");
+    CHECK_EQ(result.exitCode, 0, "main returns zero");
+}
+
 void test_abi_exec_02_cli_interpreted() {
 #ifdef ZITHC_BINARY
     const fs::path root = fs::temp_directory_path() / "zith-abi-execution-cli";
@@ -786,6 +821,7 @@ void test_abi_execution() {
     test_abi_exec_24_raw_index_boundary();
     test_abi_exec_25_canonical_type();
     test_abi_exec_26_pipe_do();
+    test_abi_exec_27_printf();
     test_abi_exec_02_cli_interpreted();
 }
 

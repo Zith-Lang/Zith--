@@ -1975,6 +1975,53 @@ bool HirInterpreter::runExtern(const hir::HirFunction &fn, memory::DynArray<Valu
         returnValue = makeInt(static_cast<int64_t>(rendered.size()));
         return true;
     }
+    if (name == "printf" && !args.empty()) {
+        // A minimal `%d`/`%u`/`%s`/`%%` renderer over the format string,
+        // covering the common `printf("... %d\n", x)` boundary calls. The
+        // native backend links the real libc `printf` and the VM renders the
+        // same subset, so a `--interpreted` run must not fail where they work.
+        const auto format = textOf(args[0]);
+        if (format.empty() && args[0].kind != Value::Kind::String)
+            return false;
+        std::string rendered;
+        size_t next_arg = 1;
+        for (size_t index = 0; index < format.size(); ++index) {
+            if (format[index] != '%' || index + 1U >= format.size()) {
+                rendered.push_back(format[index]);
+                continue;
+            }
+            const char spec = format[++index];
+            if (spec == '%') {
+                rendered.push_back('%');
+                continue;
+            }
+            if (next_arg >= args.size())
+                return false;
+            char buffer[64]{};
+            std::to_chars_result converted{};
+            if (spec == 'u') {
+                converted = std::to_chars(std::begin(buffer), std::end(buffer),
+                                          static_cast<uint32_t>(args[next_arg].i));
+            } else if (spec == 'd') {
+                converted = std::to_chars(std::begin(buffer), std::end(buffer),
+                                          static_cast<int32_t>(args[next_arg].i));
+            } else if (spec == 's') {
+                const auto text = textOf(args[next_arg]);
+                rendered.append(text);
+                next_arg++;
+                continue;
+            } else {
+                return false;
+            }
+            if (converted.ec != std::errc{})
+                return false;
+            rendered.append(buffer, converted.ptr);
+            next_arg++;
+        }
+        output_.append(rendered);
+        returnValue = makeInt(static_cast<int64_t>(rendered.size()));
+        return true;
+    }
     return false;
 }
 

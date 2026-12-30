@@ -1531,3 +1531,18 @@ logical extent, which the interpreter models as the terminator `0` (it has no
 raw memory there). Regression: `test_abi_exec_24_raw_index_boundary` in
 `tests/test-abi-execution.cpp`. Verified against native and the VM on
 `println` with a placeholder value.
+
+### BU. HIR interpreter rejected a raw `printf` boundary call
+
+`raw printf("bucket=%d\n", x)` calls libc `printf` across the external C
+boundary. Native links the real symbol and the VM renders the same
+`%d`/`%u`/`%s`/`%%` subset, but `runExtern` had no `printf` handler, so
+`examples/styles-c.zithm` failed under `--interpreted` with "does not support
+extern 'printf'" while native and the VM both printed `bucket=1`.
+
+Fix: a minimal `printf` renderer in `HirInterpreter::runExtern` over the same
+`%d`/`%u`/`%s`/`%%` subset the VM supports, returning the rendered byte count
+like libc. Regression: `test_abi_exec_27_printf` in
+`tests/test-abi-execution.cpp`. Verified against native and the VM on
+`examples/styles-c.zithm` and a varargs `extern fn printf(format: *char, ...)`
+declaration.
