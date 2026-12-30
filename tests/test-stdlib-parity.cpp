@@ -818,6 +818,20 @@ constexpr ParityCase kCases[] = {
      "    return 0;\n"
      "}\n",
      nullptr},
+    // A `lend` for-in binding mutates the element in place. Assigning the bare
+    // binding name used to lower to a store into a never-allocated slot and
+    // fail HIR verification (E5001), so both backends rejected the program.
+    // The store now goes through the aliased element, and native and VM must
+    // agree on the mutated values.
+    {"lend_for_in_binding_mutation",
+     "extern fn printf(fmt: *char, ...): i32\n"
+     "fn main(): i32 {\n"
+     "    var arr: [3]i32 = [1, 2, 3];\n"
+     "    for (x in lend arr) { x = x + 100; }\n"
+     "    for (x in arr) { _ = printf(\"v=%d\\n\", x); }\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
 };
 
 std::string readFile(const fs::path &path) {

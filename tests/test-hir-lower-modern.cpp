@@ -790,6 +790,36 @@ void test_same_named_parameters_use_distinct_slots() {
     CHECK(loadsOnlyOwnSlots(hir, *g), "g only loads slots it allocated");
 }
 
+/// A `lend` for-in binding is an alias of the current element and has no slot
+/// of its own (the loop lowering records it in `for_in_binding_aliases_`).
+/// Assigning the bare binding name (`x = ...`) used to lower to a slot store
+/// into a slot that was never allocated, so HIR verification failed with
+/// "HIR slot use has no function-local allocation" (E5001). The store must go
+/// through the aliased element instead. `runTo(HirLowered)` runs the verifier,
+/// so a successful lowering here proves the store targets a defined slot.
+void test_lend_for_in_binding_assignment_lowers_through_element() {
+    Workspace workspace;
+    workspace.writeFile("main.zithm", "fn main(): i32 {\n"
+                                     "    var arr: [3]i32 = [1, 2, 3];\n"
+                                     "    for (x in lend arr) { x = x + 100; }\n"
+                                     "    return raw arr[0];\n"
+                                     "}\n");
+
+    memory::Arena arena;
+    Options options(arena);
+    auto session = makeSession(workspace, arena, options, "main.zithm");
+
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "modern lowering verifies a `lend` for-in binding assignment");
+
+    const auto &hir  = session.hirModule();
+    const auto *main = findFunction(hir, session.interner(), "main");
+    CHECK(main != nullptr, "lend for-in function is present in HIR");
+    if (main != nullptr)
+        CHECK(loadsOnlyOwnSlots(hir, *main),
+              "the loop binding store targets the aliased element, not an unallocated slot");
+}
+
 /// Slot ids are module-wide, so a `lend self` parameter in one function must
 /// not share its id (and therefore its residual ownership attr) with a `view
 /// self` parameter in another. A per-function id counter let the later
@@ -3939,6 +3969,7 @@ static void test_hir_lower_modern() {
     test_while_break_lowers_loop_exit();
     test_labeled_nested_loop_lowers();
     test_same_named_parameters_use_distinct_slots();
+    test_lend_for_in_binding_assignment_lowers_through_element();
     test_param_slot_ownership_is_not_shared_across_functions();
 #ifdef ZITH_ENABLE_C_INTEROP
     test_c_pointers_lower_to_optional_pointer();

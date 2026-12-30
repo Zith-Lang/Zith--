@@ -613,6 +613,25 @@ hir::HirExprId HirLowerModern::lowerAssign(const frontend::Expression &expr,
                 typeOfLocal(resolved->local), semaTypeOfLocal(resolved->local), expr.operands[1]);
             if (value_slice == hir::kInvalidHirExpr)
                 return hir::kInvalidHirExpr;
+            // A `lend`/`view` for-in binding is an alias of the current element
+            // and has no slot of its own: the loop lowering records the alias
+            // in `for_in_binding_aliases_` instead of allocating a slot, and
+            // reads/writes of the name go through the element address. A plain
+            // slot store here would target a slot that is never allocated and
+            // trip HIR verification (E5001: "HIR slot use has no function-local
+            // allocation"). Store through the aliased element instead.
+            for (auto alias = for_in_binding_aliases_.rbegin();
+                 alias != for_in_binding_aliases_.rend(); ++alias) {
+                if (alias->first != resolved->local)
+                    continue;
+                const auto expr_type = typeOfExpr(expr.operands[0]);
+                const auto pointer =
+                    addExpr(hir::HirUnary{hir::HirUnaryOp::Ref, alias->second,
+                                          types_.internPtr(expr_type)});
+                const auto target =
+                    addExpr(hir::HirUnary{hir::HirUnaryOp::Deref, pointer, expr_type});
+                return addExpr(hir::HirAssign{target, value_slice});
+            }
             return emitSlotStore(localSlot(resolved->local), value_slice);
         }
     }
