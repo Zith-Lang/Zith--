@@ -2,6 +2,8 @@
 
 Status: needs-triage
 
+Register entry: [open-contract-conflicts.md](open-contract-conflicts.md).
+
 ## Problem Statement
 
 A direct import of a generic trait bound passed the preserved probe, while the

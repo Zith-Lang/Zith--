@@ -2,6 +2,8 @@
 
 Status: needs-triage
 
+Register entry: [open-contract-conflicts.md](open-contract-conflicts.md).
+
 ## Problem Statement
 
 Deferred named blocks have an accepted design record, but implementation

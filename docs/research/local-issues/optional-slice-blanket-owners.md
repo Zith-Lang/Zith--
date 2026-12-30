@@ -2,6 +2,8 @@
 
 Status: needs-triage
 
+Register entry: [open-contract-conflicts.md](open-contract-conflicts.md).
+
 ## Problem Statement
 
 The specification names optional and slice owner forms, but its examples use

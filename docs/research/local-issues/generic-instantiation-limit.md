@@ -1,6 +1,6 @@
 # Make Generic-Instantiation Limit Coverage Deterministic
 
-Status: implemented locally, unpublished. Commit: `31674489`.
+Status: implemented, published on `origin/main`. Commit: `31674489`.
 
 ## Problem Statement
 

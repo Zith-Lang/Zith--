@@ -2,6 +2,8 @@
 
 Status: needs-triage
 
+Register entry: [open-contract-conflicts.md](open-contract-conflicts.md).
+
 ## Problem Statement
 
 The accepted observing-stage rule for pack spreading in `also` remains

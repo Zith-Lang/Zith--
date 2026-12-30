@@ -1,6 +1,6 @@
 # Verify `std/memory` Free-Function Allocation And Release
 
-Status: implemented locally, unpublished. Commit: `5fbfc888`.
+Status: implemented, published on `origin/main`. Commit: `5fbfc888`.
 
 ## Problem Statement
 

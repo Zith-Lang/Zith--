@@ -1,6 +1,6 @@
 # Assert The Missing-Bound Diagnostic
 
-Status: implemented locally, unpublished. Commit: `f22f3331`.
+Status: implemented, published on `origin/main`. Commit: `f22f3331`.
 
 ## Problem Statement
 

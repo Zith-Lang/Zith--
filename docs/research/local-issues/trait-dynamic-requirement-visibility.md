@@ -2,6 +2,8 @@
 
 Status: needs-triage
 
+Register entry: [open-contract-conflicts.md](open-contract-conflicts.md).
+
 ## Problem Statement
 
 Ordinary method lookup uses visible imports and aliases, while dynamic trait
