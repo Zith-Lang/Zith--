@@ -3870,6 +3870,44 @@ void test_pipe_also_allows_multiple_observations() {
     CHECK(!session.hasErrors(), "repeated also observations report no diagnostics");
 }
 
+void test_pipe_also_rejects_mutating_method_on_it() {
+    // Regression: `it.bump()` inside an `also` stage resolved a mutating
+    // receiver (`self: lend Buf`) as a temporary borrow and silently dropped
+    // the mutation. An `also` stage observes `it` read-only, so a mutating
+    // method call on `it` must be rejected like any other non-`view` use.
+    checkPipeDiagnostic(
+        "pub struct Buf { n: i32 }\n"
+        "implement Buf {\n"
+        "    fn bump(self: lend Buf): i32 { self.n = self.n + 1; return self.n; }\n"
+        "}\n"
+        "fn main(): i32 {\n"
+        "    var b = Buf { n: 0 };\n"
+        "    b |> (it) also { _ = it.bump(); };\n"
+        "    return 0;\n"
+        "}\n",
+        "an 'also' stage may pass 'it' only to read-only 'view' parameters");
+}
+
+void test_pipe_also_allows_view_method_on_it() {
+    Workspace workspace;
+    workspace.writeFile("main.zithm",
+                        "pub struct Buf { n: i32 }\n"
+                        "implement Buf {\n"
+                        "    fn peek(self: view Buf): i32 { return self.n; }\n"
+                        "}\n"
+                        "fn main(): i32 {\n"
+                        "    var b = Buf { n: 0 };\n"
+                        "    b |> (it) also { _ = it.peek(); };\n"
+                        "    return 0;\n"
+                        "}\n");
+    memory::Arena arena;
+    Options options(arena);
+    auto session = makeSession(workspace, arena, options, "main.zithm");
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "a view receiver on 'it' lowers in an also stage");
+    CHECK(!session.hasErrors(), "a read-only view receiver on 'it' reports no diagnostics");
+}
+
 void test_pipe_variadic_slice_current_lowers() {
     Workspace workspace;
     workspace.writeFile("main.zithm", "fn sum(rest: [...]i32): i32 { 0 }\n"
@@ -4059,6 +4097,8 @@ static void test_hir_lower_modern() {
     test_pipe_also_requires_view_parameters();
     test_pipe_block_accepts_effect_without_current();
     test_pipe_also_allows_multiple_observations();
+    test_pipe_also_rejects_mutating_method_on_it();
+    test_pipe_also_allows_view_method_on_it();
     test_pipe_variadic_slice_current_lowers();
     test_pipe_block_rejects_control_flow();
     test_anonymous_pack_literal_lowers_to_hir();

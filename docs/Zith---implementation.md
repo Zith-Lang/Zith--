@@ -726,7 +726,12 @@ automática de `?`/`!`/tags.
 contexto `PipeCurrent` e rejeita `it` fora desse contexto. `|>` exige que `it`
 seja consumido exatamente uma vez em cada caminho. `also` aceita zero ou mais
 observações, mas cada argumento derivado de `it` tem de corresponder a um
-parâmetro read-only `view`; o empréstimo não pode escapar do stage. Ambos
+parâmetro read-only `view`; o empréstimo não pode escapar do stage. O mesmo
+vale para o receiver implícito: `it.metodo()` num `also` só é aceite quando o
+`self` é read-only (um `self` bare ou `self: view T`); um receiver mutável
+(`var self`, `self: lend T` ou um `self` by-value) é rejeitado com o mesmo
+diagnóstico em vez de descartar a mutação. Num `|>` o receiver mutável é
+aceite porque `it` foi transferido para o stage. Ambos
 rejeitam pipelines aninhados no stage. Os estágios de controlo suportados são
 `if`, `when`/`match` e todas as formas existentes de `for`; `while` não é
 aceite como estágio. O contador de usos percorre os ramos alcançáveis de

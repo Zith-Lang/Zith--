@@ -1,0 +1,13 @@
+pub struct Buf { n: i32 }
+
+implement Buf {
+    fn peek(self: view Buf): i32 {
+        return self.n;
+    }
+}
+
+fn main(): i32 {
+    var b = Buf { n: 0 };
+    b |> (it) also { _ = it.peek(); };
+    return 0;
+}

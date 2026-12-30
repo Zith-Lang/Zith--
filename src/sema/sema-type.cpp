@@ -403,6 +403,21 @@ void PerModuleSema::checkPipeObservationArgument(frontend::ExprId argument, Type
         report(call_span, "an 'also' stage may pass 'it' only to read-only 'view' parameters",
                diagnostics::err::OwnershipCoercionRequired);
 }
+void PerModuleSema::checkPipeObservationReceiver(frontend::ExprId receiver, TypeId receiver_type,
+                                                 bool bare_read_only_self,
+                                                 frontend::TextSpan call_span) {
+    // The receiver is an implicit first argument. In an observing (`also`)
+    // stage `it` is a read-only borrow, so a mutating receiver (`var self`, an
+    // explicit `lend`/pointer self, or a by-value self that would move `it`)
+    // is rejected instead of silently dropping the mutation. A bare `self` and
+    // `self: view T` are read-only and remain allowed.
+    if (!pipeObserving_ || !containsPipeCurrent(receiver))
+        return;
+    if (bare_read_only_self || isViewParamType(receiver_type))
+        return;
+    report(call_span, "an 'also' stage may pass 'it' only to read-only 'view' parameters",
+           diagnostics::err::OwnershipCoercionRequired);
+}
 bool PerModuleSema::checkOwnershipCoercion(
     frontend::ExprId arg, TypeId param_type,
     std::vector<std::pair<frontend::ExprId, types::OwnershipKind>> &seen_roots,

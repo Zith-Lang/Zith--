@@ -739,6 +739,49 @@ static void test_also_over_void_for_stage_runtime() {
     CHECK_EQ(r.exitCode, 6, "the for stage still runs and accumulates 1+2+3");
 }
 
+// A mutating receiver on the pipeline current value (`it.bump()`) is legal in a
+// consuming (`|>`) stage: `it` is transferred into the stage, so the mutation
+// applies to the transferred value. In an observing (`also`) stage `it` is a
+// read-only borrow, so the same call must be rejected instead of silently
+// dropping the mutation.
+static void test_pipe_mutating_receiver_on_current() {
+    static constexpr std::string_view source =
+        "pub struct Buf { n: i32 }\n"
+        "implement Buf {\n"
+        "    fn bump(self: lend Buf): i32 { self.n = self.n + 1; return self.n; }\n"
+        "}\n"
+        "fn main(): i32 {\n"
+        "    var b = Buf { n: 0 };\n"
+        "    return b |> it.bump();\n"
+        "}\n";
+
+    {
+        ModernFileCodegenTest t;
+        t.write("main.zithm", source);
+        auto r = t.run();
+        CHECK(r.ok, "a mutating receiver on `it` compiles, links and runs in a `|>` stage");
+        CHECK_EQ(r.errorCount, 0u, "the `|>` mutating-receiver module passes verification");
+        CHECK_EQ(r.exitCode, 1, "the `|>` stage observes the mutation on the transferred value");
+    }
+    {
+        ModernFileCodegenTest t;
+        t.write("main.zithm",
+                "pub struct Buf { n: i32 }\n"
+                "implement Buf {\n"
+                "    fn bump(self: lend Buf): i32 { self.n = self.n + 1; return self.n; }\n"
+                "}\n"
+                "fn main(): i32 {\n"
+                "    var b = Buf { n: 0 };\n"
+                "    b |> (it) also { _ = it.bump(); };\n"
+                "    return 0;\n"
+                "}\n");
+        auto r = t.run();
+        CHECK(!r.ok, "a mutating receiver on `it` is rejected in an `also` stage");
+        CHECK(r.hasMessage("an 'also' stage may pass 'it' only to read-only 'view' parameters"),
+              "the `also` mutating-receiver rejection carries the read-only diagnostic");
+    }
+}
+
 // A runtime panic aborts through `llvm.trap`, which does not flush the C
 // streams. When the program's stdout is a pipe (the captured `zithc run`
 // path), `puts` output is fully buffered, so a message written just before the
@@ -7028,6 +7071,8 @@ static void test_codegen() {
     test_float_nan_comparison_runtime();
     printf("Running test_also_over_void_for_stage_runtime\n");
     test_also_over_void_for_stage_runtime();
+    printf("Running test_pipe_mutating_receiver_on_current\n");
+    test_pipe_mutating_receiver_on_current();
     printf("Running test_aggregate_ordering_is_rejected\n");
     test_aggregate_ordering_is_rejected();
     printf("Running test_aggregate_arithmetic_is_rejected\n");

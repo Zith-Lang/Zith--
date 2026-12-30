@@ -552,6 +552,13 @@ private:
     [[nodiscard]] bool isViewParamType(TypeId type) const noexcept;
     void checkPipeObservationArgument(frontend::ExprId argument, TypeId param_type,
                                       frontend::TextSpan call_span);
+    /// Rejects a mutating method receiver when the receiver is the pipeline
+    /// current value (`it.method()`) inside an observing (`also`) stage. A bare
+    /// read-only `self` and a `view` receiver remain allowed. `bare_read_only_self`
+    /// distinguishes a receiver declared as a plain `self` from an explicit
+    /// mutating one.
+    void checkPipeObservationReceiver(frontend::ExprId receiver, TypeId receiver_type,
+                                      bool bare_read_only_self, frontend::TextSpan call_span);
     void markPipeCurrentBorrowed(frontend::ExprId expression);
     [[nodiscard]] bool containsPipeCurrent(frontend::ExprId expression) const noexcept;
     /// Builds/returns the named concrete type for a template application. Shared

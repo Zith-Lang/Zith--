@@ -1,0 +1,14 @@
+pub struct Buf { n: i32 }
+
+implement Buf {
+    fn bump(self: lend Buf): i32 {
+        self.n = self.n + 1;
+        return self.n;
+    }
+}
+
+fn main(): i32 {
+    var b = Buf { n: 0 };
+    b |> (it) also { _ = it.bump(); };
+    return 0;
+}

@@ -640,6 +640,13 @@ TypeId PerModuleSema::inferDynMethodCall(const frontend::Expression &call,
     }
 
     std::vector<std::pair<frontend::ExprId, types::OwnershipKind>> seen_roots;
+    if (has_receiver && !fn->params.empty() && !callee.operands.empty()) {
+        const bool bare_read_only_self =
+            !method_decl->parameters.front().type &&
+            method_decl->parameters.front().bindingKind != frontend::BindingKind::Var;
+        checkPipeObservationReceiver(callee.operands[0], fn->params[0], bare_read_only_self,
+                                     call.span);
+    }
     for (size_t explicit_index = 0U; explicit_index < fixed_explicit_args; ++explicit_index) {
         const size_t param_index = has_receiver ? explicit_index + 1U : explicit_index;
         if (explicit_index < expanded.values.size()) {
@@ -1511,6 +1518,14 @@ TypeId PerModuleSema::resolveStructMethodCall(const frontend::Expression &call,
     const auto method_fn   = method_sema != nullptr ? method_sema->typeOfDecl(method_decl->id)
                                                     : typeOfDecl(method_decl->id);
     const auto *method_ffn = type_table.function(method_fn);
+    if (has_receiver && method_ffn != nullptr && !method_ffn->params.empty() &&
+        !callee.operands.empty()) {
+        const bool bare_read_only_self =
+            !fn_params.front().type &&
+            fn_params.front().bindingKind != frontend::BindingKind::Var;
+        checkPipeObservationReceiver(callee.operands[0], method_ffn->params[0],
+                                     bare_read_only_self, call.span);
+    }
     for (size_t i = 0; i < method_fixed_explicit; ++i) {
         if (i >= expanded.values.size())
             continue;
