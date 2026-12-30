@@ -1252,3 +1252,24 @@ wrong results) or rejected, so the trade is correctness over constant-stack for
 the escaping case. Making them constant-stack again needs caller-owned result
 storage (the same ownership decision as the `dyn`-return known issue), not a
 codegen tweak.
+
+### BG. Assigning a concrete value into a `dyn`/`opaque` slot stored the raw aggregate
+
+`var d: dyn Speak = Cat { n: 1 }; d = Cat { n: 2 }; d.value()` segfaulted
+(exit 139). The binding initializer erases the concrete value to a fat pointer,
+but the assignment path (`coerceAssignValue` in `src/sema/hir-lower-expr-value.cpp`)
+only reproduced the optional-layer wraps and never erased a bare `dyn`/`opaque`
+target. The `store` therefore wrote the raw `Cat` struct into the `{ptr, ptr}`
+slot, so the next `dyn` dispatch loaded the struct's first field as the vtable
+pointer and jumped through it. The same defect hit `arr[i] = Cat { ... }` for a
+`[N]dyn` element, `h.s = Cat { ... }` for a `dyn` struct field, and a bare
+`opaque` target.
+
+Fix: `coerceAssignValue` now routes a `dyn` target through
+`lowerCoerceToDynConcrete` and an `opaque` target through
+`lowerCoerceToOpaqueConcrete` after the optional handling, so an assignment
+erases exactly as a binding or call argument does. Regressions:
+`test_assign_concrete_to_dyn_slot_runtime`,
+`test_assign_concrete_to_dyn_element_and_field_runtime`, and
+`test_assign_concrete_to_opaque_slot_runtime` in `tests/test-codegen.cpp`
+(each segfaults before the fix).

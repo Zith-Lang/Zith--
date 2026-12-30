@@ -4987,6 +4987,58 @@ static void test_state_jump_value_keeps_musttail() {
           "a value-only state transition keeps the musttail path");
 }
 
+// Assigning a concrete value into a `dyn` slot must erase it to a fat pointer,
+// exactly as a binding initializer or a call argument does. Before the fix the
+// raw aggregate was stored into the `{ptr, ptr}` slot, so a later `dyn`
+// dispatch read the struct's first field as the vtable pointer and segfaulted.
+static void test_assign_concrete_to_dyn_slot_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "interface Speak { fn value(self): i32 }\n"
+                          "struct Cat { n: i32, fn value(self): i32 { self.n } }\n"
+                          "fn main(): i32 {\n"
+                          "    var d: dyn Speak = Cat { n: 1 };\n"
+                          "    d = Cat { n: 2 };\n"
+                          "    return d.value();\n"
+                          "}\n");
+    auto r = t.run();
+    CHECK(r.ok, "assigning a concrete value to a dyn local compiles and runs");
+    CHECK_EQ(r.exitCode, 2, "the reassigned dyn local dispatches to the new concrete value");
+}
+
+// The same erasure is needed for a `dyn` array element and a `dyn` struct field.
+static void test_assign_concrete_to_dyn_element_and_field_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm",
+            "interface Speak { fn value(self): i32 }\n"
+            "struct Cat { n: i32, fn value(self): i32 { self.n } }\n"
+            "struct Holder { s: dyn Speak }\n"
+            "fn main(): i32 {\n"
+            "    var arr: [2]dyn Speak = [Cat { n: 1 }, Cat { n: 2 }];\n"
+            "    arr[1] = Cat { n: 30 };\n"
+            "    var h = Holder { s: Cat { n: 1 } };\n"
+            "    h.s = Cat { n: 40 };\n"
+            "    return (raw arr[1]).value() + h.s.value();\n"
+            "}\n");
+    auto r = t.run();
+    CHECK(r.ok, "assigning a concrete value to a dyn element and field compiles and runs");
+    CHECK_EQ(r.exitCode, 70, "dyn element and field assignments both erase and dispatch");
+}
+
+// Assigning a concrete value into a bare `opaque` slot must tag it too.
+static void test_assign_concrete_to_opaque_slot_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "struct Cat { n: i32 }\n"
+                          "fn main(): i32 {\n"
+                          "    var o: opaque = Cat { n: 1 };\n"
+                          "    o = Cat { n: 27 };\n"
+                          "    let c = raw o as Cat;\n"
+                          "    return c.n;\n"
+                          "}\n");
+    auto r = t.run();
+    CHECK(r.ok, "assigning a concrete value to an opaque local compiles and runs");
+    CHECK_EQ(r.exitCode, 27, "the reassigned opaque local round-trips through its tag");
+}
+
 static void test_optional_and_slice_layouts() {
     memory::Arena arena;
     memory::StringInterner interner(arena);
@@ -7210,6 +7262,12 @@ static void test_codegen() {
     test_state_jump_dyn_local_frame_lifetime_runtime();
     printf("Running test_state_jump_value_keeps_musttail\n");
     test_state_jump_value_keeps_musttail();
+    printf("Running test_assign_concrete_to_dyn_slot_runtime\n");
+    test_assign_concrete_to_dyn_slot_runtime();
+    printf("Running test_assign_concrete_to_dyn_element_and_field_runtime\n");
+    test_assign_concrete_to_dyn_element_and_field_runtime();
+    printf("Running test_assign_concrete_to_opaque_slot_runtime\n");
+    test_assign_concrete_to_opaque_slot_runtime();
 }
 
 TEST_MAIN(codegen)

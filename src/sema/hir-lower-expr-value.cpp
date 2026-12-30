@@ -576,6 +576,18 @@ hir::HirExprId HirLowerModern::lowerAssign(const frontend::Expression &expr,
             if (target_sema != kInvalidTypeId && source_sema != kInvalidTypeId)
                 value = lowerCoerceToOptionalDepth(target_type, target_sema, source_sema, value);
         }
+        // A concrete value stored into a bare `dyn` or `opaque` slot must be
+        // erased to the fat pointer or tagged payload, exactly as a binding or
+        // call argument is. Otherwise the raw aggregate lands in the slot and a
+        // later `dyn` dispatch reads the vtable/data pointer fields as garbage.
+        const auto target_kind = types_.kindOf(target_type);
+        if (target_sema != kInvalidTypeId && target_kind == types::TypeKind::Dyn) {
+            value = lowerCoerceToDynConcrete(target_sema, semaTypeOfExpr(rhs), value, target_sema,
+                                             rhs);
+        } else if (target_sema != kInvalidTypeId &&
+                   target_kind == types::TypeKind::OpaqueTagged) {
+            value = lowerCoerceToOpaqueConcrete(target_sema, semaTypeOfExpr(rhs), value);
+        }
         return lowerCoerceToTarget(target_type, rhs, value);
     };
 
