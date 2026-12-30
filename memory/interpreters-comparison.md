@@ -1331,3 +1331,20 @@ and `Neg`/`BitNot` wrap. The `>>`/`<<` shift count is masked by 63 (the VM's
 rule). Regression: `test_abi_exec_12_integer_width_and_signedness` in
 `tests/test-abi-execution.cpp` (returns 31; each bit is one of the checks
 above). Verified against the native backend on 24 probe programs.
+
+### BJ. HIR interpreter built every optional as a scalar, so tagged optionals failed
+
+`HirMakeSome` returned the bare payload and `HirMakeNone` returned a scalar
+zero for every optional. That is only right for a niche optional (`?*T`,
+`?dyn T`), whose representation is the pointer or fat pointer itself. A tagged
+optional (`?i32`, `?char`, an optional struct field) is a `{payload, tag}`
+aggregate in both native codegen and the VM, so the interpreter's scalar was
+read as if it were a struct: `var x: ?i32 = 5; must x` failed with "expected a
+pointer value", `x is null` failed, and `must h.x` on an optional field failed.
+
+Fix: `HirMakeSome`/`HirMakeNone` branch on a new `isNicheOptional` helper. A
+tagged optional now materializes an aggregate object with `{payload, tag}` and
+tag `1`/`0`, matching the native `CreateInsertValue` layout. Regression:
+`test_abi_exec_13_optional_representation` in `tests/test-abi-execution.cpp`
+(returns 26; covers `must`, `is null` on both states, an optional field and an
+optional function return). Verified against the native backend.

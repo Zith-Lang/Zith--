@@ -189,6 +189,56 @@ void test_abi_exec_12_integer_width_and_signedness() {
              "u64 div/rem/shift, u32 compare and i32 overflow all match native");
 }
 
+// A tagged optional (`?i32`, `?char`, optional struct fields) is a
+// `{payload, tag}` aggregate, but the interpreter's `HirMakeSome`/`HirMakeNone`
+// returned the bare payload / a scalar zero for every optional. `must x`,
+// `x is null` and an optional field then read a scalar as if it were a struct
+// ("expected a pointer value"). Only the niche optionals (`?*T`, `?dyn T`) may
+// stay scalar. Cover `must`, `is null` on both states, an optional field, and an
+// optional function return.
+void test_abi_exec_13_optional_representation() {
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-optional";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "struct H { x: ?i32 }\n"
+              "fn maybe(n: i32): ?i32 {\n"
+              "    if (n > 0) { return n; }\n"
+              "    return null;\n"
+              "}\n"
+              "fn main(): i32 {\n"
+              "    var x: ?i32 = 7;\n"
+              "    var result: i32 = must x;\n"
+              "    if (x is null) { result = result + 1; }\n"
+              "    var empty: ?i32 = null;\n"
+              "    if (empty is null) { result = result + 2; }\n"
+              "    var h = H { x: 9 };\n"
+              "    result = result + must h.x;\n"
+              "    if (maybe(5) is null) { result = result + 4; }\n"
+              "    if (maybe(0) is null) { result = result + 8; }\n"
+              "    return result;\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "optional source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter runs tagged optionals in a value, a field and a return");
+    CHECK_EQ(result.exitCode, 26, "must, is null and optional fields all round-trip");
+}
+
 void test_abi_exec_02_cli_interpreted() {
 #ifdef ZITHC_BINARY
     const fs::path root = fs::temp_directory_path() / "zith-abi-execution-cli";
@@ -230,6 +280,7 @@ void test_abi_execution() {
     test_abi_exec_10_control_flow();
     test_abi_exec_11_broadcast_initialization();
     test_abi_exec_12_integer_width_and_signedness();
+    test_abi_exec_13_optional_representation();
     test_abi_exec_02_cli_interpreted();
 }
 

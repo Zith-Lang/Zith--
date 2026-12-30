@@ -108,6 +108,14 @@ bool HirInterpreter::intWidthOf(types::TypeId type, unsigned &width, bool &is_si
     return width != 0U;
 }
 
+bool HirInterpreter::isNicheOptional(types::TypeId type) const {
+    const auto *optional = std::get_if<types::TypeOptional>(&types_.lookup(type));
+    if (optional == nullptr)
+        return false;
+    const auto inner_kind = types_.kindOf(optional->inner);
+    return inner_kind == types::TypeKind::Ptr || inner_kind == types::TypeKind::Dyn;
+}
+
 HirInterpreter::Value HirInterpreter::cloneAggregate(const Value &value) {
     if (value.kind != Value::Kind::Aggregate || value.object >= objects_.size())
         return value;
@@ -863,11 +871,54 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                 value.i    = node.value;
                 return value;
             } else if constexpr (std::is_same_v<T, hir::HirMakeNone>) {
+                // A niche optional (`?*T`, `?dyn T`) uses a null pointer or a
+                // zero fat pointer as its None sentinel, so the scalar zero is
+                // the whole representation. A tagged optional (`?i32`, ...) is a
+                // `{payload, tag}` aggregate: None must be an aggregate whose tag
+                // field is 0, otherwise a later tag read (`x is null`, `must x`)
+                // reads a scalar as if it were a struct.
+                if (isNicheOptional(node.type)) {
+                    Value value;
+                    value.kind = Value::Kind::Int;
+                    return value;
+                }
+                const auto object = addObject(node.type);
+                if (object == kInvalidObject) {
+                    result.status   = HirInterpStatus::InternalError;
+                    result.exitCode = 1;
+                    return {};
+                }
+                auto &fields = objects_[object].fields;
+                fields.resize(std::max<size_t>(2U, types_.memberCount(node.type)));
+                fields[0].kind = Value::Kind::Int;
+                fields[0].i    = 0;
+                fields[1].kind = Value::Kind::Int;
+                fields[1].i    = 0;
                 Value value;
-                value.kind = Value::Kind::Int;
+                value.kind   = Value::Kind::Aggregate;
+                value.object = object;
                 return value;
             } else if constexpr (std::is_same_v<T, hir::HirMakeSome>) {
-                return eval(node.value, frame, result);
+                const auto payload = eval(node.value, frame, result);
+                if (result.status != HirInterpStatus::Ok)
+                    return {};
+                if (isNicheOptional(node.type))
+                    return payload;
+                const auto object = addObject(node.type);
+                if (object == kInvalidObject) {
+                    result.status   = HirInterpStatus::InternalError;
+                    result.exitCode = 1;
+                    return {};
+                }
+                auto &fields = objects_[object].fields;
+                fields.resize(std::max<size_t>(2U, types_.memberCount(node.type)));
+                fields[0] = payload;
+                fields[1].kind = Value::Kind::Int;
+                fields[1].i    = 1;
+                Value value;
+                value.kind   = Value::Kind::Aggregate;
+                value.object = object;
+                return value;
             } else if constexpr (std::is_same_v<T, hir::HirCast>) {
                 return eval(node.value, frame, result);
             } else if constexpr (std::is_same_v<T, hir::HirUnionCast>) {
