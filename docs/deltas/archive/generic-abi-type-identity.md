@@ -1,9 +1,19 @@
 # Generic ABI And Stable Runtime Type Identity
 
-Status: review
-Target: docs/Zith--.md#objetivo
+Status: dropped
+Target: -
 Owner: Diogo
-Related: docs/plans/zith-minusminus-beta-roadmap.md
+Related: docs/adr/0066-module-abi-and-runtime-type-identity.md
+
+> Dropped 2026-12-29 by owner decision. ADR-0066 is accepted and records the
+> module-ABI and runtime opaque-tag identity decisions (D1-D6), and the
+> canonical specification already carries them in `docs/Zith--.md#objetivo`,
+> `#opaque-tagged` (including the durable registry and fingerprint), and
+> `#abi-de-modulos`. This delta predates that ADR and its `docs/impl-status.md`
+> "Release blocker" text and its "module ABI as future work" wording contradict
+> the accepted decision, so it is not imported. The only remaining condition on
+> a public stability claim is the beta acceptance gate on every supported
+> target. Kept in `archive/` so the decision is not reopened without context.
 
 ## Problem
 
