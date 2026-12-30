@@ -141,6 +141,37 @@ void PerModuleSema::prepareImplementOwners() {
     }
 }
 void PerModuleSema::lowerDeclarationTypes() {
+    // Unannotated top-level `const`/variable initializers are inferred after the
+    // whole declaration list has its types lowered. Inferring them inline would
+    // fail on a forward reference: a `const TABLE = [A, B]` that names a `state`
+    // or `fn` declared later has no decl type yet, so the bare name resolves to
+    // `unknown identifier` even though the binding exists. With an explicit
+    // annotation the type comes from `lowerTypeExpr` and the initializer is
+    // deferred to the coercion pass, which is why the annotated form always
+    // worked. A module-level binding may reference any declaration, so the
+    // initializer is typed once every declaration is known.
+    std::vector<const frontend::Declaration *> deferred_initializers;
+    // True when an initializer names a module declaration that is lowered later
+    // in this loop, so the reference cannot be typed yet. Only those are
+    // deferred; an initializer that references an already-lowered declaration
+    // stays inline so a dependent enum discriminant can read its type.
+    std::function<bool(frontend::ExprId, uint32_t, unsigned)> has_forward_reference =
+        [&](frontend::ExprId id, uint32_t decl_index, unsigned guard) -> bool {
+        if (!id || id.value > snapshot.expressions().size() || guard > 64U)
+            return false;
+        const auto &expr = snapshot.expressions()[id.value - 1U];
+        if (expr.kind == frontend::ExprKind::Name) {
+            const auto *resolved = findResolvedExpr(id);
+            if (resolved != nullptr && resolved->declaration &&
+                resolved->declaration.value > decl_index)
+                return true;
+        }
+        for (const auto operand : expr.operands) {
+            if (has_forward_reference(operand, decl_index, guard + 1U))
+                return true;
+        }
+        return false;
+    };
     for (const auto &decl : snapshot.declarations()) {
         currentDeclId_       = decl.id.value;
         currentFunctionKind_ = decl.kind == frontend::DeclKind::Function
@@ -273,8 +304,17 @@ void PerModuleSema::lowerDeclarationTypes() {
         }
         case frontend::DeclKind::Variable: {
             TypeId vtype = lowerTypeExpr(decl.declaredType);
-            if (!vtype)
+            if (!vtype) {
+                // Defer the unannotated case only when the initializer names a
+                // declaration lowered later, so a forward reference resolves
+                // once every declaration type is known.
+                if (decl.initializer &&
+                    has_forward_reference(decl.initializer, decl.id.value, 0U)) {
+                    deferred_initializers.push_back(&decl);
+                    break;
+                }
                 vtype = decl.initializer ? inferExpr(decl.initializer) : error_type;
+            }
             setDeclType(decl.id, vtype);
             break;
         }
@@ -625,6 +665,14 @@ void PerModuleSema::lowerDeclarationTypes() {
         default:
             break;
         }
+    }
+    // Every declaration type is now lowered, so a deferred initializer can see
+    // a `state`/`fn` declared anywhere in the module. The first declaration that
+    // introduced each name wins for a bare reference, so infer in source order.
+    for (const frontend::Declaration *decl : deferred_initializers) {
+        currentDeclId_       = decl->id.value;
+        currentFunctionKind_ = frontend::FunctionKind::Standard;
+        setDeclType(decl->id, inferExpr(decl->initializer));
     }
     checkComponentDeclarations();
 }

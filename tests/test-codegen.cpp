@@ -3389,6 +3389,29 @@ static void test_state_tail_calls_emit_musttail() {
           "state declarations and calls use LLVM tailcc in IR");
 }
 
+// A module-level `const` dispatch table whose initializer names `state`
+// functions declared later in the file. Without the concrete annotation the
+// initializer used to be inferred inline in declaration order, so the later
+// `state` names had no decl type yet and resolved to `unknown identifier`.
+// The unannotated form must infer exactly like the annotated one.
+static void test_state_dispatch_table_forward_reference() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "const HANDLERS = [Done, Inc];\n"
+                          "state Done(v: u64): u64 { return v; }\n"
+                          "state Inc(v: u64): u64 { return v + 1u64; }\n"
+                          "state Run(pc: u64, v: u64): u64 {\n"
+                          "    jump (raw HANDLERS[pc])(v);\n"
+                          "}\n"
+                          "fn main(): i32 {\n"
+                          "    return dock Run(1u64, 41u64) as i32;\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "an unannotated state dispatch table uses the modern pipeline");
+    CHECK(r.ok, "a forward reference to a later `state` in a const table compiles");
+    CHECK_EQ(r.exitCode, 42, "the table indexes the forward-referenced state function");
+}
+
 static void test_state_machine_lowers_for_arm_targets() {
     // Regression: the codegen target guard only listed x86 and wasm, so a valid
     // state machine turned into an internal compiler error (E5001) on every
@@ -7105,6 +7128,8 @@ static void test_codegen() {
     test_state_tail_calls_emit_musttail();
     printf("Running test_state_machine_diverging_parameters_executes\n");
     test_state_machine_diverging_parameters_executes();
+    printf("Running test_state_dispatch_table_forward_reference\n");
+    test_state_dispatch_table_forward_reference();
     printf("Running test_state_machine_lowers_for_arm_targets\n");
     test_state_machine_lowers_for_arm_targets();
     printf("Running test_state_codegen_has_no_marker_runtime_symbols\n");
