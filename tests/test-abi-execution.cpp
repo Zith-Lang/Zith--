@@ -415,6 +415,141 @@ void test_abi_exec_17_checked_slice_and_index() {
              "checked sub-slicing and indexing agree with the native backend");
 }
 
+void test_abi_exec_18_global_const() {
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-global-const";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "struct P { x: i32, y: i32 }\n"
+              "const BASE: i32 = 7;\n"
+              "const FLAG: bool = true;\n"
+              "const ORIGIN: P = P { x: 3, y: 4 };\n"
+              "const TABLE: [3]i32 = [1, 2, 3];\n"
+              "fn main(): i32 {\n"
+              "    var result: i32 = BASE;\n"
+              "    if (FLAG) { result = result + 1; }\n"
+              "    result = result + ORIGIN.x + ORIGIN.y;\n"
+              "    for (v in TABLE) { result = result + v; }\n"
+              "    return result;\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "global const source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter loads scalar, bool, struct and array global consts");
+    CHECK_EQ(result.exitCode, 21,
+             "global const reads agree with the native backend");
+}
+
+void test_abi_exec_19_runtime_panic() {
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-runtime-panic";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "fn main(): i32 {\n"
+              "    var x: ?i32 = null;\n"
+              "    return must x;\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "runtime-panic source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Trap,
+          "`must` on null is a runtime trap, not an unsupported terminator");
+    CHECK_EQ(result.message, std::string("R10003: optional value is null"),
+             "the interpreter reports the same trap text as the VM");
+}
+
+void test_abi_exec_20_range_for_in() {
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-range-for";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "fn main(): i32 {\n"
+              "    var total: i32 = 0;\n"
+              "    for (i in 0..4) { total = total + i; }\n"
+              "    return total;\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "range for-in source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter runs a range for-in without reading past the type table");
+    CHECK_EQ(result.exitCode, 10, "the inclusive range sum agrees with the native backend");
+}
+
+void test_abi_exec_21_defer() {
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-defer";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "fn main(): i32 {\n"
+              "    var x: i32 = 0;\n"
+              "    var y: i32 = 0;\n"
+              "    defer { x = x + 1; y = y + 2; }\n"
+              "    x = 10;\n"
+              "    y = 20;\n"
+              "    return x + y;\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "defer source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter runs a defer body for its side effects");
+    CHECK_EQ(result.exitCode, 33, "deferred assignments agree with the native backend");
+}
+
 void test_abi_exec_02_cli_interpreted() {
 #ifdef ZITHC_BINARY
     const fs::path root = fs::temp_directory_path() / "zith-abi-execution-cli";
@@ -461,6 +596,10 @@ void test_abi_execution() {
     test_abi_exec_15_structural_equality();
     test_abi_exec_16_for_in_slice_elements();
     test_abi_exec_17_checked_slice_and_index();
+    test_abi_exec_18_global_const();
+    test_abi_exec_19_runtime_panic();
+    test_abi_exec_20_range_for_in();
+    test_abi_exec_21_defer();
     test_abi_exec_02_cli_interpreted();
 }
 

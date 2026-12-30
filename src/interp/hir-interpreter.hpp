@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace zith::interp {
@@ -18,6 +19,10 @@ enum class HirInterpStatus : uint8_t {
     UnsupportedExpr,
     MissingExtern,
     InternalError,
+    /// The program executed a `HirRuntimePanic` (`must` on null, an unchecked
+    /// bounds failure, `panic(...)`). Mirrors the VM's trap, not a compiler
+    /// limitation, so callers can report it as a runtime failure.
+    Trap,
 };
 
 struct HirInterpResult {
@@ -80,6 +85,8 @@ private:
     common::TestOutputBuffer output_;
     std::vector<RuntimeObject> objects_;
     size_t slotCount_ = 0;
+    /// Module-scoped `const` initializers, keyed by the interned global name.
+    std::unordered_map<memory::InternedId, hir::HirExprId> global_consts_;
 
     bool findFunction(std::string_view name, const hir::HirFunction *&fn) const;
     const hir::HirFunction *findMain() const;
@@ -103,6 +110,9 @@ private:
     /// (structs, arrays, tagged optionals). Scalars compare by value, pointers
     /// by identity.
     bool structuralEquals(const Value &a, const Value &b) const;
+    /// Evaluates a module-scoped `const` initializer, returning a fresh clone
+    /// for aggregates so a caller cannot mutate the shared constant.
+    Value loadGlobalConst(memory::InternedId name, Frame &frame, HirInterpResult &result);
     Value eval(hir::HirExprId id, Frame &frame, HirInterpResult &result);
     bool runFunction(const hir::HirFunction &fn, memory::DynArray<Value> &args,
                      Value &returnValue, HirInterpResult &result);

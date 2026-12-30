@@ -1419,3 +1419,61 @@ read the length and the payload. Regression:
 `test_abi_exec_17_checked_slice_and_index` in `tests/test-abi-execution.cpp`
 (returns 9; checked sub-slice plus a checked index). Verified against native
 and the VM.
+
+### BO. HIR interpreter read past the type table on a synthesized `And`/`Or`
+
+`intWidthOf` (added for BI) called `types_.lookup(type)` unconditionally.
+`TypeIntern::lookup` indexes the type table without a bounds check, and the
+range-for lowering emits the bounds conjunction (`counter >= lo && counter
+<= hi`) as a `HirBinary` with `operand_type = kInvalidType`. The interpreter's
+`HirBinary` integer path called `intWidthOf(kInvalidType)`, read
+`types_[kInvalidType]` (index `~0u`) and crashed with an AddressSanitizer
+heap-buffer-overflow (`zithc --interpreted run` on any `for (i in lo..hi)`,
+exit 11). Native and the VM ran the same program fine. A program that had only
+ever used a range for-in therefore looked like an interpreter limitation but
+was a memory error.
+
+Fix: `intWidthOf` and `isNicheOptional` now gate on `types_.kindOf` (which
+bounds-checks) before the unguarded `lookup`, so a missing type falls back to
+the int64 default instead of reading out of bounds. Regression:
+`test_abi_exec_20_range_for_in` in `tests/test-abi-execution.cpp`
+(returns 10). Verified under ASan+UBSan and against native and the VM.
+
+### BP. HIR interpreter could not load a module-scoped `const`
+
+`HirGlobalConstLoad` was unhandled, so any reference to a top-level `const`
+(`const N: i32 = 42; ... return N;`) failed with "does not support expression
+kind 29" while native read the global. `const` covers scalars, `bool`, `char`,
+structs and arrays. The VM v2 lowering has the same gap ("unsupported HIR
+expression kind 29 in v2 lowering").
+
+Fix: the interpreter indexes every `HirGlobalConst` initializer by its interned
+name in the constructor and evaluates it on demand, cloning an aggregate so a
+caller cannot mutate the shared constant. Regression:
+`test_abi_exec_18_global_const` in `tests/test-abi-execution.cpp` (returns 21).
+The VM gap is left open and recorded here; native and the interpreter now
+agree.
+
+### BQ. HIR interpreter reported a runtime trap as an unsupported terminator
+
+A `HirRuntimePanic` terminator (`must` on null, an unchecked bounds failure)
+was not recognised, so `var x: ?i32 = null; return must x;` failed with
+"unsupported terminator" instead of the runtime trap the program actually
+performed. Native `llvm.trap`s (exit 132) and the VM reports `R10003`.
+
+Fix: a new `HirInterpStatus::Trap` carries the trap; the terminator (and a
+panic reached as a plain expression) sets it with the VM's message text
+(`R10003: optional value is null`, otherwise `R<code>`), and the CLI flushes
+any output printed before the trap. Regression:
+`test_abi_exec_19_runtime_panic` in `tests/test-abi-execution.cpp`. Verified
+against the VM's message and native's trap.
+
+### BR. HIR interpreter did not run `defer` blocks
+
+`HirCleanup` (a lowered `defer { ... }`) was unhandled, so any function with a
+`defer` failed with "does not support expression kind 28" while native ran the
+deferred body. Fix: the interpreter evaluates each queued cleanup expression
+for its side effects and returns the last value, matching `emitCleanup`.
+Regression: `test_abi_exec_21_defer` in `tests/test-abi-execution.cpp`
+(returns 33). Verified against native on single, multiple, block-scoped and
+loop-body deferrals.

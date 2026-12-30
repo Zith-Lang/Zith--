@@ -37,6 +37,15 @@ std::int64_t normalizeIntBits(std::uint64_t bits, unsigned width, bool is_signed
     return static_cast<std::int64_t>(low);
 }
 
+// The text a runtime trap reports. `R10003` (a `must` on null) keeps the same
+// descriptive suffix the VM uses so `--interpreted` and `--virtual-machine`
+// agree; every other code is a bare `R<code>`.
+std::string panicMessage(std::uint32_t code) {
+    if (code == 10003U)
+        return "R10003: optional value is null";
+    return "R" + std::to_string(code);
+}
+
 } // namespace
 
 HirInterpreter::HirInterpreter(const hir::HirModule &module, const memory::StringInterner &interner,
@@ -61,6 +70,10 @@ HirInterpreter::HirInterpreter(const hir::HirModule &module, const memory::Strin
     for (size_t index = 0; index < module_.exprCount(); ++index)
         visitSlot(module_.getExpr(static_cast<hir::HirExprId>(index)));
     slotCount_ = std::max(slotCount_, module_.attrs().slotCount());
+    for (size_t index = 0; index < module_.getGlobalConstCount(); ++index) {
+        const auto &global = module_.getGlobalConst(index);
+        global_consts_.emplace(global.name, global.init);
+    }
 }
 
 uint32_t HirInterpreter::addObject(types::TypeId type) {
@@ -101,6 +114,12 @@ bool HirInterpreter::isAggregateType(types::TypeId type) const {
 bool HirInterpreter::intWidthOf(types::TypeId type, unsigned &width, bool &is_signed) const {
     if (types_.kindOf(type) == types::TypeKind::Enum)
         type = types_.getEnumDef(type).underlying;
+    // `kindOf` bounds-checks; `lookup` does not, and `operand_type` is
+    // `kInvalidType` on a synthesized `And`/`Or` (e.g. the range-for bounds
+    // conjunction). Guarding with `kindOf` keeps a missing type from reading
+    // past the type table.
+    if (types_.kindOf(type) != types::TypeKind::Int)
+        return false;
     const auto *int_type = std::get_if<types::TypeInt>(&types_.lookup(type));
     if (int_type == nullptr)
         return false;
@@ -110,6 +129,8 @@ bool HirInterpreter::intWidthOf(types::TypeId type, unsigned &width, bool &is_si
 }
 
 bool HirInterpreter::isNicheOptional(types::TypeId type) const {
+    if (types_.kindOf(type) != types::TypeKind::Optional)
+        return false;
     const auto *optional = std::get_if<types::TypeOptional>(&types_.lookup(type));
     if (optional == nullptr)
         return false;
@@ -173,6 +194,28 @@ HirInterpreter::Value HirInterpreter::cloneAggregate(const Value &value) {
     clone.kind   = Value::Kind::Aggregate;
     clone.object = object;
     return clone;
+}
+
+HirInterpreter::Value HirInterpreter::loadGlobalConst(memory::InternedId name, Frame &frame,
+                                                      HirInterpResult &result) {
+    const auto found = global_consts_.find(name);
+    if (found == global_consts_.end() || found->second == hir::kInvalidHirExpr) {
+        result.status   = HirInterpStatus::UnsupportedExpr;
+        result.exitCode = 1;
+        result.message  = "HIR interpreter could not resolve global const '" +
+                         std::string(interner_.lookup(name)) + "'";
+        return {};
+    }
+    // A `const` is immutable and shared. Evaluate its initializer in the
+    // current frame (nested consts like `const B = A` resolve recursively) and
+    // hand back a fresh clone so a caller that writes through the value cannot
+    // corrupt the constant for the next reader.
+    auto value = eval(found->second, frame, result);
+    if (result.status != HirInterpStatus::Ok)
+        return {};
+    if (value.kind == Value::Kind::Aggregate)
+        return cloneAggregate(value);
+    return value;
 }
 
 bool HirInterpreter::readByte(const Value &pointer, size_t index, char &value) const {
@@ -424,7 +467,12 @@ HirInterpResult HirInterpreter::runMain() {
     if (!runFunction(*main, args, ret, result)) {
         if (result.status == HirInterpStatus::Ok)
             result.status = HirInterpStatus::InternalError;
-        result.exitCode = 1;
+        // A trap already set its own exit code; a genuine failure did not.
+        if (result.status != HirInterpStatus::Trap)
+            result.exitCode = 1;
+        // Keep anything printed before the trap, matching the VM, which
+        // returns its output buffer alongside a `RunStatus::Trap`.
+        result.output = output_.take();
         return result;
     }
 
@@ -1479,6 +1527,26 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
             } else if constexpr (std::is_same_v<T, hir::HirRet>) {
                 return node.value == hir::kInvalidHirExpr ? Value{}
                                                           : eval(node.value, frame, result);
+            } else if constexpr (std::is_same_v<T, hir::HirGlobalConstLoad>) {
+                return loadGlobalConst(node.name, frame, result);
+            } else if constexpr (std::is_same_v<T, hir::HirRuntimePanic>) {
+                // A panic reached as a plain expression (not a block
+                // terminator) traps the same way.
+                result.status   = HirInterpStatus::Trap;
+                result.exitCode = 1;
+                result.message  = panicMessage(node.code);
+                return {};
+            } else if constexpr (std::is_same_v<T, hir::HirCleanup>) {
+                // A `defer` block: evaluate each queued expression for its
+                // side effects (the assignments that make up the body) and
+                // hand back the last value, matching `emitCleanup`.
+                Value last;
+                for (const auto cleanup_expr : node.exprs) {
+                    last = eval(cleanup_expr, frame, result);
+                    if (result.status != HirInterpStatus::Ok)
+                        return {};
+                }
+                return last;
             } else if constexpr (std::is_same_v<T, hir::HirBranch>) {
                 const auto cond = eval(node.cond, frame, result);
                 if (result.status != HirInterpStatus::Ok)
@@ -1577,6 +1645,17 @@ bool HirInterpreter::runFunction(const hir::HirFunction &fn, memory::DynArray<Va
                 return false;
             block = frame.block;
             continue;
+        }
+        if (const auto *panic = std::get_if<hir::HirRuntimePanic>(&terminator)) {
+            // `HirRuntimePanic` is a real runtime trap, not a compiler gap: the
+            // native backend calls `__zith_runtime_panic` and `llvm.trap`s and
+            // the VM returns `RunStatus::Trap`. Report it the same way the VM
+            // does (`R<code>`) so `--interpreted` matches `--virtual-machine`
+            // instead of claiming the terminator is unsupported.
+            result.status   = HirInterpStatus::Trap;
+            result.exitCode = 1;
+            result.message  = panicMessage(panic->code);
+            return false;
         }
 
         result.status   = HirInterpStatus::UnsupportedExpr;

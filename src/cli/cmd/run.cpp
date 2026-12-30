@@ -120,6 +120,10 @@ int execute(const Options &opts) {
                                                session.types());
             auto result = interpreter.runMain();
             if (result.status != interp::HirInterpStatus::Ok) {
+                // Flush whatever the program printed before it trapped, the
+                // way the VM path does, so the output is not lost.
+                std::fwrite(result.output.data(), 1U, result.output.size(), stdout);
+                std::fflush(stdout);
                 if (result.message.empty())
                     result.message = "HIR interpreter could not execute the program";
                 err.red("[error]");
