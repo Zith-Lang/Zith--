@@ -1183,3 +1183,62 @@ Fix: `lowerArrayLiteral` now wraps a non-erased optional element with the plain
 skips the wrap when the element is already optional. Regression:
 `test_array_of_optional_elements_runtime` in `tests/test-codegen.cpp` (fails
 before the fix with an R10003 trap).
+
+### BE. A pack-spread member was never erased into a `dyn`/`opaque`/optional parameter
+
+`total(...pair)` where `total(a: dyn Speak, b: dyn Speak)` and `pair` is a pack
+of concrete values aborted native codegen with `E5001 IR verification failed`
+(`Call parameter type does not match function signature!`). Every argument
+coercion in the call-argument loop was guarded with `!arg.isPackMember()`, so a
+spread member skipped the `dyn`/`opaque`/`?dyn` erasure entirely and the raw
+concrete aggregate was passed where the fat pointer (or tagged opaque, or
+optional-erased payload) was expected. The guard existed because a pack-spread
+member shares one pack-typed source expression with its siblings, so
+`semaTypeOfExpr(source)` reports the pack type, not the member's own type, and
+the per-expression coercion lookups (`dynSourceTypes`, `opaqueSourceTypes`)
+cannot recover the concrete member type.
+
+Fix: a new shared helper `HirLowerModern::lowerEraseArgumentToParam` erases an
+already-lowered argument to its parameter's `dyn`, `opaque`, or
+optional-of-erased shape, taking the argument's own sema type directly so the
+pack-member case bypasses the expression lookups. The old inline coercions in
+`lowerCall` (`src/sema/hir-lower-call.cpp`), the `jump` argument loops
+(`src/sema/hir-lower-stmt.cpp`), and the auto-collected variadic tail
+(`lowerExpandedVariadicSliceTail` in `src/sema/hir-lower-expr-value.cpp`) all
+route through it. The `lowerCoerceToDyn`/`lowerCoerceToOpaque`/
+`lowerCoerceToOptionalErased` helpers were split into `...Concrete` variants
+that take the concrete source type directly. The `?dyn` lvalue-place
+optimization is threaded through the concrete variant so `var a: ?dyn T = c;
+var b: ?dyn T = c; a == b` still shares one data pointer (this was a real
+regression in an intermediate revision, caught by the `dyn_vtable_identity`
+case of `test-stdlib-parity`). Regressions:
+`test_pack_spread_dyn_arguments_runtime` and
+`test_pack_spread_opaque_arguments_runtime` in `tests/test-codegen.cpp`.
+
+### BF. `musttail` reused the caller frame and clobbered the `dyn`/`opaque` spill
+
+`state Relay(c: Cat): i32 { jump Start(c); }` where
+`state Start(x: dyn Speak)` compiled but returned a nondeterministic exit code
+(observed 24, 56, 152, 248 across runs). Erasing the concrete argument builds
+the `dyn` fat pointer from a spill in `Relay`'s frame
+(`emitMakeDyn`/`emitMakeOpaque` hoist an alloca and store the aggregate there).
+The state transition was emitted as a `musttail call tailcc`, which lets the
+callee reuse the caller's frame, so `Start` clobbered the spill before reading
+the data pointer. The bug is independent of the pack-spread fix and predates it:
+at HEAD a concrete-to-`dyn`/`opaque` `jump` failed IR verification, and an
+opaque-to-opaque `jump` already returned garbage. Dropping `musttail` globally
+is not acceptable because the interpreter benchmark depends on the
+constant-stack `state`/`jump` trampoline.
+
+Fix: `CodeGenEmit::emitStateTailCall` (`src/codegen/codegen-emit-stmt.cpp`) now
+analyses the emitted arguments (and the indirect callee). When an argument is,
+or is built from, the address of a stack allocation in the current function, it
+emits a plain `tailcc` call instead of `musttail`, keeping the frame alive. The
+analysis follows stores into frame slots, so a `dyn` round-tripped through a
+local is caught, while a slice or pointer parameter forwarded from an ancestor
+frame keeps `musttail`. Regressions:
+`test_state_jump_dyn_argument_frame_lifetime_runtime`,
+`test_state_jump_dyn_local_frame_lifetime_runtime`, and
+`test_state_jump_value_keeps_musttail` in `tests/test-codegen.cpp`. The
+interpreter benchmark still emits `musttail` for every handler jump and stays
+constant-stack.

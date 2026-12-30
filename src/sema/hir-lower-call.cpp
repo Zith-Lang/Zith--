@@ -705,27 +705,14 @@ hir::HirExprId HirLowerModern::lowerCall(const frontend::Expression &expr) {
                 ? argument
                 : lowerCoerceToTarget(param_type, source_id, argument);
         if (param_sema_raw != sema::modern::kInvalidTypeId) {
-            const auto param_sema = param_sema_raw;
-            if (sema_.typeTable().kindOf(param_sema) == sema::modern::TypeKind::Dyn ||
-                sema_.typeTable().kindOf(sema_.typeTable().canonical(param_sema)) ==
-                    sema::modern::TypeKind::Dyn) {
-                if (!arg.isPackMember())
-                    lowered_argument =
-                        lowerCoerceToDyn(param_sema, source_id, lowered_argument, param_sema);
-            } else if (!arg.isPackMember()) {
-                lowered_argument =
-                    lowerCoerceToOpaque(param_sema, source_id, lowered_argument);
-            }
-            const auto arg_sema = arg.type;
-            if (!arg.isPackMember() && types_.kindOf(param_type) == types::TypeKind::Optional) {
-                const auto erased = lowerCoerceToOptionalErased(
-                    param_type, param_sema, source_id, lowered_argument);
-                if (erased != hir::kInvalidHirExpr)
-                    lowered_argument = erased;
-                else
-                    lowered_argument = lowerCoerceToOptionalDepth(param_type, param_sema, arg_sema,
-                                                                  lowered_argument);
-            }
+            // A pack-spread member shares its source expression with every
+            // sibling member, so its own concrete type comes from the expanded
+            // argument (`arg.type`), not from the (pack-typed) source
+            // expression that `semaTypeOfExpr` would report. The helper supplies
+            // it directly so `dyn`/`opaque`/`?dyn` erasure still runs for the
+            // member.
+            lowered_argument = lowerEraseArgumentToParam(param_sema_raw, source_id, arg.type,
+                                                         arg.isPackMember(), lowered_argument);
         }
         args.push(lowered_argument);
     }

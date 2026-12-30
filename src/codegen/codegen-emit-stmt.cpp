@@ -2,11 +2,78 @@
 
 #include "llvm/IR/CallingConv.h"
 
+#include <llvm/ADT/SmallPtrSet.h>
+#include <llvm/ADT/SmallVector.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
 
 namespace zith::codegen {
+
+namespace {
+
+/// True when `value` is, or is built from, the address of a stack allocation in
+/// `fn`. A state transition that forwards such a pointer cannot use `musttail`:
+/// the callee is free to reuse the caller's frame, so the storage the pointer
+/// refers to (a `dyn`/`opaque` spill, a `&local`, or a slice of a local) is
+/// clobbered before the callee reads it. Loads are treated as opaque, so an
+/// ordinary slice/pointer forwarded from a parameter slot does not trip the
+/// check and keeps the constant-stack `musttail` path.
+bool referencesFrameStorage(llvm::Value *value, const llvm::Function *fn) {
+    llvm::SmallPtrSet<llvm::Value *, 16> seen;
+    llvm::SmallVector<llvm::Value *, 16> worklist;
+    worklist.push_back(value);
+    while (!worklist.empty()) {
+        llvm::Value *current = worklist.pop_back_val();
+        if (current == nullptr || !seen.insert(current).second)
+            continue;
+        if (auto *alloca = llvm::dyn_cast<llvm::AllocaInst>(current)) {
+            if (alloca->getFunction() == fn)
+                return true;
+            continue;
+        }
+        // A load from a frame slot is only frame-relative when what was stored
+        // there points into the frame. Follow the stores into that slot so a
+        // `dyn`/`opaque` round-tripped through a local still trips the check,
+        // while a slice/pointer parameter forwarded from an ancestor frame does
+        // not (the stored value's own pointer is not an alloca in `fn`).
+        if (auto *load = llvm::dyn_cast<llvm::LoadInst>(current)) {
+            auto *slot =
+                llvm::dyn_cast<llvm::AllocaInst>(load->getPointerOperand()->stripPointerCasts());
+            if (slot != nullptr && slot->getFunction() == fn) {
+                for (llvm::User *user : slot->users()) {
+                    auto *store = llvm::dyn_cast<llvm::StoreInst>(user);
+                    if (store != nullptr && store->getPointerOperand()->stripPointerCasts() == slot)
+                        worklist.push_back(store->getValueOperand());
+                }
+            }
+            continue;
+        }
+        if (auto *inst = llvm::dyn_cast<llvm::Instruction>(current)) {
+            for (llvm::Value *operand : inst->operands()) {
+                if (operand != nullptr)
+                    worklist.push_back(operand);
+            }
+        }
+    }
+    return false;
+}
+
+/// `musttail` is only sound when no argument (or the callee) points into the
+/// caller's frame. Otherwise the tail call still carries the tail calling
+/// convention but keeps the frame alive across the call.
+bool tailCallEscapesFrame(llvm::Value *callee, llvm::ArrayRef<llvm::Value *> args,
+                          const llvm::Function *fn) {
+    if (callee != nullptr && referencesFrameStorage(callee, fn))
+        return true;
+    for (llvm::Value *arg : args) {
+        if (arg != nullptr && referencesFrameStorage(arg, fn))
+            return true;
+    }
+    return false;
+}
+
+} // namespace
 
 llvm::Value *CodeGenEmit::emitBody(const hir::HirFunction &fn, const hir::HirModule &mod) {
     if (!fn.hasBody)
@@ -63,7 +130,12 @@ llvm::Value *CodeGenEmit::emitStateTailCall(const hir::HirStateTailCall &tail,
             callee = builder_.CreateBitCast(callee, pointer_type);
         auto *call = builder_.CreateCall(fn_type, callee, args);
         call->setCallingConv(llvm::CallingConv::Tail);
-        call->setTailCallKind(llvm::CallInst::TCK_MustTail);
+        // A `dyn`/`opaque` argument built in this frame points at a frame-local
+        // spill. `musttail` would let the callee reuse this frame and clobber
+        // it, so fall back to a plain tailcc call that keeps the frame alive.
+        call->setTailCallKind(tailCallEscapesFrame(callee, args, current_fn)
+                                  ? llvm::CallInst::TCK_None
+                                  : llvm::CallInst::TCK_MustTail);
         if (fn_type->getReturnType()->isVoidTy())
             return builder_.CreateRetVoid();
         return builder_.CreateRet(call);
@@ -103,7 +175,11 @@ llvm::Value *CodeGenEmit::emitStateTailCall(const hir::HirStateTailCall &tail,
     }
 
     auto *call = builder_.CreateCall(fn, args);
-    call->setTailCallKind(llvm::CallInst::TCK_MustTail);
+    // See the indirect path above: a frame-local `dyn`/`opaque` argument makes
+    // `musttail` unsound because the callee reuses the caller's frame.
+    call->setTailCallKind(tailCallEscapesFrame(fn, args, current_fn)
+                              ? llvm::CallInst::TCK_None
+                              : llvm::CallInst::TCK_MustTail);
     call->setCallingConv(llvm::CallingConv::Tail);
     if (fn->getReturnType()->isVoidTy())
         return builder_.CreateRetVoid();

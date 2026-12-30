@@ -1420,9 +1420,13 @@ hir::HirExprId HirLowerModern::lowerExpandedVariadicSliceTail(
         } else {
             argument = lowerExpr(inner_id);
         }
-        if (!arg.isPackMember() && sema_element &&
-            sema_.typeTable().kindOf(sema_element) == sema::modern::TypeKind::Dyn)
-            argument = lowerCoerceToDyn(sema_element, inner_id, argument, sema_element);
+        // Erase each tail element to the slice's element type. A pack-spread
+        // member shares the pack-typed source expression, so its own type comes
+        // from `arg.type`; the helper handles both cases (and `opaque`, not just
+        // `dyn`).
+        if (sema_element)
+            argument = lowerEraseArgumentToParam(sema_element, inner_id, arg.type,
+                                                 arg.isPackMember(), argument);
         if (annotated) {
             if (inner_is_borrow_pointer) {
                 argument = lowerExpr(inner_id);
@@ -1478,6 +1482,19 @@ hir::HirExprId HirLowerModern::lowerCoerceToDyn(sema::modern::TypeId target,
     const sema::modern::TypeId concrete_sema =
         dyn_source_ptr != nullptr ? sema_.typeTable().stripQualifiers(*dyn_source_ptr)
                                   : coerced_sema;
+    return lowerCoerceToDynConcrete(target, concrete_sema, value, target_sema, expression);
+}
+
+hir::HirExprId HirLowerModern::lowerCoerceToDynConcrete(sema::modern::TypeId target,
+                                                        sema::modern::TypeId concrete_sema,
+                                                        hir::HirExprId value,
+                                                        sema::modern::TypeId target_sema,
+                                                        frontend::ExprId place_expression) {
+    const types::TypeId target_hir = lowerType(target);
+    if (value == hir::kInvalidHirExpr || types_.kindOf(target_hir) != types::TypeKind::Dyn ||
+        current_module_ == nullptr)
+        return value;
+    concrete_sema = sema_.typeTable().stripQualifiers(concrete_sema);
     const auto *concrete_struct  = sema_.typeTable().struct_type(concrete_sema);
     const auto *concrete_enum    = sema_.typeTable().enum_type(concrete_sema);
     const auto *concrete_union   = sema_.typeTable().union_type(concrete_sema);
@@ -1805,8 +1822,8 @@ hir::HirExprId HirLowerModern::lowerCoerceToDyn(sema::modern::TypeId target,
         // is passed by address so a mutating receiver updates the original.
         // Non-place sources (literals, calls, temporaries) keep the codegen
         // spill and `value_is_place` stays false.
-        if (expression) {
-            const auto address = lowerLValueAddr(expression);
+        if (place_expression) {
+            const auto address = lowerLValueAddr(place_expression);
             if (address != hir::kInvalidHirExpr) {
                 make.value          = address;
                 make.value_is_place = true;
@@ -1830,6 +1847,16 @@ hir::HirExprId HirLowerModern::lowerCoerceToOpaque(sema::modern::TypeId target,
     if (source_id == nullptr)
         return value;
     const sema::modern::TypeId source_sema = substituteCurrentInstance(*source_id);
+    return lowerCoerceToOpaqueConcrete(target, source_sema, value);
+}
+
+hir::HirExprId HirLowerModern::lowerCoerceToOpaqueConcrete(sema::modern::TypeId target,
+                                                           sema::modern::TypeId source_sema,
+                                                           hir::HirExprId value) {
+    const types::TypeId target_hir = lowerType(target);
+    if (value == hir::kInvalidHirExpr || current_module_ == nullptr ||
+        types_.kindOf(target_hir) != types::TypeKind::OpaqueTagged)
+        return value;
     const types::TypeId source_type = lowerType(source_sema);
     if (source_type == types::kErrorType || source_type == types::kInvalidType)
         return value;
@@ -1937,7 +1964,27 @@ hir::HirExprId HirLowerModern::lowerCoerceToOptionalErased(types::TypeId target_
         if (source_sema != sema::modern::kInvalidTypeId &&
             sema_.typeTable().kindOf(source_sema) == sema::modern::TypeKind::Optional)
             return hir::kInvalidHirExpr;
+        return lowerCoerceToOptionalErasedConcrete(target_opt_hir, target_opt_sema, source_sema,
+                                                   value, expression);
     }
+    return hir::kInvalidHirExpr;
+}
+
+hir::HirExprId HirLowerModern::lowerCoerceToOptionalErasedConcrete(
+    types::TypeId target_opt_hir, sema::modern::TypeId target_opt_sema,
+    sema::modern::TypeId source_sema, hir::HirExprId value,
+    frontend::ExprId place_expression) {
+    if (value == hir::kInvalidHirExpr)
+        return value;
+    if (target_opt_sema == sema::modern::kInvalidTypeId)
+        return hir::kInvalidHirExpr;
+    // Only a bare payload needs erasure. When the source is already optional
+    // the caller's depth wrap owns the coercion, and erasing here would add a
+    // second `Some` layer around an already-optional value.
+    const sema::modern::TypeId stripped_source = sema_.typeTable().stripQualifiers(source_sema);
+    if (stripped_source != sema::modern::kInvalidTypeId &&
+        sema_.typeTable().kindOf(stripped_source) == sema::modern::TypeKind::Optional)
+        return hir::kInvalidHirExpr;
     const auto *optional =
         sema_.typeTable().optional(sema_.typeTable().stripQualifiers(target_opt_sema));
     if (optional == nullptr)
@@ -1945,9 +1992,10 @@ hir::HirExprId HirLowerModern::lowerCoerceToOptionalErased(types::TypeId target_
     const sema::modern::TypeId inner_sema = sema_.typeTable().stripQualifiers(optional->inner);
     const TypeKind inner_kind             = sema_.typeTable().kindOf(inner_sema);
     if (inner_kind == TypeKind::Dyn) {
-        value = lowerCoerceToDyn(inner_sema, expression, value, inner_sema);
+        value = lowerCoerceToDynConcrete(inner_sema, stripped_source, value, inner_sema,
+                                         place_expression);
     } else if (inner_kind == TypeKind::Opaque) {
-        value = lowerCoerceToOpaque(inner_sema, expression, value);
+        value = lowerCoerceToOpaqueConcrete(inner_sema, stripped_source, value);
     } else {
         // The payload needs no erasure; let the caller use the plain wrap.
         return hir::kInvalidHirExpr;
@@ -1958,6 +2006,41 @@ hir::HirExprId HirLowerModern::lowerCoerceToOptionalErased(types::TypeId target_
     some.type  = target_opt_hir;
     some.value = value;
     return addExpr(std::move(some));
+}
+
+hir::HirExprId HirLowerModern::lowerEraseArgumentToParam(sema::modern::TypeId param_sema,
+                                                         frontend::ExprId source_id,
+                                                         sema::modern::TypeId arg_sema,
+                                                         bool is_pack_member,
+                                                         hir::HirExprId value) {
+    if (value == hir::kInvalidHirExpr || param_sema == sema::modern::kInvalidTypeId)
+        return value;
+    const sema::modern::TypeId member_sema =
+        is_pack_member ? substituteCurrentInstance(arg_sema) : sema::modern::kInvalidTypeId;
+    const bool param_is_dyn =
+        sema_.typeTable().kindOf(param_sema) == sema::modern::TypeKind::Dyn ||
+        sema_.typeTable().kindOf(sema_.typeTable().canonical(param_sema)) ==
+            sema::modern::TypeKind::Dyn;
+    if (param_is_dyn) {
+        value = is_pack_member
+                    ? lowerCoerceToDynConcrete(param_sema, member_sema, value, param_sema)
+                    : lowerCoerceToDyn(param_sema, source_id, value, param_sema);
+    } else {
+        value = is_pack_member ? lowerCoerceToOpaqueConcrete(param_sema, member_sema, value)
+                               : lowerCoerceToOpaque(param_sema, source_id, value);
+    }
+    const types::TypeId param_type = lowerType(param_sema);
+    const sema::modern::TypeId erased_source = is_pack_member ? member_sema : arg_sema;
+    if (types_.kindOf(param_type) == types::TypeKind::Optional) {
+        const auto erased =
+            is_pack_member
+                ? lowerCoerceToOptionalErasedConcrete(param_type, param_sema, erased_source, value)
+                : lowerCoerceToOptionalErased(param_type, param_sema, source_id, value);
+        value = erased != hir::kInvalidHirExpr
+                    ? erased
+                    : lowerCoerceToOptionalDepth(param_type, param_sema, erased_source, value);
+    }
+    return value;
 }
 
 } // namespace modern

@@ -415,8 +415,9 @@ bool HirLowerModern::lowerStatement(frontend::StmtId id, hir::HirExprId &last_va
                     return false;
                 argument = lowerCoerceToTarget(lowerType(target_fn->params[index]),
                                                statement.arguments[index], argument);
-                argument = lowerCoerceToOpaque(target_fn->params[index], statement.arguments[index],
-                                               argument);
+                argument = lowerEraseArgumentToParam(
+                    target_fn->params[index], statement.arguments[index],
+                    semaTypeOfExpr(statement.arguments[index]), false, argument);
                 tail.call.argument_types.push(lowerType(target_fn->params[index]));
                 tail.call.args.push(argument);
             }
@@ -493,12 +494,13 @@ bool HirLowerModern::lowerStatement(frontend::StmtId id, hir::HirExprId &last_va
             }
             if (argument == hir::kInvalidHirExpr)
                 return false;
-            if (!arg.isPackMember()) {
-                argument = lowerCoerceToTarget(lowerType(target_fn->params[lowered_fixed]),
-                                               arg.source, argument);
-                argument =
-                    lowerCoerceToOpaque(target_fn->params[lowered_fixed], arg.source, argument);
-            }
+            const auto param_sema = target_fn->params[lowered_fixed];
+            if (!arg.isPackMember())
+                argument = lowerCoerceToTarget(lowerType(param_sema), arg.source, argument);
+            // A state transition erases each concrete argument to its parameter's
+            // `dyn`/`opaque`/optional shape, exactly as an ordinary call does.
+            argument = lowerEraseArgumentToParam(param_sema, arg.source, arg.type,
+                                                 arg.isPackMember(), argument);
             tail.call.argument_types.push(lowerType(target_fn->params[lowered_fixed]));
             tail.call.args.push(argument);
         }
@@ -561,9 +563,9 @@ bool HirLowerModern::lowerStatement(frontend::StmtId id, hir::HirExprId &last_va
                     return false;
                 if (!arg.isPackMember()) {
                     argument = lowerCoerceToTarget(slice_type, arg.source, argument);
-                    argument =
-                        lowerCoerceToOpaque(target_fn->params[slice_index], arg.source, argument);
                 }
+                argument = lowerEraseArgumentToParam(target_fn->params[slice_index], arg.source,
+                                                     arg.type, arg.isPackMember(), argument);
                 tail.call.argument_types.push(lowerType(target_fn->params[slice_index]));
                 tail.call.args.push(argument);
             }

@@ -4588,6 +4588,50 @@ static void test_pack_spread_runtime() {
     CHECK_EQ(r.exitCode, 15, "pack members are passed in written order");
 }
 
+// A pack-spread member whose own type differs from the (pack-typed) source
+// expression must still be erased into a `dyn` parameter. Before the fix the
+// dyn/opaque/optional coercion was skipped for every pack member, so the raw
+// concrete aggregate was passed where the fat pointer was expected and LLVM
+// aborted with "Call parameter type does not match function signature!".
+static void test_pack_spread_dyn_arguments_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm",
+            "interface Speak { fn value(self): i32 }\n"
+            "struct Cat { n: i32, fn value(self): i32 { self.n } }\n"
+            "fn total(a: dyn Speak, b: dyn Speak): i32 { return a.value() + b.value(); }\n"
+            "fn main(): i32 {\n"
+            "    var c1: Cat = Cat { n: 3 };\n"
+            "    var c2: Cat = Cat { n: 4 };\n"
+            "    let pair = |c1, c2|;\n"
+            "    return total(...pair);\n"
+            "}\n");
+    auto r = t.run();
+    CHECK(r.usedModern, "pack-spread dyn arguments use the modern codegen pipeline");
+    CHECK(r.ok, "a pack spread of concrete values into dyn parameters compiles");
+    CHECK_EQ(r.errorCount, 0u, "the pack-spread dyn call module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 7, "each spread member erases to a fat pointer and dispatches");
+}
+
+// The `opaque` parameter is the same defect class as `dyn`: the concrete
+// member must be tagged and erased, not passed as the raw aggregate.
+static void test_pack_spread_opaque_arguments_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm",
+            "struct Cat { n: i32 }\n"
+            "fn first(a: opaque, b: opaque): i32 { return 1; }\n"
+            "fn main(): i32 {\n"
+            "    var c1: Cat = Cat { n: 3 };\n"
+            "    var c2: Cat = Cat { n: 4 };\n"
+            "    let pair = |c1, c2|;\n"
+            "    return first(...pair);\n"
+            "}\n");
+    auto r = t.run();
+    CHECK(r.usedModern, "pack-spread opaque arguments use the modern codegen pipeline");
+    CHECK(r.ok, "a pack spread of concrete values into opaque parameters compiles");
+    CHECK_EQ(r.errorCount, 0u, "the pack-spread opaque call module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 1, "each spread member erases into a tagged opaque payload");
+}
+
 static void test_pack_spread_selects_overload_runtime() {
     ModernFileCodegenTest t;
     t.write("main.zithm", "fn choose(first: i32, second: i32): i32 { return 1; }\n"
@@ -4873,6 +4917,74 @@ static void test_pack_spread_state_dock_and_jump_runtime() {
     auto r = t.run();
     CHECK(r.ok, "pack spreads in dock and jump compile, link, and run");
     CHECK_EQ(r.exitCode, 0, "dock and jump receive expanded state arguments");
+}
+
+// A state transition that erases a concrete value into a `dyn` parameter builds
+// the fat pointer from a spill in the caller's frame. `musttail` lets the callee
+// reuse that frame, so the spill was clobbered before the callee read it and the
+// handler returned garbage (nondeterministic exit codes). Codegen now drops
+// `musttail` when a tail-call argument points into the current frame, while
+// ordinary value transitions keep the constant-stack `musttail` path.
+static void test_state_jump_dyn_argument_frame_lifetime_runtime() {
+    ModernFileCodegenTest t;
+    t.opts.flags.emitIr(true);
+    t.write("main.zithm", "interface Speak { fn value(self): i32 }\n"
+                          "struct Cat { n: i32, fn value(self): i32 { self.n } }\n"
+                          "state Start(x: dyn Speak): i32 { return x.value(); }\n"
+                          "state Relay(c: Cat): i32 { jump Start(c); }\n"
+                          "fn main(): i32 { return dock Relay(Cat { n: 7 }); }\n");
+
+    // Run several times: the bug produced a different exit code per run, so a
+    // single sample could pass by luck.
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        auto r = t.run();
+        CHECK(r.ok, "a jump erasing a concrete argument into dyn compiles and runs");
+        CHECK_EQ(r.exitCode, 7, "the dyn handler reads the erased argument, not a clobbered spill");
+    }
+
+    // The transition forwards a frame pointer, so it must not be `musttail`.
+    auto r = t.run();
+    CHECK(r.output.find("musttail") == std::string::npos,
+          "a frame-escaping state transition does not emit musttail");
+    CHECK(r.output.find("call tailcc") != std::string::npos,
+          "a frame-escaping state transition still uses tailcc");
+}
+
+// The same erasure through a local `dyn` binding: the value is stored to a
+// frame slot and reloaded, so the provenance analysis must follow the store to
+// notice the frame-local pointer.
+static void test_state_jump_dyn_local_frame_lifetime_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "interface Speak { fn value(self): i32 }\n"
+                          "struct Cat { n: i32, fn value(self): i32 { self.n } }\n"
+                          "state Start(x: dyn Speak): i32 { return x.value(); }\n"
+                          "state Relay(c: Cat): i32 {\n"
+                          "    var d: dyn Speak = c;\n"
+                          "    jump Start(d);\n"
+                          "}\n"
+                          "fn main(): i32 { return dock Relay(Cat { n: 9 }); }\n");
+
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        auto r = t.run();
+        CHECK(r.ok, "a jump of a frame-local dyn value compiles and runs");
+        CHECK_EQ(r.exitCode, 9, "the dyn handler reads the value stored in the frame local");
+    }
+}
+
+// A plain value transition must keep the constant-stack `musttail` dispatch the
+// interpreter benchmark relies on.
+static void test_state_jump_value_keeps_musttail() {
+    ModernFileCodegenTest t;
+    t.opts.flags.emitIr(true);
+    t.write("main.zithm", "state Start(n: i32): i32 { return n; }\n"
+                          "state Relay(c: i32): i32 { jump Start(c); }\n"
+                          "fn main(): i32 { return dock Relay(5); }\n");
+
+    auto r = t.run();
+    CHECK(r.ok, "a value-only state transition compiles and runs");
+    CHECK_EQ(r.exitCode, 5, "the value transition forwards the argument unchanged");
+    CHECK(r.output.find("musttail call") != std::string::npos,
+          "a value-only state transition keeps the musttail path");
 }
 
 static void test_optional_and_slice_layouts() {
@@ -7068,6 +7180,10 @@ static void test_codegen() {
     test_variadic_slice_runtime();
     printf("Running test_pack_spread_runtime\n");
     test_pack_spread_runtime();
+    printf("Running test_pack_spread_dyn_arguments_runtime\n");
+    test_pack_spread_dyn_arguments_runtime();
+    printf("Running test_pack_spread_opaque_arguments_runtime\n");
+    test_pack_spread_opaque_arguments_runtime();
     printf("Running test_pack_spread_selects_overload_runtime\n");
     test_pack_spread_selects_overload_runtime();
     printf("Running test_generic_method_pack_spread_runtime\n");
@@ -7088,6 +7204,12 @@ static void test_codegen() {
     test_variadic_slice_state_runtime();
     printf("Running test_pack_spread_state_dock_and_jump_runtime\n");
     test_pack_spread_state_dock_and_jump_runtime();
+    printf("Running test_state_jump_dyn_argument_frame_lifetime_runtime\n");
+    test_state_jump_dyn_argument_frame_lifetime_runtime();
+    printf("Running test_state_jump_dyn_local_frame_lifetime_runtime\n");
+    test_state_jump_dyn_local_frame_lifetime_runtime();
+    printf("Running test_state_jump_value_keeps_musttail\n");
+    test_state_jump_value_keeps_musttail();
 }
 
 TEST_MAIN(codegen)

@@ -524,11 +524,27 @@ private:
     /// pairing has not been emitted before.
     hir::HirExprId lowerCoerceToDyn(sema::modern::TypeId target, frontend::ExprId expression,
                                     hir::HirExprId value, sema::modern::TypeId target_sema);
+    /// `dyn` coercion for a value whose concrete source type is known directly
+    /// rather than recovered from a frontend expression. A pack-spread member
+    /// shares its source expression with every sibling member, so its own
+    /// concrete type (`arg.type`) must be supplied here; `place_expression` is
+    /// optional and only feeds the stable-address (mutating receiver) path.
+    hir::HirExprId lowerCoerceToDynConcrete(sema::modern::TypeId target,
+                                            sema::modern::TypeId concrete_sema,
+                                            hir::HirExprId value,
+                                            sema::modern::TypeId target_sema,
+                                            frontend::ExprId place_expression = {});
     /// Converts a concrete value to bare `opaque` after sema recorded the
     /// original concrete source type. Emits `HirMakeOpaque`; returns `value`
     /// unchanged when this coercion was not registered for `expression`.
     hir::HirExprId lowerCoerceToOpaque(sema::modern::TypeId target, frontend::ExprId expression,
                                        hir::HirExprId value);
+    /// `opaque` coercion with the concrete source type supplied directly (a
+    /// pack-spread member), bypassing the per-expression `opaqueSourceTypes`
+    /// lookup. Returns `value` unchanged when `target` is not bare `opaque`.
+    hir::HirExprId lowerCoerceToOpaqueConcrete(sema::modern::TypeId target,
+                                               sema::modern::TypeId source_sema,
+                                               hir::HirExprId value);
     /// Wraps a concrete value into `?T` where `T` is `dyn` or `opaque`, erasing
     /// the payload first so the `Some` stores the fat pointer or tagged opaque
     /// rather than the raw concrete aggregate. Returns `kInvalidHirExpr` when
@@ -537,6 +553,25 @@ private:
     hir::HirExprId lowerCoerceToOptionalErased(types::TypeId target_opt_hir,
                                                sema::modern::TypeId target_opt_sema,
                                                frontend::ExprId expression, hir::HirExprId value);
+    /// `?dyn`/`?opaque` erasure with the concrete payload source type supplied
+    /// directly (a pack-spread member). Same contract as
+    /// `lowerCoerceToOptionalErased`; returns `kInvalidHirExpr` when the
+    /// payload needs no erasure.
+    hir::HirExprId lowerCoerceToOptionalErasedConcrete(types::TypeId target_opt_hir,
+                                                       sema::modern::TypeId target_opt_sema,
+                                                       sema::modern::TypeId source_sema,
+                                                       hir::HirExprId value,
+                                                       frontend::ExprId place_expression = {});
+    /// Erases an already-lowered call argument to its parameter's `dyn`,
+    /// `opaque`, or optional-of-erased shape. `arg_sema` is the argument's own
+    /// type; for a pack-spread member it is the member type (`arg.type`),
+    /// because every sibling shares the same pack-typed source expression. The
+    /// source-expression lookups that recover the concrete type are bypassed in
+    /// that case. `value` must already have had `lowerCoerceToTarget` applied.
+    hir::HirExprId lowerEraseArgumentToParam(sema::modern::TypeId param_sema,
+                                             frontend::ExprId source_id,
+                                             sema::modern::TypeId arg_sema, bool is_pack_member,
+                                             hir::HirExprId value);
     hir::HirExprId lowerField(const frontend::Expression &expr, types::TypeId type);
     hir::HirExprId lowerArrow(const frontend::Expression &expr, types::TypeId type);
     /// When `operand` has an enum type and `variant` is known, returns its discriminant;
