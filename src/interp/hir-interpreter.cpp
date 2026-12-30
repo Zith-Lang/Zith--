@@ -117,6 +117,35 @@ bool HirInterpreter::isNicheOptional(types::TypeId type) const {
     return inner_kind == types::TypeKind::Ptr || inner_kind == types::TypeKind::Dyn;
 }
 
+bool HirInterpreter::structuralEquals(const Value &a, const Value &b) const {
+    if (a.kind == Value::Kind::Float || b.kind == Value::Kind::Float) {
+        const double l = a.kind == Value::Kind::Float ? a.f : static_cast<double>(a.i);
+        const double r = b.kind == Value::Kind::Float ? b.f : static_cast<double>(b.i);
+        return std::fabs(l - r) == 0.0;
+    }
+    if (a.kind == Value::Kind::Aggregate || b.kind == Value::Kind::Aggregate) {
+        // A tagged optional (or struct) is an aggregate object: equal only when
+        // both are aggregates with the same field count and every field matches.
+        if (a.kind != Value::Kind::Aggregate || b.kind != Value::Kind::Aggregate)
+            return false;
+        if (a.object >= objects_.size() || b.object >= objects_.size())
+            return false;
+        const auto &fa = objects_[a.object].fields;
+        const auto &fb = objects_[b.object].fields;
+        if (fa.size() != fb.size())
+            return false;
+        for (size_t i = 0; i < fa.size(); ++i) {
+            if (!structuralEquals(fa[i], fb[i]))
+                return false;
+        }
+        return true;
+    }
+    if (a.kind == Value::Kind::String || b.kind == Value::Kind::String)
+        return a.kind == b.kind && a.text == b.text;
+    // Scalar integers, chars, bools, enum values and pointer identities.
+    return a.kind == b.kind && a.i == b.i && a.object == b.object && a.cell == b.cell;
+}
+
 HirInterpreter::Value HirInterpreter::cloneAggregate(const Value &value) {
     if (value.kind != Value::Kind::Aggregate || value.object >= objects_.size())
         return value;
@@ -630,6 +659,17 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                         pointer.text.data() == nullptr;
                     value.i = node.op == hir::HirBinaryOp::Eq ? isNull : !isNull;
                     return value;
+                }
+                // `==`/`!=` on aggregates (structs, arrays, tagged optionals)
+                // and on `bool`/`char`/enum scalars were rejected outright. The
+                // native backend compares them structurally, so route any
+                // non-integer equality through `structuralEquals`.
+                if (node.op == hir::HirBinaryOp::Eq || node.op == hir::HirBinaryOp::Ne) {
+                    if (lhs.kind != Value::Kind::Int || rhs.kind != Value::Kind::Int) {
+                        const bool equal = structuralEquals(lhs, rhs);
+                        value.i          = node.op == hir::HirBinaryOp::Eq ? equal : !equal;
+                        return value;
+                    }
                 }
                 if (lhs.kind != Value::Kind::Int || rhs.kind != Value::Kind::Int) {
                     result.status   = HirInterpStatus::UnsupportedExpr;

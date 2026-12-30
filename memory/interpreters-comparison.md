@@ -1367,3 +1367,20 @@ zero and re-narrowing the integer target), and a float `Neg` flips the sign
 directly. Regression: `test_abi_exec_14_float_arithmetic_and_casts` in
 `tests/test-abi-execution.cpp` (returns 517102). Verified against the native
 backend on ten float probes.
+
+### BL. HIR interpreter rejected `==`/`!=` on aggregates, bool, char and enum
+
+The interpreter's `HirBinary` path only accepted two `Int` operands (and a
+special pointer-vs-zero case), so equality on any other value kind was rejected
+with "cannot evaluate binary expression ... operand kinds 4 and 4": a `struct`
+comparison, an array comparison, a tagged `?T` comparison, and even a plain
+`bool == bool` or `char == char`. The native backend compares all of them
+(structs and arrays structurally, optionals by tag+payload, scalars by value).
+
+Fix: a new `structuralEquals` compares two runtime values recursively
+(aggregates by matching field count and every field, strings by contents,
+floats with the ordered rule, scalars and pointers by identity). `HirBinary`
+routes any non-integer `Eq`/`Ne` through it. Regression:
+`test_abi_exec_15_structural_equality` in `tests/test-abi-execution.cpp`
+(returns 0; each `if` would add a bit on a mismatch). Verified against the
+native backend.

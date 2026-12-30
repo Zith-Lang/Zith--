@@ -99,6 +99,10 @@ private:
     /// True when the optional uses a niche sentinel (`?*T`, `?dyn T`) rather
     /// than a `{payload, tag}` aggregate.
     bool isNicheOptional(types::TypeId type) const;
+    /// Structural `==` for two runtime values, recursing through aggregates
+    /// (structs, arrays, tagged optionals). Scalars compare by value, pointers
+    /// by identity.
+    bool structuralEquals(const Value &a, const Value &b) const;
     Value eval(hir::HirExprId id, Frame &frame, HirInterpResult &result);
     bool runFunction(const hir::HirFunction &fn, memory::DynArray<Value> &args,
                      Value &returnValue, HirInterpResult &result);

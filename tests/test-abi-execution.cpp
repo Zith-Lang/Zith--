@@ -289,6 +289,61 @@ void test_abi_exec_14_float_arithmetic_and_casts() {
              "float add/sub/mul/div, negation, comparison and int/float casts match native");
 }
 
+// `==`/`!=` on aggregates (structs, arrays, tagged optionals) and on
+// bool/char/enum scalars were rejected by the interpreter's integer-only
+// binary path ("cannot evaluate binary expression ... kinds 4 and 4"), while
+// the native backend compares them structurally. Cover each shape plus the
+// `!=` inverse and the null-optional cases.
+void test_abi_exec_15_structural_equality() {
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-equality";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "struct P { x: i32, y: i32 }\n"
+              "enum Color { Red, Green, Blue }\n"
+              "fn main(): i32 {\n"
+              "    var result: i32 = 0;\n"
+              "    var p1 = P { x: 1, y: 2 };\n"
+              "    var p2 = P { x: 1, y: 2 };\n"
+              "    var p3 = P { x: 1, y: 3 };\n"
+              "    if (p1 != p2) { result = result + 1; }\n"
+              "    if (p1 == p3) { result = result + 2; }\n"
+              "    var a: ?i32 = 5;\n"
+              "    var b: ?i32 = 5;\n"
+              "    var c: ?i32 = null;\n"
+              "    if (a != b) { result = result + 4; }\n"
+              "    if (c == b) { result = result + 8; }\n"
+              "    var arr1: [3]i32 = [1, 2, 3];\n"
+              "    var arr2: [3]i32 = [1, 2, 3];\n"
+              "    if (arr1 != arr2) { result = result + 16; }\n"
+              "    var g: Color = Color.Green;\n"
+              "    if (g != Color.Green) { result = result + 32; }\n"
+              "    var ch: char = 'x';\n"
+              "    if (ch != 'x') { result = result + 64; }\n"
+              "    return result;\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "structural-equality source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter compares aggregates, optionals, enums and chars");
+    CHECK_EQ(result.exitCode, 0,
+             "every equality and inequality agrees with the native backend");
+}
+
 void test_abi_exec_02_cli_interpreted() {
 #ifdef ZITHC_BINARY
     const fs::path root = fs::temp_directory_path() / "zith-abi-execution-cli";
@@ -332,6 +387,7 @@ void test_abi_execution() {
     test_abi_exec_12_integer_width_and_signedness();
     test_abi_exec_13_optional_representation();
     test_abi_exec_14_float_arithmetic_and_casts();
+    test_abi_exec_15_structural_equality();
     test_abi_exec_02_cli_interpreted();
 }
 
