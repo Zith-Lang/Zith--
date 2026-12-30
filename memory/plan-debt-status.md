@@ -78,8 +78,9 @@ The archived plan homes are:
 - `docs/plans/archive/release-artifacts.old.md` and
   `docs/plans/archive/release-stdlib.old.md`: release/installer audit
   snapshots, not active feature plans.
-- `docs/plans/archive/traits-interfaces-*.old.md`: prior trait/interface step
-  notes.
+- `docs/plans/archive/traits-interfaces-*.old.md`: archived full-Zith
+  trait/interface steps (`interface`, `requires`, `extends`). Not `Zith--`
+  status; current `Zith--` status is in `docs/impl-status.md`.
 - `docs/plans/archive/parse-input-cast.old.md`: shipped `ParseInput` step.
 - `docs/plans/archive/platform-imports.old.md`: shipped platform-import step.
 - `docs/plans/bootstrap-slices-fnptr.md`: shipped bootstrap step; kept as a
@@ -106,7 +107,7 @@ old waves. For example `when`/`match`, `for` variants,
 and points Wave 02/Wave 03 text to `impl-status.md` instead of repeating an
 old acceptance checklist.
 
-The roadmap still uses feature IDs F-01 through F-42. The row-level status is
+The roadmap still uses feature IDs F-01 through F-43. The row-level status is
 a short hand for what is current. The Wave narrative is a forward-looking
 explanation. They can disagree when a wave was partially completed, so both
 must be checked before editing. A row marked `Working` cannot remain described

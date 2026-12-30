@@ -2,7 +2,7 @@
 
 Cross-module generic **struct** types were the main compiler blocker on the
 stdlib surface. The imported generic path now reuses the local instantiation
-machinery, so `import soon/collections/hash_map as hm` followed by
+machinery, so `import soon/collections/hash-map as hm` followed by
 `hm.HashMap<i64, i64>{}` and `hm.HashMap.init(lend map)` compiles and runs.
 ADR `docs/adr/0020-imported-generic-instantiation.md` is accepted and
 `docs/plans/imported-generic-hashmap.md` is complete.
@@ -79,10 +79,10 @@ the declaring module's sema is reused for the caller's instantiation.
 
 ## Stdlib impact
 
-- `soon/collections/hash_map.zithm` (`HashMap<K, V>`, `Entry<K, V>`) is a
+- `soon/collections/hash-map.zithm` (`HashMap<K, V>`, `Entry<K, V>`) is a
   consumable checked generic map. `examples/hash-map.zithm` passes `zithc check`
   and runs to exit 0.
-- `soon/collections/dyn_array.zithm` (`DynArray<T>`) shares the same path and is
+- `soon/collections/dyn-array.zithm` (`DynArray<T>`) shares the same path and is
   promoted: `examples/dyn-array.zithm` passes `zithc check` and runs to exit 0,
   and `test-codegen` exercises an imported `DynArray<i32>` end-to-end.
 - The concrete `hash_map_u64.zithm` remains the shipped `u64 -> u64` map.

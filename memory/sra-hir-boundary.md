@@ -118,6 +118,6 @@ diagnosed during sema even though the residual table is constructed before HIR.
 
 ## Docs That Must Stay Aligned
 
-- [docs/07-memory-model.md](../../docs/07-memory-model.md)
-- [docs/impl-status.md](../../docs/impl-status.md)
-- [docs/roadmap.md](../../docs/roadmap.md)
+- [docs/07-memory-model.md](../docs/07-memory-model.md)
+- [docs/impl-status.md](../docs/impl-status.md)
+- [docs/roadmap.md](../docs/roadmap.md)

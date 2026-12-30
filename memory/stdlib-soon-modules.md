@@ -90,7 +90,9 @@ Commit `51bc0487` removed the earlier `std/result`, `std/panic`, `std/alloc`,
 - The promotion gate wants one contract test per promise id, native + VM v2
   runs, and no open decisions; `soon/string.zithm` has signed promises
   (`ABI-STRING-01..10`, ADR-0068) and a conforming corpus under `tests/soon/`
-  (18/18 native and VM v2; harness `test-soon-modules` 31/31).
+  (the `tests/soon` corpus has 21 `.zithm` files; `test-soon-modules` reported
+  `69 passed, 0 failed` on 2026-12-28, so the older `18/18` and `31/31` counts
+  are stale).
 
 ## Cross-Module Tagged-Union `is Member` (fixed)
 

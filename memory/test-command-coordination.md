@@ -50,8 +50,10 @@ registration) and any stdlib module list. The master merges those.
 
 ## Worktree state
 
-Worktrees live at `.awt/hermes1` (branch `awt/hermes1`) and `.awt/hermes2`
-(branch `awt/hermes2`), both created from `d3978d54`. Each has a `TASK.md` and
+Historical (2026-10-27): worktrees were at `.awt/hermes1` (branch `awt/hermes1`)
+and `.awt/hermes2` (branch `awt/hermes2`), both created from `d3978d54`. Neither
+worktree exists now (`git worktree list` on 2026-12-28 shows none), so the
+state below describes the closed coordination, not a live one. Each has a `TASK.md` and
 an `agent-id`. `.awt/` is git-ignored, so checkin never commits them.
 
 hermes1 (frontend surface) is merged into `main` as `84303dba`. Its branch
@@ -60,7 +62,8 @@ was rebased on `9e71b8ce` before the fast-forward merge. The merged commit adds
 names, and the one-operand parse branch. Gate 0 to 1 passed: `zithc check`
 accepts `#[test] fn f(): void { @assert(true); @log("x"); }`, `#[test]` on a
 non-function is `W2029`, an unknown attribute is `W2028`, and `test-frontend`
-is 402 passed / 0 failed. The hermes2 worktree remains at the plan commit
+was 402 passed / 0 failed at the time; `./build/test-frontend` reports
+467 passed / 0 failed on 2026-12-28. The hermes2 worktree remains at the plan commit
 `d3978d54`; it has no implementation changes.
 
 ## Wave 1 (plan steps 3-5) is closed

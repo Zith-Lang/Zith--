@@ -2,17 +2,18 @@
 
 The focused test executables are registered by CTest and compiled into the
 build root, not into `build/tests/`. Running `./build/test-frontend`,
-`./build/test-sema`, `./build/test-hir-lower-modern`,
-`./build/test-formatter`, or `./build/test-codegen` after
-`cmake --build build -j` works from the repository root.
+`./build/test-hir-lower-modern`, `./build/test-formatter`, or
+`./build/test-codegen` after `cmake --build build -j` works from the repository
+root. `test-sema` no longer exists: `tests/test-sema.cpp` was removed in
+`b2c247c6` and no CMake target registers it.
 
 ## Defer Coverage and Semantics
 
 `defer expr;` and `defer { ... }` are implemented through frontend, sema, HIR,
 and LLVM codegen. Dedicated coverage lives in the existing focused suites:
-`tests/test-frontend.cpp`, `tests/test-sema.cpp`,
-`tests/test-hir-lower-modern.cpp`, `tests/test-formatter.cpp`, and
-`tests/test-codegen.cpp`.
+`tests/test-frontend.cpp`, `tests/test-hir-lower-modern.cpp`,
+`tests/test-formatter.cpp`, and `tests/test-codegen.cpp`. The sema coverage
+that `tests/test-sema.cpp` held is not registered in CMake today.
 
 Cleanup registration is scoped to the nearest lexical block, runs in reverse
 registration order before that block's terminator, and also runs before

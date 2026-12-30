@@ -7,10 +7,15 @@ This note is a durable summary of the current draft in
 
 ## Source Of Truth
 
-The detailed design lives in `docs/plans/branch-protocol.md`. The spec chapters
-`docs/10-concurrency.md`, `docs/04-traits-interfaces.md`, and
-`docs/07-memory-model.md` reflect the same draft and should be edited together.
-The full-Zith reference is `docs/Zith-spec.md`, and the older single-file aggregate
+The detailed design lives in `docs/plans/branch-protocol.md`. The thread
+surface is reflected in `docs/10-concurrency.md` and the `ThreadBackend`
+material in `docs/04-traits-interfaces.md`. `docs/07-memory-model.md` is a
+separate ownership chapter: its SRA description covers Zith--, while sections
+7.3-7.5 and 7.8 preserve earlier full-Zith material. The current full-Zith
+ownership authority is `docs/nra-spec.md`; chapter 7 is not a mirror of this
+branch-protocol draft.
+
+The full-Zith reference is `docs/Zith-spec.md`. The older single-file aggregate
 `docs/Zith-spec-full.md` is archived at `docs/archive/Zith-spec-full.old.md`.
 
 ## Model

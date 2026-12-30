@@ -19,15 +19,15 @@ tipos vetoriais depois.
 - `@sizeOf`, `@alignOf` e `@offsetOf` já funcionam como
   `ExprKind::LayoutIntrinsic`; a mesma lista inclui vários nomes de fibonacci
   que hoje não têm semântica (`fields`, `hasTrait`, `allocate`, `pack`, ...).
-- Conhecido: `@sizeOf` em condição `if` quebra codegen com `E5001 failed to
-  emit the terminator of a block in function 'main'`. O HIR fica sem instrução
-  para o `HirLayoutIntrinsic` e `lowerIf` cria um `HirBranch` sem condição. O
-  mesmo falha aparece em `tests/test-codegen.cpp` e `examples/arrays.zithm` no
-  worktree atual e não está relacionado com a correção `opaque as raw opaque`.
-  Para reparar, `lowerLayoutIntrinsic`/`HirLayoutIntrinsic` têm de ser
-  materializados no HIR antes de serem usados como operando binário/condição.
-- O roadmap regista `F-10 @sizeOf/@intrinsic` e `F-17 reflection intrinsics`
-  como trabalho em aberto.
+- Histórico, revalidado em 2026-12-27: esta nota registava `E5001` para
+  `@sizeOf` numa condição `if` e atribuía a falha à ausência de materialização
+  de `HirLayoutIntrinsic` no HIR. No checkout atual, `test-examples` passa e
+  executa `examples/arrays.zithm`, que contém `if (@sizeOf(Point) < 8)`;
+  `test-codegen` também passa. A falha e o diagnóstico anterior não foram
+  reproduzidos, portanto não são um defeito atual confirmado. Reabrir apenas
+  com uma reprodução focada que falhe no checkout corrente.
+- O roadmap marca F-10 como funcional para intrinsics de layout. A intrinsic
+  genérica permanece fora de Zith--; F-17 (reflection) continua full-Zith.
 - O codegen é LLVM com targets x86-64 e WebAssembly registados.
 - O sistema de tipos ainda não tem vetores SIMD (`<4 x f32>` ou equivalente);
   adicionar intrinsics SIMD antes de tipos vetoriais é prematuro.

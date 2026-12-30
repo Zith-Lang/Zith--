@@ -73,7 +73,10 @@ Migrating the stdlib to it remains follow-up work.
 the caller's storage (ADR-0037 plus the receiver slice of issue #64).
 `FormatBuffer` remains the concrete sink in the current stdlib surface because
 migrating `Formatable` to `lend dyn TextSink` is separate follow-up work. A
-qualified receiver such as `self: view Self` is still rejected with `E2022`.
+qualified receiver such as `self: view Self` is accepted by `check` on an
+`implement ... as Formatable` (probe 2026-12-28). Signature conformance is not
+checked for imported traits such as `Formatable`; see the open conflict
+`Imported Trait Conformance Skips Signature Checks`.
 
 Calling a method directly on a variadic `dyn Formatable` element does not
 compile today:
