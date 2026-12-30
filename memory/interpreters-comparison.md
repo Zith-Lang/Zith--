@@ -952,6 +952,45 @@ void-typed slot unallocated while `HirSlotStore` skips storing a `void` value
 `test_also_over_void_for_stage_runtime` in `tests/test-codegen.cpp` and the
 `also_over_void_for_stage` parity case in `tests/test-stdlib-parity.cpp`.
 
+### AW. Struct field or array element of type `void` hung native codegen
+
+Sema accepted `struct S { x: void }` and `struct S { x: [4]void }`, but a `void`
+member gives the aggregate no layout: LLVM's `DataLayout::getTypeAllocSize`/
+`getABITypeAlign` have no entry for `void`, so the native backend looped forever
+(exit 124). The v2 VM ran both programs (its 8-byte-slot model gives `void` a
+slot), so this was a native-only hang on input `check` reported as valid, not a
+value divergence. The union path already rejected a `void` member for the same
+reason.
+
+Fix: reject `void`/`never` struct fields and array elements during sema
+(`src/sema/sema-decl.cpp` for the declaration path, `src/sema/sema-type.cpp`
+for the generic instantiation and array paths), mirroring the union check.
+The generic instance keeps the offending field type instead of collapsing to
+`error_type`, because the first instantiation is usually the suppressed
+inference probe; the definitive pass then re-detects it on the cache-hit path.
+Regressions: `test_void_struct_field_rejected`,
+`test_void_array_element_rejected` and `test_generic_struct_void_field_rejected`
+in `tests/test-enum-union-generics.cpp`.
+
+### AX. Layout intrinsics over a generic instance used the template layout
+
+`@sizeOf(Box<i32>)` returned 8 (the pointer-width template size) instead of 4,
+`@offsetOf(Pair<i32,i64>, y)` was wrong, and `@sizeOf(Box<[100]i32>)` returned 8
+instead of 400, silently under-sizing a 400-byte array. Root cause:
+`HirLowerModern::lowerTypeExprConcrete` (`src/sema/hir-lower-types.cpp`) only
+deferred to the module sema (which monomorphizes) for a *qualified* name, and
+for a plain generic application used the raw `TypeTable::lowerTypeExprBare`,
+which ignores `.arguments` and returns the registered template.
+
+Fix: defer an unqualified generic application to the module sema too, but only
+when none of its (nested) argument leaves names a type parameter in scope. A
+`Slot<T>` inside `fn f<T>` must not be instantiated with the unresolved
+parameter (that made codegen loop, exit 124); it falls through to the raw
+lowering and `substituteCurrentInstance` reifies the enclosing instance.
+Regression: `test_generic_instance_layout_intrinsics` in
+`tests/test-codegen.cpp` covers `Box<i32>`, `Pair<i32,i32>`, `Pair<u8,u8>`,
+`Box<[100]i32>`, `@offsetOf`, and `@sizeOf(Slot<T>)` inside a generic function.
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on
