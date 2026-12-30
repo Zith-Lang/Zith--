@@ -1148,3 +1148,20 @@ address (their value is inline) and true aggregates are unchanged, so the copy
 paths for structs, arrays and non-dyn optionals are untouched. Regression:
 `test_vm_v2_optional_dyn_through_slot_dispatches_correctly` in
 `tests/test-vm-v2.cpp` (fails before the fix on the exit-code assertion).
+
+### BC. An array literal of `dyn`/`opaque`/optional elements failed IR verification
+
+`var arr: [2]dyn Speak = [c, c];` aborted native codegen with `E5001 ... Invalid
+InsertValueInst operands!`. `HirLowerModern::lowerArrayLiteral`
+(`src/sema/hir-lower-expr-agg.cpp`) coerced each element only through
+`lowerCoerceToTarget`, which does not erase a concrete element to the fat
+pointer an array-of-`dyn` element slot expects. The raw concrete aggregate
+therefore landed in the `{ptr, ptr}` element slot and `CreateInsertValue`
+rejected the mismatched operand. The struct-literal field path already handled
+this by keying on the field's sema kind; the array path did not.
+
+Fix: `lowerArrayLiteral` now recovers the array's sema element kind and routes a
+`dyn`/`opaque`/optional element through `lowerCoerceToDyn`,
+`lowerCoerceToOpaque` or `lowerCoerceToOptionalErased`, exactly as the
+struct-literal path does. Regression: `test_array_of_dyn_elements_runtime` in
+`tests/test-codegen.cpp` (fails before the fix on IR verification).

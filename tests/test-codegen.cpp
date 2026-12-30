@@ -378,6 +378,29 @@ static void test_pointer_index() {
     CHECK_EQ(r.exitCode, 42, "p[0] returns the correct value");
 }
 
+static void test_array_of_dyn_elements_runtime() {
+    // An array literal whose element type is `dyn` (or `?dyn`) must erase each
+    // concrete element to a fat pointer. `lowerArrayLiteral` applied only
+    // `lowerCoerceToTarget`, so the raw concrete aggregate landed in the
+    // `{ptr, ptr}` element slot and `CreateInsertValue` failed IR verification
+    // (`[2]dyn Speak = [c, c]` aborted with "Invalid InsertValueInst operands!").
+    ModernFileCodegenTest t;
+    t.write("main.zithm",
+            "interface Speak { fn value(self): i32 }\n"
+            "struct Cat { n: i32, fn value(self): i32 { self.n * 3 } }\n"
+            "fn call(a: dyn Speak): i32 { return a.value(); }\n"
+            "fn main(): i32 {\n"
+            "    var c: Cat = Cat { n: 4 };\n"
+            "    var arr: [2]dyn Speak = [c, c];\n"
+            "    return call(raw arr[0]) + call(raw arr[1]);\n"
+            "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "array of dyn elements uses the modern codegen pipeline");
+    CHECK(r.ok, "an array literal of dyn elements compiles, links and runs");
+    CHECK_EQ(r.exitCode, 24, "each dyn element dispatches to the concrete method");
+}
+
 static void test_optional_pointer_narrowing_runtime() {
     ModernFileCodegenTest t;
     t.write("main.zithm", "struct S { value: i32 }\n"
@@ -6606,6 +6629,8 @@ static void test_codegen() {
     test_forward_reference();
     printf("Running test_pointer_index\n");
     test_pointer_index();
+    printf("Running test_array_of_dyn_elements_runtime\n");
+    test_array_of_dyn_elements_runtime();
     printf("Running test_optional_pointer_narrowing_runtime\n");
     test_optional_pointer_narrowing_runtime();
     printf("Running test_array_variable_indexing\n");

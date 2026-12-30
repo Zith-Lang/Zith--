@@ -396,6 +396,23 @@ hir::HirExprId HirLowerModern::lowerArrayLiteral(const frontend::Expression &exp
     hir::HirArrayLiteral lit(arena_);
     lit.type                 = type;
     const auto *target_array = std::get_if<types::TypeArray>(&types_.lookup(type));
+    // An array whose element type is `dyn`/`opaque` (or `?dyn`/`?opaque`) must
+    // erase each concrete element to a fat pointer or tagged opaque, exactly as
+    // a struct field of that type does. Without this the raw concrete aggregate
+    // lands in the `{ptr, ptr}` element slot, so `CreateInsertValue` sees a
+    // mismatched operand and native codegen fails IR verification
+    // (`[2]dyn Speak = [c, c]` aborted with "Invalid InsertValueInst
+    // operands!"). Recover the element's sema type to drive the same coercion
+    // the struct-literal path uses.
+    const sema::modern::TypeId array_sema =
+        sema_.typeTable().stripQualifiers(semaTypeOfExpr(expr.id));
+    const auto *sema_array = sema_.typeTable().array(array_sema);
+    const sema::modern::TypeId element_sema =
+        sema_array != nullptr ? sema_.typeTable().stripQualifiers(sema_array->element)
+                              : sema::modern::kInvalidTypeId;
+    const auto element_kind =
+        element_sema != sema::modern::kInvalidTypeId ? sema_.typeTable().kindOf(element_sema)
+                                                     : sema::modern::TypeKind::Error;
     for (size_t index = 0; index < expr.operands.size(); ++index) {
         const frontend::ExprId operand = expr.operands[index];
         auto value                     = lowerExpr(operand);
@@ -403,6 +420,20 @@ hir::HirExprId HirLowerModern::lowerArrayLiteral(const frontend::Expression &exp
             return hir::kInvalidHirExpr;
         if (target_array != nullptr)
             value = lowerCoerceToTarget(target_array->elem, operand, value);
+        if (element_sema != sema::modern::kInvalidTypeId) {
+            if (element_kind == sema::modern::TypeKind::Dyn) {
+                value = lowerCoerceToDyn(element_sema, operand, value, element_sema);
+            } else if (element_kind == sema::modern::TypeKind::Opaque) {
+                value = lowerCoerceToOpaque(element_sema, operand, value);
+            } else if (element_kind == sema::modern::TypeKind::Optional) {
+                const auto erased =
+                    lowerCoerceToOptionalErased(target_array != nullptr ? target_array->elem
+                                                                        : type,
+                                                element_sema, operand, value);
+                if (erased != hir::kInvalidHirExpr)
+                    value = erased;
+            }
+        }
         lit.elements.push(value);
     }
     return addExpr(std::move(lit));
