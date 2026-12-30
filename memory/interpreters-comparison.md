@@ -848,6 +848,28 @@ Fix: `src/vm/hir-to-vm.cpp` `lowerCall`. Regression: the
 `array_to_slice_call_argument` parity case in `tests/test-stdlib-parity.cpp`
 (fails before the fix, passes after).
 
+### AS. Array spread into a variadic slice was rejected by the VM
+
+Forwarding an array into a variadic slice with the explicit `...` marker
+(`sum(...values)` where `values: [N]T` and `fn sum(rest: [...]T)`) ran
+natively but the VM failed to lower it with "invalid variadic slice plan in v2
+lowering". The plan is valid: the same array-to-slice coercion class as AR
+records the *source* array type in `call.argument_types[variadicSliceParam]`,
+and the v2 lowering's variadic-plan guard accepted the plan only when that
+recorded type was already a slice. Passing an existing `[]T` (`sum(...s)`) or
+an auto-collected tail (`sum(1, 2, 3)`) was never affected.
+
+The guard now accepts a slice on either the callee parameter
+(`hirFn.params[variadicSliceParam]`) or the recorded argument type, and the
+argument-width loop already derives the two-register `{ptr, len}` width from
+the callee parameter (fix AR), so the forwarded array is passed as a full
+slice. Method receivers (`(&a).add(...values)`), a fixed parameter before the
+slice (`tagged(base, ...values)`), and `u8`/`f64` element types all agree.
+
+Fix: `src/vm/hir-to-vm.cpp` `lowerCall`. Regression: the
+`variadic_slice_array_spread` parity case in `tests/test-stdlib-parity.cpp`
+(fails before the fix, passes after).
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on
