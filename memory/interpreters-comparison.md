@@ -870,6 +870,37 @@ Fix: `src/vm/hir-to-vm.cpp` `lowerCall`. Regression: the
 `variadic_slice_array_spread` parity case in `tests/test-stdlib-parity.cpp`
 (fails before the fix, passes after).
 
+### AT. Array whose element is a slice (`[N][]T`) was rejected or mis-read by the VM
+
+An array whose element type is a slice (`[N][]T`, and the slice form
+`[][]T`) stores each element as the 16-byte `{ptr, len}` pair a slice occupies
+in memory. The VM v2 lowering modelled a slice as a register-backed
+`{ptr, len}` pair but did not know that a slice can also live in memory as an
+array element, so three paths diverged from native:
+
+- `arrayElementSize` and the `lvalueAddress` index path returned 0 for a
+  `Slice` element (only `scalarElementSize`/`isPointerValued` were consulted),
+  so `a[i] = s` failed with "unsupported index assignment in v2 lowering" and
+  a read of `a[i]` reported "unsupported array index in v2 lowering".
+- The borrowed `for (row in grid)` binding lowers to `Deref(Ref(grid[i]))`, and
+  the `Deref` lowering loaded only the pointer half of the slice. The length
+  register was left stale, so `@lengthOf(row)` and a by-value copy of `row`
+  read garbage. Because the loop body produced no visible effect, the whole
+  body could vanish from the emitted VIR (the loop ran but did nothing).
+
+The fix sizes a slice element with `typeSize` (stride 16), stores/loads the
+`{ptr, len}` pair through `storeSlicePair`/`loadSlicePair`, and makes the
+`Deref` lowering load both halves when the dereferenced type is a slice. This
+is the array-of-slices analogue of AR (array-to-slice argument width) and AS
+(variadic array spread): a slice value carried through memory rather than
+registers.
+
+Fix: `src/vm/hir-to-vm.cpp` (`arrayElementSize`, `lvalueAddress`, `Deref`
+lowering, plus `storeSlicePair`/`loadSlicePair` helpers used by the array
+literal, index-load, and assign paths). Regression: the
+`array_of_slices_for_in_and_assignment` parity case in
+`tests/test-stdlib-parity.cpp` (fails before the fix, passes after).
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on
