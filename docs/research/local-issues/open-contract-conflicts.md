@@ -169,6 +169,30 @@ under a timeout so a hang fails instead of hanging the suite.
 
 **Dossier:** [Imported enum value hang](imported-enum-value-hang.md).
 
+## `lend` On A `dyn Trait` Argument Drops The Mutation
+
+**Question:** None (confirmed defect). An explicit `lend` annotation on an
+argument whose parameter is a `dyn Trait` is accepted and silently discards the
+mutation. The owner rule: `lend x` where the parameter is an immutable `dyn
+Trait` must be an error or a warning, never a silent no-op.
+
+**Evidence:** With `fn cool(s: dyn Sink)` and a `Sink` whose receiver mutates
+the value, `cool(lend b)` passes `check` and `run` returns `0` (the mutation is
+lost), while `cool(b)` returns `1` (the mutation is kept). A `view dyn Sink`
+parameter is a real borrow parameter and reports `E4005` for the wrong
+annotation; the `dyn Sink` parameter is not (`isBorrowParamType`,
+`src/sema/sema-type.cpp:341`), so `checkOwnershipCoercion`
+(`src/sema/sema-type.cpp:406`) returns early and never validates the annotation.
+Reproduced on `build/zithc` (main checkout).
+
+**Decision:** Choose error or warning for the annotation on a non-borrow
+parameter. An error uses a new SRA-range code after `PointerEscapesScope =
+4008`; a warning must still be reported, because the mutation is dropped.
+Regression coverage asserts the diagnostic at check time and the mutation at
+run time.
+
+**Dossier:** [lend to dyn loses mutability](lend-to-dyn-loses-mutability.md).
+
 ## Generic Overloads By Arity
 
 **Question:** Do same-name generic functions that differ only in parameter

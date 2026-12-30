@@ -1,4 +1,5 @@
 from c/io
+from c/posix
 
 pub enum IoError {
     Ok = 0,
@@ -62,5 +63,93 @@ implement StdoutConsoleStream as ConsoleStream {
             bytesWritten: written,
             status: IoError.Ok,
         };
+    }
+}
+
+/// A console stream that owns a fixed, inline byte buffer instead of reaching
+/// for C's global `stdout`.
+///
+/// The caller creates one value with `consoleStream()`, keeps it for the whole
+/// scope, and lets `print`/`println` accumulate bytes in the inline buffer. The
+/// buffer never grows and never touches the heap; when it fills, the stream
+/// flushes it and keeps going. The scope's `defer stream.flush();` writes the
+/// pending bytes with the raw `write` syscall and empties the buffer, so the
+/// output leaves the program when the enclosing function ends and no C global
+/// state is involved.
+pub struct BufferedConsoleStream {
+    data: [4096]char,
+    len: u64,
+
+    /// Write the buffered bytes to file descriptor 1 and reset the buffer.
+    ///
+    /// The loop advances past short writes, so a partial `write` leaves only
+    /// the unwritten suffix pending. A non-positive return stops the flush and
+    /// keeps the remaining bytes for the next call.
+    fn flush(self: lend BufferedConsoleStream) {
+        var written: u64 = 0;
+        let total = self.len;
+        for (written < total) {
+            let rest: []char = raw self.data[written..total];
+            let pointer: raw opaque = @ptrOf(rest) as raw opaque;
+            let count = write(1, pointer, total - written);
+            if (count <= 0) {
+                break;
+            }
+            written = written + (count as u64);
+        }
+        self.len = 0u64;
+    }
+
+    /// Append `bytes` to the inline buffer, flushing first when it is full.
+    ///
+    /// Each byte is copied one at a time, so a full buffer is flushed lazily
+    /// and a call larger than the buffer keeps making progress.
+    fn print(self: lend BufferedConsoleStream, bytes: []char) {
+        var index: u64 = 0;
+        let length = @lengthOf(bytes);
+        for (index < length) {
+            if (self.len >= 4096u64) {
+                self.flush();
+            }
+            self.data[self.len] = raw bytes[index];
+            self.len = self.len + 1u64;
+            index = index + 1u64;
+        }
+    }
+
+    /// Append `bytes` followed by a single newline.
+    fn println(self: lend BufferedConsoleStream, bytes: []char) {
+        self.print(bytes);
+        self.print("\n");
+    }
+
+    /// Number of bytes currently buffered and not yet flushed.
+    fn buffered(self: view BufferedConsoleStream): u64 {
+        return self.len;
+    }
+
+    /// A view of the buffered bytes. Valid until the next `print` or `flush`.
+    fn text(self: view BufferedConsoleStream): []char {
+        return raw self.data[0u64..self.len];
+    }
+}
+
+/// Build a buffered console stream with an empty inline buffer.
+///
+/// Create one per scope, use `print`/`println` on it, and `defer` a `flush` so
+/// the buffered bytes reach the console when the function ends.
+pub fn consoleStream(): BufferedConsoleStream {
+    var empty: [4096]char = 0 as char;
+    return BufferedConsoleStream { data: empty, len: 0u64 };
+}
+
+// Buffering always succeeds, so `write` reports the full count. The trait path
+// borrows the stream, so the buffered bytes survive the call; reach it through
+// a `dyn` binding (`let stream: dyn ConsoleStream = stream;`) and `defer` the
+// `flush` on the concrete value.
+implement BufferedConsoleStream as ConsoleStream {
+    fn write(self: lend BufferedConsoleStream, bytes: []char): WriteResult {
+        self.print(bytes);
+        return writeSuccess(@lengthOf(bytes));
     }
 }

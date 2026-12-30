@@ -29,12 +29,11 @@ These three keywords are easy to conflate but serve distinct purposes:
 
 | Keyword | Purpose | Example |
 |---|---|---|
-| `alias` | Create a name alias for a type, namespace, or symbol. | `alias Vec = std.collections.DynArray;` |
+| `alias` | Create a name alias for a type, namespace, or symbol. | `alias name = qualified.name;` |
 | `type` | Creates a new distinct type from an existing one | `type Celsius = f32;` |
 | `use` | Bring a word, context, or operator into the current scope. | `use math.vec.dot as DOT;` / `use SQL;` |
 
 ```zith
-alias Vec   = std.collections.DynArray;
 alias print = std.io.console.println;
 
 use math.vec.dot as DOT;

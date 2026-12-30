@@ -113,8 +113,53 @@ the revocable-access spelling. The thread surface, handle lifecycle, and
 callable contract still need explicit reconciliation before the draft becomes
 an accepted contract.
 
+## Capture Semantics (decided)
+
+The owner settled the capture model in the closure direction. These points are
+decided; the open points that remain are listed under Open Questions.
+
+- A closure is an anonymous pack of captured data together with code. The
+  capture pack behaves exactly as a struct: a capture is a field.
+- A body may move a capture out. That is a field take of the capture struct
+  (NRA-7), and the closure becomes single-use, `FnOnce`.
+- `FnOnce` is a derived property of the capture data, not a declared trait:
+  a closure is single-use when a capture it owns is consumed by its body. This
+  follows the weak-identity precedent, where the compiler derives the property
+  and a user cannot declare it or lie about it.
+- A callable has two independent parts: its value (the capture pack, or the
+  function pointer slot for a plain `fn`) and its body. A memory form (`&`,
+  `^`, `%`, `lend`) applies to the value only, never to the body. Body
+  restrictions stay in the safety-level and purity axes
+  ([ADR-0043](../adr/0043-full-zith-safety-levels-safe-trust-hazard.md),
+  [ADR-0039](../adr/0039-full-zith-capability-and-purity-contracts.md)).
+- A reference form on a callable is dropped. `fn` is a callable value, not a
+  function pointer, so `&fn` has no meaning as a data form and is not a
+  `Functor` case.
+- A callable type may name its capture mode in the capture group, before the
+  kind: `|&| fn(...)`, following the kind-last order of
+  [ADR-0044](../adr/0044-full-zith-annotation-order-and-purity-rename.md). The
+  mode describes the storage of the captures, not a constraint on the body:
+  `|&| fn(...)` means every capture is stored as `&T` and the callable is
+  therefore immediate. The body being able to treat each capture only as a
+  `&` is the consequence of that storage, not a separate reading. Because the
+  capture is a `&` and a `&` cannot be moved, such a callable never becomes
+  `FnOnce`.
+- `&` and `lend` cannot escape into a durable capture (NRA-3), but are legal
+  in an immediate capture. The rule is escape, not capture in itself.
+
 ## Open Questions
 
+- Which capture modes are legal on a durable callable type. Borrowing capture
+  modes (`&`, `lend`) are legal only on an immediate callable, because a `&`
+  cannot escape into a durable capture (NRA-3); ownership and edge modes
+  (`^`, `%`, `own`) may be durable.
+- Whether `FnOnce` is surfaced in the callable type or only diagnosed at the
+  second call. The property itself is decided (see Capture Semantics).
+- Whether capture extraction stays. A closure is an anonymous pack plus code,
+  so extraction reads the data part, and it is valid only for captures still
+  present after an earlier call. Whether `@pack` / `@toStruct` / `@toPack`
+  stay as a closure mechanism, or comptime reflection via `@fields` alone
+  covers the case, is open.
 - Does a job blueprint containing a closure remain reusable only when its
   capture tuple is copyable, or can it expose an explicit clone/relaunch rule?
 - Are closures themselves `Functor`, or do functions, closures, and Functors

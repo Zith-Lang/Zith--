@@ -97,7 +97,7 @@ These two are text rewrites, not owner decisions: the code is the source.
 ## Confirmed Defects
 
 Found while running the ABI/identity acceptance track (worktree
-`abi-acceptance`); both reproduce on the main checkout binary (`16557267`), so
+`abi-acceptance`); all reproduce on the main checkout binary (`16557267`), so
 they are pre-existing. Each still needs an owner decision on the resolution
 rule, but the defect is established.
 
@@ -107,6 +107,10 @@ rule, but the defect is established.
   modules (latent hazard).
 - [Imported enum value hang](imported-enum-value-hang.md): a qualified imported
   enum variant read into an unannotated local hangs codegen at ~99% CPU.
+- [lend to dyn loses mutability](lend-to-dyn-loses-mutability.md): an explicit
+  `lend` on an argument whose parameter is a `dyn Trait` is accepted and
+  silently drops the mutation; `check` passes for both `cool(b)` and
+  `cool(lend b)`, only `run` differs.
 
 ## Needs Triage (contract and scope)
 

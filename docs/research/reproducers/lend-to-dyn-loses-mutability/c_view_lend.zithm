@@ -1,0 +1,20 @@
+pub trait Sink { fn write(self: lend Self, b: []char): i32; }
+
+pub struct Buf { n: i32 }
+
+implement Buf as Sink {
+    fn write(self: lend Buf, b: []char): i32 {
+        self.n = self.n + 1;
+        return self.n;
+    }
+}
+
+fn cool(s: view dyn Sink): i32 {
+    return 0;
+}
+
+fn main(): i32 {
+    var b = Buf { n: 0 };
+    _ = cool(lend b);
+    return b.n;
+}

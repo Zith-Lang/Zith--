@@ -1,3 +1,4 @@
+from std/io/console{print}
 import "string.h"
 
 from soon/memory/allocators/allocator
@@ -67,6 +68,7 @@ implement string {
         let plen = raw strlen(other)
         if (plen > self.length) { return false; }
         raw memcmp(self.data, other, plen) == 0
+
     }
 
     pub fn concat(self: view string, other: *char): ?Self {

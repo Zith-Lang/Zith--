@@ -205,12 +205,15 @@ may exist locally, but cannot escape the stack region; weak identity removes a
 may instead carry strong-identity captures, whose `drop` obligations and
 return metadata are handled separately.
 
-Moving a lambda into an unbounded thread keeps the capture identity, so the
-lambda can still drop its captures correctly at the end. A capture already
-moves by default, so no new syntax is added. Function-return metadata needs to
-identify captured values with strong identity so the receiver can discharge
-their `drop` obligations. Weak-identity captures need no such return
-annotation. The illustrative metadata shape is
+Moving a lambda into an unbounded thread keeps the capture identity, and a
+capture already moves by default, so no new syntax is added. The captures
+behave as the fields of a struct: a capture the body moves out leaves the
+closure and is dropped by its new owner, so the closure never drops it. The
+closure's destructor drops the captures present in it, exactly as a struct's
+destructor drops the fields still present after a partial move. Function-return
+metadata needs to identify captured values with strong identity so the receiver
+can discharge their `drop` obligations. Weak-identity captures need no such
+return annotation. The illustrative metadata shape is
 `|..., Socket, ..., File, ...|`; each `...` stands for weak-identity objects.
 The `...` marks provisional syntax, not merely editorial omission. Whether
 `Socket` and `File` name types or capture bindings remains open. The compiler
@@ -255,8 +258,9 @@ crosses, and the same "stack region cannot cross" rule applies.
   metadata. A drop `opaque` stays rejected, and `own opaque` still depends on
   its region.
 - A lambda moved into an unbounded thread keeps its capture identity and drops
-  its captures correctly. A capture moves by default, so no new syntax is
-  added, and the compiler does not promote a capture automatically.
+  the captures present in it. A capture the body moves out is a field take: its
+  new owner drops it, never the closure. A capture moves by default, so no new
+  syntax is added, and the compiler does not promote a capture automatically.
 - Unbounded threads move or share by region kind: a static region is shared, an
   array or buffer with only weak-identity elements is copied, and one with any
   strong-identity elements is moved. A dynamic arena is moved and expires with
