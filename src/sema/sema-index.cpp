@@ -263,6 +263,17 @@ TypeId PerModuleSema::inferField(frontend::ExprId id) {
         const frontend::Expression *base = &expr;
         unsigned guard                   = 0;
         while (guard++ < 16U) {
+            // A node that resolves to a symbol declared in *another* module ends
+            // the namespace walk: the member access is on that imported symbol,
+            // not on a bare module path. Without this, `lib.Color.Red` walks past
+            // the imported `lib.Color` down to the `lib` module alias and is
+            // mis-typed as `error`. A same-module path (a self-import alias, or a
+            // bare local name) keeps the original walk so local qualified
+            // accesses are unchanged.
+            if (const auto *node = findResolvedExpr(base->id);
+                node != nullptr && node->kind != session::ResolutionKind::ModuleAlias &&
+                !node->target.module.empty() && node->target.module != module)
+                break;
             if (base->kind == frontend::ExprKind::Name) {
                 const auto *binding = findResolvedBinding(base->text, base->scope);
                 if (binding != nullptr && binding->kind == session::ResolutionKind::ModuleAlias)
@@ -420,10 +431,16 @@ memory::Optional<TypeId> PerModuleSema::enumVariantType(frontend::ExprId operand
     if (!operand || operand.value > snapshot.expressions().size())
         return {};
     const auto &op_expr = snapshot.expressions()[operand.value - 1U];
-    if (op_expr.kind != frontend::ExprKind::Name)
+    // The base of a variant access is a *type name*: a bare enum name
+    // (`Color.Red`) or a qualified module path to the enum (`lib.Color.Red`).
+    // A value of enum type (`value.Green`) is a local and must fall through to
+    // the regular field-access diagnostic.
+    if (const auto *operand_resolved = findResolvedExpr(operand);
+        operand_resolved != nullptr && operand_resolved->local)
         return {};
-    // Only a name that resolves to the enum *declaration* qualifies; a value of enum
-    // type (`value.Green`) must fall through to the regular field-access diagnostic.
+    if (op_expr.kind != frontend::ExprKind::Name && op_expr.kind != frontend::ExprKind::Field)
+        return {};
+    // Only a base that resolves to the enum *declaration* qualifies.
     const TypeId name_type = typeOfResolvedName(operand);
     if (!name_type)
         return {};

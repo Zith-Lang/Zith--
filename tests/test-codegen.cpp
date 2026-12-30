@@ -2092,6 +2092,47 @@ static void test_imported_tagged_union_is_member_runtime() {
     CHECK_EQ(r.exitCode, 0, "the imported payload member is detected and non-members rejected");
 }
 
+// Reading an enum variant through a qualified module path into an *unannotated*
+// local (`let c = lib.Color.Red`). The operand of the variant access is a
+// `Field` node (`lib.Color`), not a bare `Name`, and its namespace walk used to
+// fall past the imported `lib.Color` down to the `lib` module alias, typing the
+// value as `error` and lowering a null-operand store. The value must be typed as
+// the imported enum, exactly like the annotated and bare forms.
+static void test_qualified_imported_enum_variant_runtime() {
+    ModernFileCodegenTest t;
+    t.write("lib.zithm", "pub enum Color { Red = 0, Green = 1 }\n");
+    t.write("main.zithm", "import lib\n"
+                         "fn main(): i32 {\n"
+                         "    let red = lib.Color.Red;\n"
+                         "    let green = lib.Color.Green;\n"
+                         "    if (red as i32 != 0) { return 1; }\n"
+                         "    if (green as i32 != 1) { return 2; }\n"
+                         "    return 0;\n"
+                         "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "qualified imported enum variant uses the modern codegen pipeline");
+    CHECK(r.ok, "unannotated `let c = lib.Color.Red` compiles without a null operand");
+    CHECK_EQ(r.exitCode, 0, "the qualified imported variant carries the imported enum's value");
+}
+
+// The value-access counterpart must still be rejected: `v.Green` where `v` is a
+// value of enum type is a local, so it falls through to the field-access
+// diagnostic rather than being mistaken for the enum declaration.
+static void test_enum_variant_on_value_is_rejected() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "enum Color { Red = 0, Green = 1 }\n"
+                         "fn main(): i32 {\n"
+                         "    let v: Color = Color.Red;\n"
+                         "    let c = v.Green;\n"
+                         "    return c as i32;\n"
+                         "}\n");
+
+    auto r = t.run();
+    CHECK(!r.ok, "accessing an enum variant on a value is rejected");
+    CHECK(r.errorCount > 0, "the value-access form reports a diagnostic instead of mis-lowering");
+}
+
 static void test_integer_range_for_runtime() {
     CodegenTest t;
     auto r =
@@ -6925,6 +6966,10 @@ static void test_codegen() {
     test_imported_stable_memory_make_release_runtime();
     printf("Running test_imported_tagged_union_is_member_runtime\n");
     test_imported_tagged_union_is_member_runtime();
+    printf("Running test_qualified_imported_enum_variant_runtime\n");
+    test_qualified_imported_enum_variant_runtime();
+    printf("Running test_enum_variant_on_value_is_rejected\n");
+    test_enum_variant_on_value_is_rejected();
     printf("Running test_optional_aggregate_narrowing_runtime\n");
     test_optional_aggregate_narrowing_runtime();
     printf("Running test_structural_equality_runtime\n");
