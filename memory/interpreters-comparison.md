@@ -764,6 +764,42 @@ lowest id (`LowerState::slotBase`) and indexes every slot array by
 The native codegen `CodeGenEmit::slots_` grows only to the current function's
 max id (it is per-function and freed after), so it was left as-is.
 
+### AP. Range guards on unsigned values compared signed (silent wrong answer, native and VM)
+
+The comparison nodes synthesized for a range guard carried no `operand_type`,
+so both backends fell back to the boolean result type for signedness
+(`bin.operand_type != kInvalidType ? bin.operand_type : bin.type`). The result
+type is `bool`, and `isSignedType(bool)`/`isUnsignedIntType(bool)` are false, so
+every synthesized `<`/`<=`/`>`/`>=` compared its operands *signed*. A `u64`
+value at or above 2^63 then tested as less than a small positive bound:
+
+```zith
+let x: u64 = 9223372036854775808u64;   // 2^63
+let hi: u64 = 9223372036854775908u64;  // 2^63 + 100
+if (x in 1u64..hi) { return 1; }       // unsigned: true; signed: false
+```
+
+returned 0 at `-O0`, `-O2` and on the VM, while the explicit
+`x >= 1u64 and x <= hi` returned 1 on all three. The `when` range arm and the
+`for (i in lo..hi)` bounds had the same defect. Signed operands were unaffected
+(the signed fallback happened to be correct).
+
+Affected synthesis sites, all fixed by setting `operand_type` to the compared
+value's type (never `bool`):
+
+- `src/sema/hir-lower-expr-value.cpp` `lowerBinary` `in` operator over a range
+  literal (the confirmed case): `operand_type = typeOfExpr(expr.operands[0])`.
+- `src/sema/hir-lower-block.cpp` `lowerWhenCondition` range island and the
+  direct `Range` when-condition: `operand_type = subject_type`.
+- `src/sema/hir-lower-block.cpp` `for (i in lo..hi)` counter bounds:
+  `operand_type = loop_type`.
+
+The bounds-check comparisons in `hir-lower-expr-access.cpp` and the `i32_binary`
+helper in `hir-lower-test.cpp` already set `operand_type`, so they were correct.
+Regression: `test_unsigned_range_guard_comparison` in `tests/test-codegen.cpp`
+and the `unsigned_range_guard_above_i64_max` parity case in
+`tests/test-stdlib-parity.cpp` (both fail before the fix, pass after).
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on
