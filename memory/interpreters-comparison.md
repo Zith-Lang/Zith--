@@ -1242,3 +1242,13 @@ frame keeps `musttail`. Regressions:
 `test_state_jump_value_keeps_musttail` in `tests/test-codegen.cpp`. The
 interpreter benchmark still emits `musttail` for every handler jump and stays
 constant-stack.
+
+Residual limitation: a `jump` that forwards a frame-relative value (a
+`dyn`/`opaque` argument, a `[]T` view of a local array, or an auto-collected
+variadic tail, whose temporary array is a frame alloca) now runs with an O(n)
+stack because it can no longer be `musttail`. A value-only transition keeps the
+O(1) trampoline. Before the fix these forms were either miscompiled (garbage or
+wrong results) or rejected, so the trade is correctness over constant-stack for
+the escaping case. Making them constant-stack again needs caller-owned result
+storage (the same ownership decision as the `dyn`-return known issue), not a
+codegen tweak.
