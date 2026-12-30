@@ -927,6 +927,31 @@ Fix: `src/sema/hir-lower-expr-value.cpp` `lowerAssign`. Regressions:
 `tests/test-hir-lower-modern.cpp` (the verifier rejects the old store) and the
 `lend_for_in_binding_mutation` parity case in `tests/test-stdlib-parity.cpp`.
 
+### AV. Native codegen hung on `also` over a void `for`-stage pipeline
+
+`xs |> for (x in it) { ... } also (expr)` is a pipeline whose stage is a `for`.
+The `for` result is `void`, so `lowerPipe` allocates the `also` source slot
+with type `void` (`HirSlotAlloca s : %void`) and the `also` reload is a no-op.
+Native codegen still tried to materialize storage for that slot:
+
+1. The alignment pre-check in `CodeGen::emit` called
+   `CodeGenType::alignOf(void)`, and
+2. `HirSlotAlloca` emission called `emitHoistedAlloca(lower(void))`.
+
+Both reach `llvm::DataLayout`, whose `getABITypeAlign`/`getTypeAllocSize` have
+no entry for `void` and loop forever, so the compiler pinned one core at 100%
+CPU and never finished. The VM v2 path ran the same program correctly (the
+void slot is register-backed and `lowerSlotValue` on it is harmless), so this
+was a native-only release-blocking hang on valid input, not a value
+divergence.
+
+Fix: `CodeGenType::sizeOf`/`alignOf` return 0 for any type that lowers to
+`void` (`src/codegen/codegen-type.cpp`), and `HirSlotAlloca` leaves a
+void-typed slot unallocated while `HirSlotStore` skips storing a `void` value
+(`src/codegen/codegen-emit-expr.cpp`). Regressions:
+`test_also_over_void_for_stage_runtime` in `tests/test-codegen.cpp` and the
+`also_over_void_for_stage` parity case in `tests/test-stdlib-parity.cpp`.
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on
