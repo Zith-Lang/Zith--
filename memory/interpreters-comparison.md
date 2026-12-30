@@ -800,6 +800,31 @@ Regression: `test_unsigned_range_guard_comparison` in `tests/test-codegen.cpp`
 and the `unsigned_range_guard_above_i64_max` parity case in
 `tests/test-stdlib-parity.cpp` (both fail before the fix, pass after).
 
+### AQ. A `(null)` when pattern on an optional subject was an internal compiler error
+
+A `when` case whose pattern island is the bare literal `null` on an optional
+subject (`when (s) { (null) ..., (_) ... }`) reached `lowerWhenCondition`'s
+fallback equality path: it lowered the `null` island to a `Never`-typed
+`HirLiteral` and emitted `subject == <literal>`. Neither backend can emit a
+`Never` literal, so native aborted with `E5001` ("failed to emit the terminator
+of a block") and the VM rejected it as "unsupported literal type in v2
+lowering". Every such program failed to compile at `-O0`, `-O2` and on the VM;
+`== null` / `is null` on the same subject were correct.
+
+The pattern desugars to the absence test `subject == null`, so
+`lowerWhenCondition` now special-cases a `null` island when the subject is
+optional and builds the test from the spilled subject: a niche optional
+(`?*T`, `?dyn T`) compares the subject against `MakeNone` with `Ne`, and a
+`{payload, tag}` optional reads the tag field, both negated. This mirrors the
+existing `lowerIsNull` / `== null` lowering. A `(null)` pattern on a non-optional
+subject is still the sema `E3001` mismatch.
+
+Fix: `src/sema/hir-lower-block.cpp` `lowerWhenCondition`. Regression:
+`test_when_null_pattern_on_optional` in `tests/test-codegen.cpp` (present
+optional, null optional, niche optional pointer) and the
+`when_null_pattern_on_optional` parity case in `tests/test-stdlib-parity.cpp`
+(both fail before the fix, pass after).
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on
