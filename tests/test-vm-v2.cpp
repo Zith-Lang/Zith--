@@ -2503,6 +2503,29 @@ void test_vm_v2_aggregate_array_slice() {
                 "v2 VM reads the selected aggregate field");
 }
 
+void test_vm_v2_pointer_to_slice_element_loads_pair() {
+    // Indexing a pointer whose pointee is a slice (`p: *[]T`, `p[i]`) yields a
+    // slice element stored in memory as a 16-byte `{ptr, len}` pair. The v2
+    // pointer-index branch had no slice-element case, so the pointee had no
+    // scalar size and `p[i]` fell through to the one-byte literal-index
+    // fallback: the length half read back uninitialized, so `@lengthOf(p[0])`
+    // and element access through it were wrong (native was correct).
+    runVmSource("pointer-to-slice-element",
+                "struct Pair { s: []i32 }\n"
+                "fn getlen(p: *[]i32): u64 { return @lengthOf(raw p[0]); }\n"
+                "fn getel(p: *[]i32, i: i64): i32 { return raw raw p[0][i]; }\n"
+                "fn main(): i32 {\n"
+                "    var a: [5]i32 = [11, 22, 33, 44, 55];\n"
+                "    var pr: Pair = Pair { s: a };\n"
+                "    if (getlen(&pr.s) != 5u64) { return 1; }\n"
+                "    if (getel(&pr.s, 2i64) != 33) { return 2; }\n"
+                "    return 0;\n"
+                "}\n",
+                0, "pointer-to-slice element source lowers through the modern pipeline",
+                "v2 VM loads a slice element through a pointer as a {ptr, len} pair",
+                "v2 VM reads the pointer-to-slice length and element correctly");
+}
+
 void test_vm_v2_scalar_deref_assignment() {
     // A scalar local is memory-backed, so `&x` yields real storage and a write
     // through the resulting pointer must be visible to later reads of `x`.
@@ -3345,6 +3368,7 @@ void test_vm_v2() {
     test_vm_v2_char_slice_indexing();
     test_vm_v2_borrowed_char_for_binding();
     test_vm_v2_aggregate_array_slice();
+    test_vm_v2_pointer_to_slice_element_loads_pair();
     test_vm_v2_scalar_deref_assignment();
     test_vm_v2_scalar_address_aliasing();
     test_vm_v2_pointer_param_mutation_visible();

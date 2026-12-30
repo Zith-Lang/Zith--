@@ -2903,12 +2903,15 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                     pointer != nullptr) {
                     const auto pointee     = pointer->pointee;
                     const bool byteElement = state.types.kindOf(pointee) == types::TypeKind::Char;
+                    const bool sliceElement =
+                        state.types.kindOf(pointee) == types::TypeKind::Slice;
                     const bool aggregateResult = isPointerValued(state.types, index.type);
-                    const bool addressResult   = byteElement || aggregateResult;
+                    const bool addressResult   = byteElement || sliceElement || aggregateResult;
                     const auto elementSize =
                         byteElement ? 1U
-                                    : (aggregateResult ? typeSize(state.types, index.type)
-                                                       : scalarElementSize(state.types, pointee));
+                                    : ((aggregateResult || sliceElement)
+                                           ? typeSize(state.types, index.type)
+                                           : scalarElementSize(state.types, pointee));
                     // Element sizes that do not resolve (for example a pointer
                     // to an aggregate) fall through to the literal-index path.
                     if (elementSize != 0U && elementSize <= 0xFFFFU) {
@@ -2921,6 +2924,13 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                              Instr{Op::IndexLoad, address, object, indexReg,
                                    static_cast<std::uint16_t>(elementSize), 0U,
                                    static_cast<std::uint16_t>(2U | (addressResult ? 4U : 0U))});
+                        // A slice element is a `{ptr, len}` pair in memory; load
+                        // both halves into a register pair so the value reads as
+                        // a slice. Without this the pointee had no scalar size,
+                        // so `p[i]` fell through to the one-byte literal-index
+                        // fallback and the length half stayed uninitialized.
+                        if (sliceElement)
+                            return loadSlicePair(state, address);
                         if (!byteElement)
                             return address;
                         const auto value = newReg(state, index.type);

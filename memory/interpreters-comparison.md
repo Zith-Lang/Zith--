@@ -1098,3 +1098,32 @@ Direct indexing (`raw s[i]`) was unaffected because that path already selects
 Fix: the deref now picks `LoadI8` when `scalarElementSize` of the pointee is 1,
 matching the index path. Regression: `test_vm_v2_borrowed_char_for_binding` in
 `tests/test-vm-v2.cpp`.
+
+### BA. VM read a slice element through a pointer as a single byte
+
+Indexing a pointer whose pointee is a slice (`p: *[]T`, `p[i]`) yields a slice
+element, which lives in memory as a 16-byte `{ptr, len}` pair. The v2
+pointer-index branch (`src/vm/hir-to-vm.cpp`, the `TypeKind::Ptr` case of
+`HirIndex`) had no slice-element case, so the pointee had no scalar size
+(`scalarElementSize` returns 0 for a slice) and `p[i]` fell through to the
+literal-index fallback that loads exactly one byte. The length half stayed
+uninitialized, so `@lengthOf(p[0])` and any element read through `p[0]` were
+wrong (native was correct). Repro:
+`struct Pair { s: []i32 }`, `getlen(p: *[]i32): u64 { @lengthOf(raw p[0]) }`,
+`getlen(&pr.s)` returned 5 natively and garbage (e.g. 100-check failed) in the
+VM. The same gap broke `raw raw p[0][i]`.
+
+Fix: the pointer-index branch now detects a slice pointee
+(`state.types.kindOf(pointee) == TypeKind::Slice`), sizes the stride with
+`typeSize` (16) instead of the zero scalar size, marks the result as an address,
+and returns `loadSlicePair` so both halves of the `{ptr, len}` pair are read,
+mirroring the array/slice index paths. Regression:
+`test_vm_v2_pointer_to_slice_element_loads_pair` in `tests/test-vm-v2.cpp`
+(fails before the fix with "unsupported return value in v2 lowering").
+
+Related, still open (not fixed here): taking the address of a slice *local*
+(`&s` where `s: []T` is a function-scope binding) yields the slice's data
+pointer rather than a pointer to its `{ptr, len}` descriptor, because slice
+locals are register-backed in the VM. A memory-backed slice (a struct field or
+array element, as in the regression above) is unaffected. Fixing the local case
+needs slice locals to be memory-backed, a larger change than this fix.
