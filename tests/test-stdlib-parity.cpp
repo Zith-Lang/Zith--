@@ -714,6 +714,29 @@ constexpr ParityCase kCases[] = {
      "    return n;\n"
      "}\n",
      nullptr},
+    // A `(null)` pattern on an optional subject must lower to the absence test
+    // on both backends; the bare `null` literal used to lower to a Never-typed
+    // node that neither backend could emit (E5001 / unsupported literal).
+    {"when_null_pattern_on_optional",
+     "fn classify(s: ?i32): i32 {\n"
+     "    when (s) {\n"
+     "        (null) { return 10; },\n"
+     "        (_) { return 20; },\n"
+     "    }\n"
+     "    return 30;\n"
+     "}\n"
+     "fn main(): i32 {\n"
+     "    if (classify(null) != 10) { return 1; }\n"
+     "    if (classify(7) != 20) { return 2; }\n"
+     "    var a: [3]i32 = [1, 2, 3];\n"
+     "    var p: ?*i32 = @ptrOf(a);\n"
+     "    when (p) {\n"
+     "        (null) { return 3; },\n"
+     "        (_) { },\n"
+     "    }\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
 };
 
 std::string readFile(const fs::path &path) {

@@ -447,6 +447,27 @@ hir::HirExprId HirLowerModern::lowerWhenCondition(frontend::ExprId condition,
             if (types_.kindOf(island_type) == types::TypeKind::Optional)
                 return lowerOptionalCondition(island);
 
+            // A `null` pattern against an optional subject is the absence test
+            // `subject == null`. A bare `null` literal lowers to a `Never`-typed
+            // literal that neither backend can emit, so synthesize the presence
+            // test from the spilled subject instead of comparing against it.
+            if (island_node.kind == frontend::ExprKind::Literal && island_node.text == "null" &&
+                types_.kindOf(subject_type) == types::TypeKind::Optional) {
+                hir::HirExprId present = hir::kInvalidHirExpr;
+                if (isNicheOptional(subject_type)) {
+                    hir::HirMakeNone none;
+                    none.type = subject_type;
+                    present   = addExpr(hir::HirBinary{emitSlotLoad(subject_slot, subject_type),
+                                                       addExpr(std::move(none)),
+                                                       hir::HirBinaryOp::Ne, types::kBoolType});
+                } else {
+                    present = addExpr(hir::HirField{
+                        addExpr(hir::HirSlotAddr{subject_slot, subject_type}), 1U,
+                        types::kBoolType, subject_type, hir::HirSafetyMode::Intrinsic});
+                }
+                return addExpr(hir::HirUnary{hir::HirUnaryOp::Not, present, types::kBoolType});
+            }
+
             const auto value   = lowerExpr(island);
             const auto subject = emitSlotLoad(subject_slot, subject_type);
             if (value == hir::kInvalidHirExpr)

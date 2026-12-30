@@ -1304,6 +1304,50 @@ static void test_when_expression_runtime() {
     CHECK_EQ(r.exitCode, 100, "when dispatches through literal, range, and default cases");
 }
 
+// A `(null)` pattern against an optional subject must compile to the absence
+// test `subject == null`. A bare `null` literal used to lower to a Never-typed
+// literal that neither backend could emit, so the whole function hit an
+// internal compiler error (E5001) instead of matching the arm.
+static void test_when_null_pattern_on_optional() {
+    CodegenTest t;
+    auto some = t.run("codegen-when-null-some.zithm",
+                      "fn main(): i32 {\n"
+                      "    var s: ?i32 = 42;\n"
+                      "    when (s) {\n"
+                      "        (null) { return 1; },\n"
+                      "        (_) { return 2; },\n"
+                      "    }\n"
+                      "    return 3;\n"
+                      "}\n");
+    CHECK(some.ok, "a (null) when pattern on a present optional compiles and runs");
+    CHECK_EQ(some.exitCode, 2, "a present optional does not match the (null) arm");
+
+    auto none = t.run("codegen-when-null-none.zithm",
+                      "fn main(): i32 {\n"
+                      "    var s: ?i32 = null;\n"
+                      "    when (s) {\n"
+                      "        (null) { return 1; },\n"
+                      "        (_) { return 2; },\n"
+                      "    }\n"
+                      "    return 3;\n"
+                      "}\n");
+    CHECK(none.ok, "a (null) when pattern on a null optional compiles and runs");
+    CHECK_EQ(none.exitCode, 1, "a null optional matches the (null) arm");
+
+    auto ptr = t.run("codegen-when-null-pointer.zithm",
+                     "fn main(): i32 {\n"
+                     "    var a: [3]i32 = [1, 2, 3];\n"
+                     "    var p: ?*i32 = @ptrOf(a);\n"
+                     "    when (p) {\n"
+                     "        (null) { return 1; },\n"
+                     "        (_) { return 2; },\n"
+                     "    }\n"
+                     "    return 3;\n"
+                     "}\n");
+    CHECK(ptr.ok, "a (null) when pattern on a niche optional pointer compiles and runs");
+    CHECK_EQ(ptr.exitCode, 2, "a non-null optional pointer does not match the (null) arm");
+}
+
 static void test_when_void_expression_case_executes() {
     CodegenTest t;
     auto r = t.run("codegen-when-void-body.zithm", "extern fn puts(msg: *char)\n"
@@ -6502,6 +6546,7 @@ static void test_codegen() {
     printf("Running test_slice_string_intrinsics_runtime\n");
     test_slice_string_intrinsics_runtime();
     test_when_expression_runtime();
+    test_when_null_pattern_on_optional();
     test_when_void_expression_case_executes();
     test_when_legacy_arrow_runtime();
     test_when_pattern_alternatives_runtime();
