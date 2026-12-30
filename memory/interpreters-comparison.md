@@ -1023,21 +1023,6 @@ there is no spec'd behaviour for the VM to match.
 
 ## Known issue (not fixed)
 
-### Function references used as first-class values are not lowered by the VM
-
-A named function used as a value rather than called directly
-(`var g: fn(i32): i32 = dbl; g(21)`, or passing `f` to a `fn(): R` parameter)
-lowers natively: `emitVar` (`src/codegen/codegen-emit-expr.cpp`) resolves the
-HIR `HirVar`'s linkage name to the module function and hands back its address,
-which the indirect-call path then invokes. The v2 VM lowering of `HirVar`
-(`lowerOperand` in `src/vm/hir-to-vm.cpp`) only recognises parameter names, so a
-function-name reference hits the "unsupported HIR variable in v2 lowering"
-diagnostic and the program fails loudly (exit 1) instead of running. This is a
-missing feature, not a silent miscompile, and it also affects function literals
-(`fn (params): R { ... }`), which lower to a synthesized local function whose
-address is taken. Fixing it needs the VM to emit a `LoadFnRef` for a
-function-valued `HirVar` and to route indirect calls through `CallFnRef`.
-
 ### Shift counts at or above the operand width diverge across engines
 
 `x << s` / `x >> s` with `s >= bitwidth(x)` is undefined behaviour in LLVM IR
@@ -1546,3 +1531,33 @@ like libc. Regression: `test_abi_exec_27_printf` in
 `tests/test-abi-execution.cpp`. Verified against native and the VM on
 `examples/styles-c.zithm` and a varargs `extern fn printf(format: *char, ...)`
 declaration.
+
+### BV. Function values failed in the interpreter and the VM
+
+A named function used as a first-class value rather than called directly
+(`let f: fn(i32): i32 = dbl; f(21)`, passing `f` to a `fn(): R` parameter, a
+function literal `fn (x): R { ... }`, or a `fn(...)` struct field) lowers
+natively: `emitVar` (`src/codegen/codegen-emit-expr.cpp`) resolves the HIR
+`HirVar`'s linkage name to the module function and hands back its address,
+which the indirect-call path invokes. Both non-native engines failed.
+`examples/function-values-simple.zithm` (native 14) and
+`examples/function-values-advanced.zithm` (native 31) exited 1 under
+`--interpreted` ("failed evaluating expression 8 (kind 4)") and under
+`--virtual-machine` ("unsupported HIR variable in v2 lowering"). The previous
+note recorded only the VM half of this gap.
+
+Fix (interpreter): `Value` gains a `Fn` kind carrying a `HirFunctionId`. `eval`
+of an unresolved `HirVar` resolves a module function by linkage name to a `Fn`
+value, and `runCall` dispatches an indirect callee (`resolved_fn` invalid) by
+evaluating it to a `Fn` value. Regression: `test_abi_exec_28_function_value` in
+`tests/test-abi-execution.cpp` (returns 55).
+
+Fix (VM): `valueTypeOf` maps `Fn` to `ValueType::FnRef` and `layoutSize` treats
+a `Fn` field as pointer-sized. `lowerOperand` of an unresolved `HirVar` emits
+`LoadFnRef` for the reachable function index, and `lowerCall` lowers an
+indirect callee (`resolved_fn` invalid, `fn_type` set) to `CallRangeFnRef` over
+the function-table index. Regressions: `test_runtime_function_value_indirect_call`,
+`test_runtime_function_value_higher_order`,
+`test_runtime_function_value_struct_field`, `test_runtime_function_value_literal`
+in `tests/test-vm-v2-gaps.cpp`. Verified all three engines agree on the four
+function-value shapes.

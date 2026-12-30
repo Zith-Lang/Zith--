@@ -766,6 +766,44 @@ void test_abi_exec_27_printf() {
     CHECK_EQ(result.exitCode, 0, "main returns zero");
 }
 
+void test_abi_exec_28_function_value() {
+    // Regression: a named function used as a first-class value
+    // (`let f: fn(i32): i32 = double; f(7)`) failed with "does not support
+    // expression kind 4" (an unresolved `HirVar`) under --interpreted while
+    // native resolved the function's address.
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-function-value";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "fn inc(x: i32): i32 { return x + 1; }\n"
+              "fn twice(f: fn(i32): i32, v: i32): i32 { return f(f(v)); }\n"
+              "fn main(): i32 {\n"
+              "    let f: fn(i32): i32 = inc;\n"
+              "    let g: fn(i32): i32 = fn (x: i32): i32 { return x * 2; };\n"
+              "    return f(7) + twice(inc, 5) + g(20);\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "function-value source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter runs direct, higher-order and literal function values");
+    CHECK_EQ(result.exitCode, 55,
+             "function-value calls agree with the native backend (8 + 7 + 40)");
+}
+
 void test_abi_exec_02_cli_interpreted() {
 #ifdef ZITHC_BINARY
     const fs::path root = fs::temp_directory_path() / "zith-abi-execution-cli";
@@ -822,6 +860,7 @@ void test_abi_execution() {
     test_abi_exec_25_canonical_type();
     test_abi_exec_26_pipe_do();
     test_abi_exec_27_printf();
+    test_abi_exec_28_function_value();
     test_abi_exec_02_cli_interpreted();
 }
 

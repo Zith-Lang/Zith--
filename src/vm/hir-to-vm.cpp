@@ -214,6 +214,11 @@ auto valueTypeOf(const types::TypeIntern &types, types::TypeId type) -> ValueTyp
     case types::TypeKind::Ptr:
     case types::TypeKind::String:
         return ValueType::Ptr;
+    case types::TypeKind::Fn:
+        // A first-class function value is a function-table index, carried in a
+        // register like an extern reference. `LoadFnRef` writes it and
+        // `CallRangeFnRef` dispatches through it.
+        return ValueType::FnRef;
     case types::TypeKind::Array:
         return ValueType::Ptr;
     case types::TypeKind::Slice:
@@ -429,6 +434,7 @@ auto layoutSize(const types::TypeIntern &types, types::TypeId type, std::size_t 
     case types::TypeKind::Ptr:
     case types::TypeKind::String:
     case types::TypeKind::Enum:
+    case types::TypeKind::Fn:
         align = 8U;
         return 8U;
     case types::TypeKind::Array: {
@@ -1095,9 +1101,102 @@ auto materializeBorrowedSlice(LowerState &state, hir::HirExprId argument,
 auto lowerCall(LowerState &state, const hir::HirCall &call, bool tailTransfer = false)
     -> std::uint16_t {
     if (call.resolved_fn == hir::kInvalidHirFunction) {
-        state.result->ok      = false;
-        state.result->message = "unsupported unresolved call target in v2 lowering";
-        return kUnassignedReg;
+        // An indirect call through a first-class function value (`let f: fn():
+        // R = g; f()`). The callee expression lowers to a `FnRef` register
+        // (a function-table index); dispatch through it with `CallRangeFnRef`.
+        // Native emits an indirect call on the function pointer, so the VM must
+        // run the same target instead of failing the lowering.
+        if (tailTransfer) {
+            state.result->ok      = false;
+            state.result->message = "state tail transfer does not target a VM function";
+            return kUnassignedReg;
+        }
+        if (call.callee == hir::kInvalidHirExpr ||
+            call.fn_type == types::kInvalidType) {
+            state.result->ok      = false;
+            state.result->message = "unsupported unresolved call target in v2 lowering";
+            return kUnassignedReg;
+        }
+        const auto *fn_type = std::get_if<types::TypeFn>(&state.types.lookup(call.fn_type));
+        if (fn_type == nullptr) {
+            state.result->ok      = false;
+            state.result->message = "indirect call has a non-function type in v2 lowering";
+            return kUnassignedReg;
+        }
+        if (isPointerValued(state.types, fn_type->ret)) {
+            state.result->ok      = false;
+            state.result->message =
+                "aggregate/array-returning indirect calls are unsupported in v2";
+            return kUnassignedReg;
+        }
+        const auto functionRef = lowerOperand(state, call.callee);
+        if (functionRef == kUnassignedReg)
+            return kUnassignedReg;
+
+        std::vector<std::uint16_t> arguments;
+        std::vector<std::uint8_t> argumentWidths;
+        std::vector<ValueType> flattenedTypes;
+        arguments.reserve(call.args.size());
+        argumentWidths.reserve(call.args.size());
+        for (std::size_t index = 0; index < call.args.size(); ++index) {
+            const auto type = index < call.argument_types.size() ? call.argument_types[index]
+                                                                 : types::kInvalidType;
+            const auto value = lowerOperand(state, call.args[index]);
+            if (value == kUnassignedReg)
+                return kUnassignedReg;
+            arguments.push_back(value);
+            const bool isSlice =
+                type != types::kInvalidType && state.types.kindOf(type) == types::TypeKind::Slice;
+            argumentWidths.push_back(static_cast<std::uint8_t>(isSlice ? 2U : 1U));
+            if (isSlice) {
+                if (static_cast<std::size_t>(value) + 1U >= state.fn->regCount) {
+                    state.result->ok      = false;
+                    state.result->message = "slice argument pair exceeds v2 caller registers";
+                    return kUnassignedReg;
+                }
+                flattenedTypes.push_back(ValueType::Ptr);
+                flattenedTypes.push_back(ValueType::I64);
+            } else {
+                flattenedTypes.push_back(type != types::kInvalidType
+                                             ? valueTypeOf(state.types, type)
+                                             : ValueType::I64);
+            }
+        }
+        const auto maxRegisterCount =
+            static_cast<std::size_t>(std::numeric_limits<std::uint16_t>::max());
+        if (flattenedTypes.size() >= maxRegisterCount ||
+            static_cast<std::size_t>(state.fn->regCount) >
+                maxRegisterCount - flattenedTypes.size() - 1U) {
+            state.result->ok      = false;
+            state.result->message = "indirect call argument range exceeds v2 registers";
+            return kUnassignedReg;
+        }
+        const auto argBase = u16(state.fn->regCount, state.result);
+        if (!state.result->ok)
+            return kUnassignedReg;
+        for (const auto type : flattenedTypes)
+            (void)newTypedReg(state, type);
+        std::size_t argumentOffset = 0U;
+        for (std::size_t i = 0; i < arguments.size(); ++i) {
+            const auto destination =
+                u16(static_cast<std::size_t>(argBase) + argumentOffset, state.result);
+            emit(state, Instr::simple(Op::Move, destination, arguments[i]));
+            if (argumentWidths[i] == 2U)
+                emit(state, Instr::simple(
+                                Op::Move, static_cast<std::uint16_t>(destination + 1U),
+                                static_cast<std::uint16_t>(arguments[i] + 1U)));
+            argumentOffset += argumentWidths[i];
+        }
+        const bool returnsSlice =
+            state.types.kindOf(fn_type->ret) == types::TypeKind::Slice;
+        const auto result = newTypedReg(state, returnsSlice ? ValueType::Ptr
+                                                            : valueTypeOf(state.types,
+                                                                          fn_type->ret));
+        if (returnsSlice)
+            (void)newTypedReg(state, ValueType::I64);
+        emit(state, Instr::callRangeRef(Op::CallRangeFnRef, result, functionRef, argBase,
+                                        u16(flattenedTypes.size(), state.result)));
+        return result;
     }
     if (tailTransfer && !call.musttail) {
         state.result->ok      = false;
@@ -2361,6 +2460,31 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                         state.regs[id] = state.paramRegs[p];
                         return state.paramRegs[p];
                     }
+                // A name that is not a parameter may be a module function used
+                // as a first-class value (`let f: fn(): R = g;` or passing `g`
+                // to a `fn(): R` parameter). Native hands back the function's
+                // address here; the VM emits a `LoadFnRef` so an indirect call
+                // can dispatch through the function-table index.
+                for (std::size_t f = 0; f < state.hir.getFnCount(); ++f) {
+                    const auto &candidate = state.hir.getFn(f);
+                    if (candidate.name != var.name &&
+                        sourceName(state.interner.lookup(candidate.name)) !=
+                            state.interner.lookup(var.name))
+                        continue;
+                    const auto functionIndex =
+                        f < state.functionIndices.size() ? state.functionIndices[f]
+                                                         : kUnassignedReg;
+                    if (functionIndex == kUnassignedReg) {
+                        state.result->ok      = false;
+                        state.result->message =
+                            "function value '" + std::string(state.interner.lookup(var.name)) +
+                            "' is not reachable in v2 lowering";
+                        return kUnassignedReg;
+                    }
+                    const auto fnRef = newTypedReg(state, ValueType::FnRef);
+                    emit(state, Instr::withImm(Op::LoadFnRef, fnRef, functionIndex));
+                    return fnRef;
+                }
                 state.result->ok      = false;
                 state.result->message = "unsupported HIR variable in v2 lowering";
                 return kUnassignedReg;

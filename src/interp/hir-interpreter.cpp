@@ -230,9 +230,28 @@ HirInterpreter::Value HirInterpreter::runCall(const hir::HirCall &call, Frame &f
         }
     }
     if (callee == nullptr && call.callee != hir::kInvalidHirExpr) {
-        if (const auto *var = std::get_if<hir::HirVar>(&module_.getExpr(call.callee))) {
-            const auto name = interner_.lookup(var->name);
-            findFunction(name, callee);
+        // A first-class function value (`let f: fn(): R = g; f()`) records an
+        // indirect callee and leaves `resolved_fn` invalid. Evaluate the callee
+        // expression to a `Fn` value and dispatch through its target id, so an
+        // indirect call runs the same function a direct call would.
+        const auto callee_value = eval(call.callee, frame, result);
+        if (result.status != HirInterpStatus::Ok)
+            return {};
+        if (callee_value.kind == Value::Kind::Fn) {
+            for (size_t index = 0; index < module_.getFnCount(); ++index) {
+                if (static_cast<hir::HirFunctionId>(index) == callee_value.fn_id) {
+                    callee = &module_.getFn(index);
+                    break;
+                }
+            }
+        }
+        // A bare name that resolves to a module function is a direct call whose
+        // `resolved_fn` was not filled in (an imported or foreign symbol).
+        if (callee == nullptr) {
+            if (const auto *var = std::get_if<hir::HirVar>(&module_.getExpr(call.callee))) {
+                const auto name = interner_.lookup(var->name);
+                findFunction(name, callee);
+            }
         }
     }
     if (callee == nullptr) {
@@ -1665,6 +1684,22 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                             break;
                         }
                     }
+                }
+                // A name that is not a parameter may be a module function used
+                // as a first-class value (`let f: fn(): R = g;` or passing `g`
+                // to a `fn(): R` parameter). Resolve it to a function value so
+                // indirect calls and function-typed arguments agree with native,
+                // which hands back the function's address here.
+                const auto linkage = interner_.lookup(node.name);
+                for (size_t index = 0; index < module_.getFnCount(); ++index) {
+                    const auto &candidate = module_.getFn(index);
+                    if (candidate.name != node.name &&
+                        sourceName(interner_.lookup(candidate.name)) != linkage)
+                        continue;
+                    Value fn_value;
+                    fn_value.kind  = Value::Kind::Fn;
+                    fn_value.fn_id = static_cast<hir::HirFunctionId>(index);
+                    return fn_value;
                 }
                 result.status   = HirInterpStatus::InternalError;
                 result.exitCode = 1;

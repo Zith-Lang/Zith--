@@ -43,7 +43,20 @@ private:
     static constexpr uint32_t kInvalidObject = ~uint32_t{0};
 
     struct Value {
-        enum class Kind : uint8_t { Int, Float, Ptr, String, Aggregate, Slice, Dyn, Invalid };
+        enum class Kind : uint8_t {
+            Int,
+            Float,
+            Ptr,
+            String,
+            Aggregate,
+            Slice,
+            Dyn,
+            /// A first-class function value: a reference to a module function
+            /// used as a value (a `fn(...): R` local or argument) rather than
+            /// called directly. `fn_id` names the target HIR function.
+            Fn,
+            Invalid,
+        };
 
         Kind kind = Kind::Invalid;
         int64_t i = 0;
@@ -54,6 +67,7 @@ private:
         size_t offset = 0;
         size_t length = 0;
         memory::InternedId vtable = memory::kInvalidInternedId;
+        hir::HirFunctionId fn_id   = hir::kInvalidHirFunction;
     };
 
     struct RuntimeObject {

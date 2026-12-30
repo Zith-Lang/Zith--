@@ -41,6 +41,10 @@ void test_runtime_pipe_evaluates_source_once();
 void test_runtime_do_keeps_chain_value();
 void test_runtime_state_transition_returns_final_value();
 void test_runtime_state_transfers_are_stackless();
+void test_runtime_function_value_indirect_call();
+void test_runtime_function_value_higher_order();
+void test_runtime_function_value_struct_field();
+void test_runtime_function_value_literal();
 
 auto runVmProgram(std::string_view name, std::string_view source) -> VmOutcome {
     const auto root = std::filesystem::temp_directory_path() / "zith-vm-v2-gap-tests" / name;
@@ -132,6 +136,10 @@ void test_vm_v2_gaps() {
     test_runtime_do_keeps_chain_value();
     test_runtime_state_transition_returns_final_value();
     test_runtime_state_transfers_are_stackless();
+    test_runtime_function_value_indirect_call();
+    test_runtime_function_value_higher_order();
+    test_runtime_function_value_struct_field();
+    test_runtime_function_value_literal();
 }
 
 void test_optional_some_presence_and_must() {
@@ -376,6 +384,65 @@ void test_runtime_state_transfers_are_stackless() {
     CHECK(result.phase == VmPhase::Execution, failure.c_str());
     CHECK(result.status == vm::RunStatus::Ok, "long state transition chain completes successfully");
     CHECK_EQ(result.exitCode, 42, "long state transition chain returns its terminal value");
+}
+
+void test_runtime_function_value_indirect_call() {
+    // Regression: a named function used as a first-class value
+    // (`let f: fn(i32): i32 = double; f(7)`) failed the v2 lowering with
+    // "unsupported HIR variable in v2 lowering" while native ran it. `HirVar`
+    // now emits `LoadFnRef` and the indirect call dispatches through it.
+    const auto result = runVmProgram("runtime-function-value-indirect",
+                                     "fn double(x: i32): i32 { return x * 2; }\n"
+                                     "fn main(): i32 {\n"
+                                     "    let f: fn(i32): i32 = double;\n"
+                                     "    return f(7);\n"
+                                     "}\n");
+    const std::string failure = "function-value indirect call reaches VM execution: " + result.detail;
+    CHECK(result.phase == VmPhase::Execution, failure.c_str());
+    CHECK(result.status == vm::RunStatus::Ok, "indirect call through a function value completes");
+    CHECK_EQ(result.exitCode, 14, "indirect call runs the referenced function");
+}
+
+void test_runtime_function_value_higher_order() {
+    const auto result = runVmProgram("runtime-function-value-higher-order",
+                                     "fn inc(x: i32): i32 { return x + 1; }\n"
+                                     "fn twice(f: fn(i32): i32, v: i32): i32 { return f(f(v)); }\n"
+                                     "fn main(): i32 {\n"
+                                     "    return twice(inc, 5);\n"
+                                     "}\n");
+    const std::string failure = "function value as an argument reaches VM execution: " + result.detail;
+    CHECK(result.phase == VmPhase::Execution, failure.c_str());
+    CHECK(result.status == vm::RunStatus::Ok, "higher-order call completes");
+    CHECK_EQ(result.exitCode, 7, "the passed function value is invoked twice");
+}
+
+void test_runtime_function_value_struct_field() {
+    // A `fn(...)` struct field is a `Fn` value, so its field slot must be
+    // pointer-sized in the VM layout.
+    const auto result = runVmProgram("runtime-function-value-struct-field",
+                                     "struct Ops { f: fn(i32): i32 }\n"
+                                     "fn inc(x: i32): i32 { return x + 1; }\n"
+                                     "fn main(): i32 {\n"
+                                     "    var o: Ops = Ops { f: inc };\n"
+                                     "    return o.f(9);\n"
+                                     "}\n");
+    const std::string failure = "function value in a struct reaches VM execution: " + result.detail;
+    CHECK(result.phase == VmPhase::Execution, failure.c_str());
+    CHECK(result.status == vm::RunStatus::Ok, "struct-field indirect call completes");
+    CHECK_EQ(result.exitCode, 10, "the struct's function field is dispatched");
+}
+
+void test_runtime_function_value_literal() {
+    const auto result = runVmProgram("runtime-function-value-literal",
+                                     "fn apply(f: fn(i32): i32, v: i32): i32 { return f(v); }\n"
+                                     "fn main(): i32 {\n"
+                                     "    let g: fn(i32): i32 = fn (x: i32): i32 { return x + 1; };\n"
+                                     "    return apply(g, 41);\n"
+                                     "}\n");
+    const std::string failure = "function literal reaches VM execution: " + result.detail;
+    CHECK(result.phase == VmPhase::Execution, failure.c_str());
+    CHECK(result.status == vm::RunStatus::Ok, "function-literal indirect call completes");
+    CHECK_EQ(result.exitCode, 42, "the synthesized function literal is dispatched");
 }
 
 } // namespace
