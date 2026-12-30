@@ -783,11 +783,20 @@ auto arrayElementSize(const types::TypeIntern &types, types::TypeId type) -> std
     const auto *array = std::get_if<types::TypeArray>(&types.lookup(type));
     if (array == nullptr)
         return 0U;
+    // An array of slices stores each element as the 16-byte `{ptr, len}` pair a
+    // slice occupies in memory, so the stride is the slice layout size. A
+    // `[]char` element is a `String`, which is pointer-valued and already sized
+    // by `typeSize`; the Slice kind is the remaining case that `scalarElementSize`
+    // does not size.
+    if (types.kindOf(array->elem) == types::TypeKind::Slice)
+        return typeSize(types, array->elem);
     return isPointerValued(types, array->elem) ? typeSize(types, array->elem)
                                                : scalarElementSize(types, array->elem);
 }
 
 auto copyBytes(LowerState &state, std::uint16_t dst, std::uint16_t src, std::size_t size) -> void;
+auto storeSlicePair(LowerState &state, std::uint16_t address, std::uint16_t pair) -> bool;
+auto loadSlicePair(LowerState &state, std::uint16_t address) -> std::uint16_t;
 
 auto lowerArrayLiteral(LowerState &state, const hir::HirArrayLiteral &literal) -> std::uint16_t {
     const auto *array      = std::get_if<types::TypeArray>(&state.types.lookup(literal.type));
@@ -815,6 +824,12 @@ auto lowerArrayLiteral(LowerState &state, const hir::HirArrayLiteral &literal) -
             if (source == kUnassignedReg)
                 return kUnassignedReg;
             copyBytes(state, address, source, elementSize);
+        } else if (state.types.kindOf(array->elem) == types::TypeKind::Slice) {
+            // A slice element is a `{ptr, len}` register pair, not address-backed
+            // memory, so store both halves into the element slot.
+            const auto pair = lowerOperand(state, literal.elements[i]);
+            if (pair == kUnassignedReg || !storeSlicePair(state, address, pair))
+                return kUnassignedReg;
         } else {
             const auto value = lowerOperand(state, literal.elements[i]);
             if (value == kUnassignedReg)
@@ -1487,6 +1502,36 @@ auto copyBytes(LowerState &state, std::uint16_t dst, std::uint16_t src, std::siz
     emit(state, Instr::simple(Op::MemCopy, dst, src, count));
 }
 
+/// Store a slice value (a `{ptr, len}` register pair starting at `pair`) into
+/// guest memory at `address` as the 16-byte pair the layout reserves. Used when
+/// a slice is an array element or an assignment target, where the value must be
+/// written to memory rather than carried in registers.
+auto storeSlicePair(LowerState &state, std::uint16_t address, std::uint16_t pair) -> bool {
+    if (static_cast<std::size_t>(pair) + 1U >= state.fn->regCount) {
+        state.result->ok      = false;
+        state.result->message = "slice argument pair exceeds v2 registers";
+        return false;
+    }
+    emit(state, Instr::simple(Op::StoreI64, address, pair));
+    const auto lengthAddress = newTypedReg(state, ValueType::Ptr);
+    emit(state, Instr{Op::FieldPtr, lengthAddress, address, 0, 8U});
+    emit(state, Instr::simple(Op::StoreI64, lengthAddress,
+                              static_cast<std::uint16_t>(pair + 1U)));
+    return true;
+}
+
+/// Load a slice value out of guest memory at `address` into a fresh
+/// `{ptr, len}` register pair. The inverse of `storeSlicePair`.
+auto loadSlicePair(LowerState &state, std::uint16_t address) -> std::uint16_t {
+    const auto pair = newTypedReg(state, ValueType::Ptr);
+    (void)newTypedReg(state, ValueType::I64);
+    emit(state, Instr::simple(Op::LoadI64, pair, address, 0));
+    const auto lengthAddress = newTypedReg(state, ValueType::Ptr);
+    emit(state, Instr{Op::FieldPtr, lengthAddress, address, 0, 8U});
+    emit(state, Instr::simple(Op::LoadI64, static_cast<std::uint16_t>(pair + 1U), lengthAddress, 0));
+    return pair;
+}
+
 auto allocateGuestBytes(LowerState &state, std::size_t size) -> std::uint16_t {
     if (size == 0U || size > 0xFFFFU) {
         state.result->ok      = false;
@@ -2130,10 +2175,14 @@ auto lvalueAddress(LowerState &state, hir::HirExprId target) -> std::uint16_t {
             state.result->message = "unsupported pointer index assignment in v2 lowering";
             return kUnassignedReg;
         }
+        // A slice element (`[][]T`) is a `{ptr, len}` pair, so its stride is
+        // the slice layout size even though `isPointerValued` is false for the
+        // register-backed slice kind.
+        const bool sliceElement = state.types.kindOf(index->type) == types::TypeKind::Slice;
         const auto elementSize =
             index->is_array
                 ? arrayElementSize(state.types, index->obj_type)
-                : (isPointerValued(state.types, index->type)
+                : (isPointerValued(state.types, index->type) || sliceElement
                        ? typeSize(state.types, index->type)
                        : scalarElementSize(state.types, index->type));
         if (elementSize == 0U || elementSize > 0xFFFFU) {
@@ -2488,6 +2537,14 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                         return kUnassignedReg;
                     if (isPointerValued(state.types, un.type))
                         return pointer;
+                    // A dereferenced slice is a `{ptr, len}` pair in memory, so
+                    // load both halves. Loading only the pointer half left the
+                    // length register stale, so `@lengthOf(*p)` and a by-value
+                    // copy of the dereferenced slice read garbage. This is the
+                    // shape a borrowed `for (row in grid)` binding takes
+                    // (`Deref(Ref(grid[i]))`).
+                    if (state.types.kindOf(un.type) == types::TypeKind::Slice)
+                        return loadSlicePair(state, pointer);
                     const auto dst = newReg(state, un.type);
                     emit(state, Instr::simple(Op::LoadI64, dst, pointer, 0));
                     return dst;
@@ -2707,6 +2764,14 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                     copyBytes(state, addr, source, typeSize(state.types, target_type));
                     return source;
                 }
+                // A slice target (`a[i] = s` where `a: [N][]T`) is a `{ptr, len}`
+                // pair in memory, so store both halves rather than one word.
+                if (state.types.kindOf(target_type) == types::TypeKind::Slice) {
+                    const auto pair = lowerOperand(state, assign.value);
+                    if (pair == kUnassignedReg || !storeSlicePair(state, addr, pair))
+                        return kUnassignedReg;
+                    return pair;
+                }
                 const auto value = lowerOperand(state, assign.value);
                 if (value == kUnassignedReg)
                     return kUnassignedReg;
@@ -2762,8 +2827,10 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                         return kUnassignedReg;
                     const bool byteElement =
                         state.types.kindOf(array->elem) == types::TypeKind::Char;
+                    const bool sliceElement =
+                        state.types.kindOf(array->elem) == types::TypeKind::Slice;
                     const bool aggregateResult = isPointerValued(state.types, index.type);
-                    const bool addressResult   = byteElement || aggregateResult;
+                    const bool addressResult   = byteElement || sliceElement || aggregateResult;
                     const auto address = addressResult ? newTypedReg(state, ValueType::Ptr)
                                                        : newReg(state, index.type);
                     emit(state, Instr{Op::IndexLoad, address, object, indexReg,
@@ -2772,6 +2839,10 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                                       static_cast<std::uint16_t>(
                                           (index.safety == hir::HirSafetyMode::Raw ? 2U : 0U) |
                                           (addressResult ? 4U : 0U))});
+                    // A slice element is a `{ptr, len}` pair in memory; load both
+                    // halves into a register pair so the value reads as a slice.
+                    if (sliceElement)
+                        return loadSlicePair(state, address);
                     if (!byteElement)
                         return address;
                     const auto value = newReg(state, index.type);
@@ -2784,12 +2855,15 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                 if (slice != nullptr) {
                     const bool byteElement =
                         state.types.kindOf(slice->elem) == types::TypeKind::Char;
+                    const bool sliceElement =
+                        state.types.kindOf(slice->elem) == types::TypeKind::Slice;
                     const bool aggregateResult = isPointerValued(state.types, index.type);
-                    const bool addressResult   = byteElement || aggregateResult;
+                    const bool addressResult   = byteElement || sliceElement || aggregateResult;
                     const auto elementSize =
                         byteElement ? 1U
-                                    : (aggregateResult ? typeSize(state.types, index.type)
-                                                       : scalarElementSize(state.types, slice->elem));
+                                    : (aggregateResult || sliceElement
+                                           ? typeSize(state.types, index.type)
+                                           : scalarElementSize(state.types, slice->elem));
                     const auto indexReg    = lowerOperand(state, index.index);
                     if (elementSize == 0U || elementSize > 0xFFFFU ||
                         static_cast<std::size_t>(object) + 1U >= state.fn->regCount ||
@@ -2806,6 +2880,8 @@ auto lowerOperand(LowerState &state, hir::HirExprId id) -> std::uint16_t {
                                       static_cast<std::uint16_t>(
                                           1U | (index.safety == hir::HirSafetyMode::Raw ? 2U : 0U) |
                                           (addressResult ? 4U : 0U))});
+                    if (sliceElement)
+                        return loadSlicePair(state, address);
                     if (!byteElement)
                         return address;
                     const auto value = newReg(state, index.type);

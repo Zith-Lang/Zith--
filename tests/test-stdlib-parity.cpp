@@ -788,6 +788,36 @@ constexpr ParityCase kCases[] = {
      "    return 0;\n"
      "}\n",
      nullptr},
+    // An array whose element is itself a slice (`[N][]T`, and `[][]T`) stores
+    // each element as a 16-byte `{ptr, len}` pair. The v2 lowering sized a
+    // slice element as 0 (`arrayElementSize`/`lvalueAddress` did not know the
+    // register-backed slice kind) and the borrowed for-in binding lowered to
+    // `Deref(Ref(a[i]))`, whose `Deref` loaded only the pointer half. So
+    // `@lengthOf(row)`, an indexed read, and `a[i] = s` either rejected
+    // ("unsupported index assignment in v2 lowering") or silently read a stale
+    // length. Native and VM must agree on every length and sum here.
+    {"array_of_slices_for_in_and_assignment",
+     "extern fn printf(fmt: *char, ...): i32\n"
+     "fn main(): i32 {\n"
+     "    var a: []i32 = [1, 2];\n"
+     "    var b: []i32 = [3, 4, 5];\n"
+     "    var grid: [2][]i32 = [a, a];\n"
+     "    var t: i32 = 0;\n"
+     "    for (row in grid) { t = t + (@lengthOf(row) as i32); }\n"
+     "    _ = printf(\"t=%d\\n\", t);\n"
+     "    grid[1] = b;\n"
+     "    var s = raw grid[1];\n"
+     "    _ = printf(\"len=%llu\\n\", @lengthOf(s));\n"
+     "    var rows: [2][]i32 = [a, b];\n"
+     "    var total: i32 = 0;\n"
+     "    for (i in 0..<2) {\n"
+     "        var r = raw rows[i];\n"
+     "        for (x in r) { total = total + x; }\n"
+     "    }\n"
+     "    _ = printf(\"total=%d\\n\", total);\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
 };
 
 std::string readFile(const fs::path &path) {
