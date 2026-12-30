@@ -1477,8 +1477,19 @@ auto aggregateAddress(LowerState &state, hir::HirExprId id) -> std::uint16_t {
     const auto &expr = state.hir.getExpr(id);
     if (const auto *slot_addr = std::get_if<hir::HirSlotAddr>(&expr))
         return slotRegister(state, slot_addr->slot);
-    if (const auto *slot_load = std::get_if<hir::HirSlotLoad>(&expr))
+    if (const auto *slot_load = std::get_if<hir::HirSlotLoad>(&expr)) {
+        // A niche `?dyn T` slot is a memory-backed scalar that stores a pointer
+        // to its 16-byte `{data, vtable}` block rather than the block inline.
+        // Callers of `aggregateAddress` copy the block, so they need that
+        // pointer. Returning the slot's own storage address instead handed them
+        // an 8-byte word followed by adjacent garbage, so `must o` on a `?dyn`
+        // local produced a bogus vtable and dispatched through the wrong slot.
+        // Other memory-backed scalars keep the storage address (their value is
+        // inline), and true aggregates return their storage address unchanged.
+        if (isNicheDynOptional(state.types, slot_load->type))
+            return lowerSlotValue(state, slot_load->slot, slot_load->type);
         return slotRegister(state, slot_load->slot);
+    }
     if (const auto *un = std::get_if<hir::HirUnary>(&expr);
         un != nullptr && un->op == hir::HirUnaryOp::Deref)
         return lowerOperand(state, un->operand);

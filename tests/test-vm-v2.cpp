@@ -2526,6 +2526,29 @@ void test_vm_v2_pointer_to_slice_element_loads_pair() {
                 "v2 VM reads the pointer-to-slice length and element correctly");
 }
 
+void test_vm_v2_optional_dyn_through_slot_dispatches_correctly() {
+    // A niche `?dyn T` local is a memory-backed scalar: the slot stores a
+    // pointer to the 16-byte `{data, vtable}` block, not the block inline. When
+    // `aggregateAddress` resolved a `HirSlotLoad` it returned the slot's storage
+    // address, so unwrapping the optional (`must o`) and copying it into a `dyn`
+    // source read the 8-byte pointer word followed by adjacent garbage as the
+    // vtable. Dispatch then landed in the wrong vtable slot and returned a bogus
+    // value (native was correct). The load now yields the block pointer for a
+    // niche dyn optional.
+    runVmSource("optional-dyn-through-slot",
+                "interface Speak { fn value(self): i32 }\n"
+                "struct Cat { n: i32, fn value(self): i32 { self.n * 2 } }\n"
+                "fn main(): i32 {\n"
+                "    var c: Cat = Cat { n: 9 };\n"
+                "    var o: ?dyn Speak = c;\n"
+                "    let d: dyn Speak = must o;\n"
+                "    return d.value();\n"
+                "}\n",
+                18, "optional-dyn source lowers through the modern pipeline",
+                "v2 VM dispatches through a dyn unwrapped from a ?dyn local",
+                "v2 VM returns the concrete method result for a ?dyn local");
+}
+
 void test_vm_v2_scalar_deref_assignment() {
     // A scalar local is memory-backed, so `&x` yields real storage and a write
     // through the resulting pointer must be visible to later reads of `x`.
@@ -3369,6 +3392,7 @@ void test_vm_v2() {
     test_vm_v2_borrowed_char_for_binding();
     test_vm_v2_aggregate_array_slice();
     test_vm_v2_pointer_to_slice_element_loads_pair();
+    test_vm_v2_optional_dyn_through_slot_dispatches_correctly();
     test_vm_v2_scalar_deref_assignment();
     test_vm_v2_scalar_address_aliasing();
     test_vm_v2_pointer_param_mutation_visible();

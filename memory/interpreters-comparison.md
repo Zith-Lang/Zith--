@@ -1127,3 +1127,24 @@ pointer rather than a pointer to its `{ptr, len}` descriptor, because slice
 locals are register-backed in the VM. A memory-backed slice (a struct field or
 array element, as in the regression above) is unaffected. Fixing the local case
 needs slice locals to be memory-backed, a larger change than this fix.
+
+### BB. VM dispatched through the wrong vtable for a `?dyn` local
+
+`var o: ?dyn Speak = c; let d: dyn Speak = must o; d.value()` returned a bogus
+value in the VM (e.g. `48` for a method that should return `18`; native was
+correct). A niche `?dyn T` is a memory-backed scalar slot: the slot's register
+holds a pointer to the 16-byte `{data, vtable}` block, not the block inline
+(`isNicheDynOptional`). `aggregateAddress` (`src/vm/hir-to-vm.cpp`) mapped a
+`HirSlotLoad` to the slot's *storage* register directly, so unwrapping the
+optional and copying it as a `dyn` source read the 8-byte block pointer
+followed by adjacent garbage as the fat pointer: the vtable word was wrong, so
+dispatch loaded the wrong function pointer. The bug also hit `?dyn` parameters
+and any `must o` that flowed into an aggregate-address position.
+
+Fix: `aggregateAddress` now returns `lowerSlotValue(...)` for a `HirSlotLoad`
+whose type is a niche dyn optional, so callers get the block pointer (the real
+`{data, vtable}` address). Other memory-backed scalars keep their storage
+address (their value is inline) and true aggregates are unchanged, so the copy
+paths for structs, arrays and non-dyn optionals are untouched. Regression:
+`test_vm_v2_optional_dyn_through_slot_dispatches_correctly` in
+`tests/test-vm-v2.cpp` (fails before the fix on the exit-code assertion).
