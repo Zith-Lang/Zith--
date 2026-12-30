@@ -1273,3 +1273,30 @@ erases exactly as a binding or call argument does. Regressions:
 `test_assign_concrete_to_dyn_element_and_field_runtime`, and
 `test_assign_concrete_to_opaque_slot_runtime` in `tests/test-codegen.cpp`
 (each segfaults before the fix).
+
+### BH. Assigning into a `[N]?T` element silently dropped the store
+
+`var arr: [2]?i32 = [1, 2]; arr[0] = 50; must (raw arr[0])` returned the old
+value. `inferIndex` (`src/sema/sema-index.cpp`) wraps a checked read of a
+container element in `?element` (in-bounds `Some`, out-of-bounds `None`), so
+reading `arr[i]` on `[N]?T` has type `??T`: the outer optional is the bounds
+check and the inner is the element's own `?T`. An assignment target is instead
+typed as the raw element `?T` by `prepareLValueIndexTypes`.
+
+`lowerIndex` (`src/sema/hir-lower-expr-access.cpp`) could not tell the two
+apart. It saw an `Optional` result type and took the dynamic bounds-check
+branch, which emits a `MakeSome`/`MakeNone` merge and returns a `slot_load`.
+`emitLValueAddr` (`src/codegen/codegen-emit-agg.cpp`) has no address for a slot
+load, so it returned null and the assignment store was dropped, with no
+diagnostic. The read path was fine (the double wrap is intended); only the
+lvalue path broke, and only for a container whose element is itself optional.
+
+Fix: `lowerIndex` now compares the candidate wrapper's payload against the
+container's element type. When the `Optional` result is the element's own type
+(not a fresh `?element` wrapper) it falls back to the plain addressable
+`HirIndex`, so `arr[i] = v` and `arr[i]` reads both work. Regression:
+`test_assign_into_optional_element_runtime` in `tests/test-codegen.cpp`
+(constant and runtime index). Pre-existing in both the native backend and the
+HIR interpreter. The interpreter's separate `?T` limitation (a plain
+`var x: ?i32 = 5; must x` also fails there with "expected a pointer value") is
+unrelated and not addressed here.

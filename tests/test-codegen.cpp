@@ -5040,6 +5040,26 @@ static void test_assign_concrete_to_opaque_slot_runtime() {
     CHECK_EQ(r.exitCode, 27, "the reassigned opaque local carries the right tag and round-trips");
 }
 
+// Assigning into an element of a `[N]?T` array was silently dropped: the
+// checked-read path in `lowerIndex` built a branch/`MakeSome` value whose
+// result is a `slot_load`, and `emitLValueAddr` has no address for a slot
+// load, so the store was discarded. The element's own `?T` must not be
+// mistaken for the bounds-check wrapper (`??T`). Cover a constant and a
+// runtime index, reading the payload back through `raw`.
+static void test_assign_into_optional_element_runtime() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm", "fn main(): i32 {\n"
+                          "    var arr: [2]?i32 = [1, 2];\n"
+                          "    arr[0] = 50;\n"
+                          "    var i: i32 = 1;\n"
+                          "    arr[i] = 60;\n"
+                          "    return must (raw arr[0]) + must (raw arr[1]);\n"
+                          "}\n");
+    auto r = t.run();
+    CHECK(r.ok, "assigning into a [N]?T element compiles, links and runs");
+    CHECK_EQ(r.exitCode, 110, "constant and runtime index writes both reach the array");
+}
+
 static void test_optional_and_slice_layouts() {
     memory::Arena arena;
     memory::StringInterner interner(arena);
@@ -7269,6 +7289,8 @@ static void test_codegen() {
     test_assign_concrete_to_dyn_element_and_field_runtime();
     printf("Running test_assign_concrete_to_opaque_slot_runtime\n");
     test_assign_concrete_to_opaque_slot_runtime();
+    printf("Running test_assign_into_optional_element_runtime\n");
+    test_assign_into_optional_element_runtime();
 }
 
 TEST_MAIN(codegen)

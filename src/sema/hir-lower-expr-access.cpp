@@ -140,10 +140,41 @@ hir::HirExprId HirLowerModern::lowerIndex(const frontend::Expression &expr,
     if (expr.is_raw)
         return addExpr(std::move(indexing));
 
+    // `inferIndex` wraps a checked read in `?element` (in-bounds `Some`,
+    // out-of-bounds `None`). An assignment target is instead typed as the raw
+    // element by `prepareLValueIndexTypes`. The two only collide when the
+    // element is itself optional: `arr[i]` reads as `??T` on `[N]?T` but an
+    // `arr[i] = v` target is `?T`. Emitting the branch/`MakeSome` form for the
+    // target produced a `slot_load`, which has no address, so `emitLValueAddr`
+    // returned null and the store was silently dropped. Detect the real
+    // wrapper by comparing against the container's element type and fall back
+    // to a plain addressable index for an lvalue.
+    const auto container_element = [&]() -> types::TypeId {
+        switch (types_.kindOf(object_type)) {
+        case types::TypeKind::Array:
+            return std::get<types::TypeArray>(types_.lookup(object_type)).elem;
+        case types::TypeKind::Slice:
+            return std::get<types::TypeSlice>(types_.lookup(object_type)).elem;
+        case types::TypeKind::Ptr:
+            return std::get<types::TypePtr>(types_.lookup(object_type)).pointee;
+        case types::TypeKind::Optional: {
+            const auto *opt = std::get_if<types::TypeOptional>(&types_.lookup(object_type));
+            if (opt != nullptr && types_.kindOf(opt->inner) == types::TypeKind::Ptr)
+                return std::get<types::TypePtr>(types_.lookup(opt->inner)).pointee;
+            return types::kInvalidType;
+        }
+        default:
+            return types::kInvalidType;
+        }
+    }();
+
     const auto *optional    = std::get_if<types::TypeOptional>(&types_.lookup(type));
+    const bool checked_wrapper =
+        optional != nullptr &&
+        (container_element == types::kInvalidType || optional->inner == container_element);
     const auto element_type = optional != nullptr ? optional->inner : type;
     const auto index_type   = typeOfExpr(expr.operands[1]);
-    if (optional == nullptr)
+    if (!checked_wrapper)
         return addExpr(std::move(indexing));
 
     // Evaluate the object and index once, then branch on the dynamic bounds checks.
