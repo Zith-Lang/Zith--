@@ -580,13 +580,15 @@ hir::HirExprId HirLowerModern::lowerAssign(const frontend::Expression &expr,
         // erased to the fat pointer or tagged payload, exactly as a binding or
         // call argument is. Otherwise the raw aggregate lands in the slot and a
         // later `dyn` dispatch reads the vtable/data pointer fields as garbage.
+        // Use the expression-keyed helpers: sema retypes the assignment RHS to
+        // the target type, so `semaTypeOfExpr(rhs)` no longer names the concrete
+        // source. The recorded `dynSourceTypes`/`opaqueSourceTypes` entries do.
         const auto target_kind = types_.kindOf(target_type);
         if (target_sema != kInvalidTypeId && target_kind == types::TypeKind::Dyn) {
-            value = lowerCoerceToDynConcrete(target_sema, semaTypeOfExpr(rhs), value, target_sema,
-                                             rhs);
+            value = lowerCoerceToDyn(target_sema, rhs, value, target_sema);
         } else if (target_sema != kInvalidTypeId &&
                    target_kind == types::TypeKind::OpaqueTagged) {
-            value = lowerCoerceToOpaqueConcrete(target_sema, semaTypeOfExpr(rhs), value);
+            value = lowerCoerceToOpaque(target_sema, rhs, value);
         }
         return lowerCoerceToTarget(target_type, rhs, value);
     };

@@ -5031,12 +5031,13 @@ static void test_assign_concrete_to_opaque_slot_runtime() {
                           "fn main(): i32 {\n"
                           "    var o: opaque = Cat { n: 1 };\n"
                           "    o = Cat { n: 27 };\n"
-                          "    let c = raw o as Cat;\n"
+                          "    let c = o as Cat;\n"
+                          "    if (c is null) { return -1; }\n"
                           "    return c.n;\n"
                           "}\n");
     auto r = t.run();
     CHECK(r.ok, "assigning a concrete value to an opaque local compiles and runs");
-    CHECK_EQ(r.exitCode, 27, "the reassigned opaque local round-trips through its tag");
+    CHECK_EQ(r.exitCode, 27, "the reassigned opaque local carries the right tag and round-trips");
 }
 
 static void test_optional_and_slice_layouts() {
