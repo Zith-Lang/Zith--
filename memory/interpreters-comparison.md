@@ -1384,3 +1384,38 @@ routes any non-integer `Eq`/`Ne` through it. Regression:
 `test_abi_exec_15_structural_equality` in `tests/test-abi-execution.cpp`
 (returns 0; each `if` would add a bit on a mismatch). Verified against the
 native backend.
+
+### BM. HIR interpreter addressed a slice element through the whole backing aggregate
+
+`for (v in s)` over a slice (`[]i32`, `[]P`) lowered the binding as an alias of
+the element: the body read `v` through `Deref(Ref(s[i]))`. The interpreter's
+`addressOf` for a slice index built a bare `Ptr{object = backing, offset = i}`,
+and `readPointer` returned the *entire* backing aggregate for an aggregate
+object, ignoring `offset`. So `v` bound the whole `[]i32` backing (an Aggregate
+value) instead of the element, and `total = total + v` failed with "cannot
+evaluate binary expression ... operand kinds 0 and 4". The array case already
+returned a direct cell pointer, which is why `for (v in arr)` and a manual
+`raw s[i]` loop worked while `for (v in s)` did not.
+
+Fix: for an aggregate-backed slice, `addressOf` now returns
+`pointerToCell(fields[offset + i])` (via `object.cell` or `object.object`),
+matching the array path; the non-aggregate (byte-backed) slice keeps the
+`Ptr{object, offset}` form. Regression: `test_abi_exec_16_for_in_slice_elements`
+in `tests/test-abi-execution.cpp` (returns 48; sums a `[]i32` and a `[]P`).
+Verified against native and the VM.
+
+### BN. HIR interpreter could not read a slice length, so checked slicing failed
+
+The checked sub-slice (`must s[1..4]`) and checked index (`s[i]` as `?T`)
+lowerings read the container length through `HirField{slice, 1}` (the `{ptr,
+len}` slice layout). `addressOf` only handled fields of an `Aggregate` base, so
+the length read on a `Slice` value failed with "HIR interpreter expected a
+pointer value". Any `must sub[i]`, `sub[i]` on a sliced slice, or `s[i] as ?T`
+on a slice diverged (native ran, interpreter errored).
+
+Fix: `addressOf` models a slice's `{ptr, len}` fields (index 0 the data
+pointer, index 1 the length) as a one-field temporary, so the checked path can
+read the length and the payload. Regression:
+`test_abi_exec_17_checked_slice_and_index` in `tests/test-abi-execution.cpp`
+(returns 9; checked sub-slice plus a checked index). Verified against native
+and the VM.

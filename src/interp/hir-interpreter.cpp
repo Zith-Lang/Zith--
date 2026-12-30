@@ -465,6 +465,36 @@ HirInterpreter::Value HirInterpreter::addressOf(hir::HirExprId id, Frame &frame,
                 auto base = eval(node.object, frame, result);
                 if (base.kind == Value::Kind::Ptr)
                     base = readPointer(base, result);
+                if (base.kind == Value::Kind::Slice) {
+                    // A slice is `{ ptr, len }` in the native layout. Checked
+                    // index/slice lowering reads its length through field 1
+                    // (and the data pointer through field 0), so model the two
+                    // fields as a one-field temporary the caller can deref.
+                    Value field_value;
+                    if (node.index == 0U) {
+                        field_value.kind   = Value::Kind::Ptr;
+                        field_value.object = base.object;
+                        field_value.text   = base.text;
+                        field_value.cell   = base.cell;
+                        field_value.offset = base.offset;
+                    } else if (node.index == 1U) {
+                        field_value.kind = Value::Kind::Int;
+                        field_value.i    = static_cast<int64_t>(base.length);
+                    } else {
+                        result.status   = HirInterpStatus::UnsupportedExpr;
+                        result.exitCode = 1;
+                        result.message  = "HIR interpreter cannot address this slice field";
+                        return {};
+                    }
+                    const auto object = addObject(node.object_type);
+                    if (object == kInvalidObject) {
+                        result.status   = HirInterpStatus::InternalError;
+                        result.exitCode = 1;
+                        return {};
+                    }
+                    objects_[object].fields.push(field_value);
+                    return pointerToObject(object);
+                }
                 if (base.kind != Value::Kind::Aggregate || base.object >= objects_.size() ||
                     node.index >= objects_[base.object].fields.size()) {
                     result.status   = HirInterpStatus::UnsupportedExpr;
@@ -493,11 +523,31 @@ HirInterpreter::Value HirInterpreter::addressOf(hir::HirExprId id, Frame &frame,
                 }
                 if (object.kind == Value::Kind::Slice &&
                     static_cast<uint64_t>(index.i) < object.length) {
+                    // An element address into an aggregate-backed slice is the
+                    // address of that field. Returning a bare `Ptr{object,
+                    // offset}` would make `readPointer` hand back the whole
+                    // backing aggregate, so `&s[i]` and a `for (v in s)`
+                    // binding would see the aggregate instead of the element.
+                    const auto element = object.offset + static_cast<size_t>(index.i);
+                    if (object.cell != nullptr &&
+                        object.cell->kind == Value::Kind::Aggregate &&
+                        object.cell->object < objects_.size()) {
+                        auto &fields = objects_[object.cell->object].fields;
+                        if (element < fields.size())
+                            return pointerToCell(fields[element]);
+                    }
+                    if (object.object < objects_.size() &&
+                        isAggregateType(objects_[object.object].type)) {
+                        auto &fields = objects_[object.object].fields;
+                        if (element < fields.size())
+                            return pointerToCell(fields[element]);
+                    }
                     Value pointer;
                     pointer.kind   = Value::Kind::Ptr;
                     pointer.object = object.object;
                     pointer.text   = object.text;
-                    pointer.offset = object.offset + static_cast<size_t>(index.i);
+                    pointer.cell   = object.cell;
+                    pointer.offset = element;
                     return pointer;
                 }
                 if (object.kind == Value::Kind::Ptr) {

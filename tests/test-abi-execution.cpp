@@ -344,6 +344,77 @@ void test_abi_exec_15_structural_equality() {
              "every equality and inequality agrees with the native backend");
 }
 
+void test_abi_exec_16_for_in_slice_elements() {
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-forin-slice";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "struct P { a: i32, b: i32 }\n"
+              "fn main(): i32 {\n"
+              "    var s: []i32 = [1, 2, 3, 4, 5];\n"
+              "    var total: i32 = 0;\n"
+              "    for (v in s) { total = total + v; }\n"
+              "    var ps: []P = [P { a: 1, b: 10 }, P { a: 2, b: 20 }];\n"
+              "    for (p in ps) { total = total + p.a + p.b; }\n"
+              "    return total;\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "for-in slice source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter binds the slice element, not the whole backing aggregate");
+    CHECK_EQ(result.exitCode, 48,
+             "for-in over scalar and struct slices agrees with the native backend");
+}
+
+void test_abi_exec_17_checked_slice_and_index() {
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-checked-slice";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "fn main(): i32 {\n"
+              "    var s: []i32 = [1, 2, 3, 4, 5];\n"
+              "    var sub: []i32 = must s[1..4];\n"
+              "    var total: i32 = raw sub[0] + raw sub[2];\n"
+              "    var o: ?i32 = s[2];\n"
+              "    if (o is null) { return -1; }\n"
+              "    return total + must o;\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "checked slice source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter reads a slice length and payload through the checked path");
+    CHECK_EQ(result.exitCode, 9,
+             "checked sub-slicing and indexing agree with the native backend");
+}
+
 void test_abi_exec_02_cli_interpreted() {
 #ifdef ZITHC_BINARY
     const fs::path root = fs::temp_directory_path() / "zith-abi-execution-cli";
@@ -388,6 +459,8 @@ void test_abi_execution() {
     test_abi_exec_13_optional_representation();
     test_abi_exec_14_float_arithmetic_and_casts();
     test_abi_exec_15_structural_equality();
+    test_abi_exec_16_for_in_slice_elements();
+    test_abi_exec_17_checked_slice_and_index();
     test_abi_exec_02_cli_interpreted();
 }
 
