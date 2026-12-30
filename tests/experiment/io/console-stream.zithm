@@ -23,3 +23,66 @@ fn customStreamReportsPartialFailure() {
     @assert(result.bytesWritten() == 1u64);
     @assert(result.status() == IoError.fWrite);
 }
+
+#[test]
+fn consoleStreamStartsEmpty() {
+    var stream = consoleStream();
+    @assert(stream.buffered() == 0u64);
+    @assert(@lengthOf(stream.text()) == 0u64);
+}
+
+#[test]
+fn bufferedPrintAccumulatesBytes() {
+    var stream = consoleStream();
+    stream.print("abc");
+    @assert(stream.buffered() == 3u64);
+    let text = stream.text();
+    @assert(@lengthOf(text) == 3u64);
+    @assert(raw text[0] == 'a');
+    @assert(raw text[2] == 'c');
+}
+
+#[test]
+fn bufferedPrintlnAppendsNewline() {
+    var stream = consoleStream();
+    stream.println("abc");
+    @assert(stream.buffered() == 4u64);
+    let text = stream.text();
+    @assert(raw text[3] == '\n');
+}
+
+#[test]
+fn bufferedStreamKeepsOneStreamAcrossCalls() {
+    var stream = consoleStream();
+    stream.print("ab");
+    stream.print("cd");
+    stream.println("ef");
+    @assert(stream.buffered() == 7u64);
+    let text = stream.text();
+    @assert(raw text[0] == 'a');
+    @assert(raw text[6] == '\n');
+}
+
+#[test]
+fn bufferedStreamHoldsFullBufferWithoutFlushing() {
+    var stream = consoleStream();
+    var payload: [4096]char = 0 as char;
+    var index: u64 = 0;
+    for (index < 4096u64) {
+        payload[index] = 'x';
+        index = index + 1u64;
+    }
+    stream.print(raw payload[0u64..4096u64]);
+    // The buffer flushes lazily on the next byte, so a full buffer still holds.
+    @assert(stream.buffered() == 4096u64);
+}
+
+#[test]
+fn bufferedFlushEmptiesTheBuffer() {
+    var stream = consoleStream();
+    stream.print("abc\n");
+    @assert(stream.buffered() == 4u64);
+    stream.flush();
+    @assert(stream.buffered() == 0u64);
+    @assert(@lengthOf(stream.text()) == 0u64);
+}
