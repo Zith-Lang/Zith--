@@ -753,6 +753,14 @@ private:
         frontend::ExprId arg, TypeId param_type,
         std::vector<std::pair<frontend::ExprId, types::OwnershipKind>> &seen_roots,
         frontend::TextSpan call_span, bool report_error);
+    /// Rejects a `lend x`/`view x` argument annotation on a parameter that is
+    /// not a borrow parameter (`*lend T`/`*view T`). A `dyn Trait` parameter
+    /// erases the concrete value to the immutable trait object, and a by-value
+    /// parameter copies it, so in both cases the annotation is silently
+    /// dropped (a lost mutation for `dyn`, an ICE for by-value). Reports E4005
+    /// and returns false when such an annotation is present; true otherwise.
+    bool checkAnnotationOnNonBorrowParam(frontend::ExprId arg, TypeId param_type,
+                                         frontend::TextSpan call_span, bool report_error);
     /// Returns the union member when `from` is a union and `to` names one of
     /// its members; otherwise reports an InvalidCast and returns `error_type`.
     TypeId unionMemberType(frontend::TextSpan span, TypeId union_type, TypeId member);
