@@ -342,6 +342,84 @@ void callSiteAcceptedAnnotationsAndTemporaries() {
     CHECK(already_view.ok, "a binding already annotated `view` passes without a new annotation");
 }
 
+// A `lend`/`view` annotation is only valid on a `lend`/`view` parameter. On a
+// `dyn Trait` argument the concrete value is erased to the immutable trait
+// object, so the annotation is dropped and the mutation is lost; on a by-value
+// parameter the value is copied, which used to crash the codegen. Both are
+// rejected (E4005) instead. The unannotated forms stay valid.
+void lendOrViewOnNonBorrowArgumentIsRejected() {
+    const char *prologue = "trait Counter { fn bump(self: lend Self): i32 }\n"
+                           "struct Box0 { n: i32 }\n"
+                           "implement Box0 as Counter {\n"
+                           "    fn bump(self: lend Box0): i32 { self.n = self.n + 1; return self.n; }\n"
+                           "}\n"
+                           "fn drive(c: dyn Counter): i32 { return c.bump(); }\n";
+
+    auto lend_concrete = check(std::string(prologue) +
+                               "fn main(): i32 {\n"
+                               "    var b = Box0 { n: 0 };\n"
+                               "    return drive(lend b);\n"
+                               "}\n");
+    CHECK(!lend_concrete.ok, "'lend' on a dyn argument is rejected");
+    CHECK(lend_concrete.hasErrorCode(diagnostics::err::OwnershipCoercionRequired),
+          "the dropped dyn annotation reports E4005");
+
+    auto view_concrete = check(std::string(prologue) +
+                               "fn main(): i32 {\n"
+                               "    var b = Box0 { n: 0 };\n"
+                               "    return drive(view b);\n"
+                               "}\n");
+    CHECK(!view_concrete.ok, "'view' on a dyn argument is rejected");
+    CHECK(view_concrete.hasErrorCode(diagnostics::err::OwnershipCoercionRequired),
+          "the dropped dyn annotation reports E4005");
+
+    auto lend_dyn_local = check(std::string(prologue) +
+                                "fn main(): i32 {\n"
+                                "    var b = Box0 { n: 0 };\n"
+                                "    var d: dyn Counter = b;\n"
+                                "    return drive(lend d);\n"
+                                "}\n");
+    CHECK(!lend_dyn_local.ok, "'lend' of a dyn binding to a dyn parameter is rejected");
+    CHECK(lend_dyn_local.hasErrorCode(diagnostics::err::OwnershipCoercionRequired),
+          "the dropped dyn annotation reports E4005");
+
+    auto plain = check(std::string(prologue) +
+                       "fn main(): i32 {\n"
+                       "    var b = Box0 { n: 0 };\n"
+                       "    var d: dyn Counter = b;\n"
+                       "    return drive(d);\n"
+                       "}\n");
+    CHECK(plain.ok, "the unannotated dyn argument stays valid");
+
+    // A by-value parameter: the annotation used to reach codegen and crash.
+    const char *byval = "struct Box0 { n: i32 }\n"
+                        "fn consume(x: Box0): i32 { return x.n; }\n";
+    auto byval_lend = check(std::string(byval) +
+                            "fn main(): i32 {\n"
+                            "    var b = Box0 { n: 5 };\n"
+                            "    return consume(lend b);\n"
+                            "}\n");
+    CHECK(!byval_lend.ok, "'lend' on a by-value argument is rejected");
+    CHECK(byval_lend.hasErrorCode(diagnostics::err::OwnershipCoercionRequired),
+          "the by-value annotation reports E4005 instead of an ICE");
+
+    auto byval_view = check(std::string(byval) +
+                            "fn main(): i32 {\n"
+                            "    var b = Box0 { n: 5 };\n"
+                            "    return consume(view b);\n"
+                            "}\n");
+    CHECK(!byval_view.ok, "'view' on a by-value argument is rejected");
+    CHECK(byval_view.hasErrorCode(diagnostics::err::OwnershipCoercionRequired),
+          "the by-value view annotation reports E4005 instead of an ICE");
+
+    auto byval_plain = check(std::string(byval) +
+                             "fn main(): i32 {\n"
+                             "    var b = Box0 { n: 5 };\n"
+                             "    return consume(b);\n"
+                             "}\n");
+    CHECK(byval_plain.ok, "the unannotated by-value argument stays valid");
+}
+
 void invalidCallOwnershipAnnotationsAreRejected() {
     auto unique_arg = check("struct P { x: i32 }\n"
                             "fn read(p: view P): i32 { p.x }\n"
@@ -822,6 +900,7 @@ void test_memory_qualifiers() {
     callSiteLendAndViewAnnotationsAreEnforced();
     callSiteOwnershipExclusivityIsEnforced();
     callSiteAcceptedAnnotationsAndTemporaries();
+    lendOrViewOnNonBorrowArgumentIsRejected();
     invalidCallOwnershipAnnotationsAreRejected();
     nonNullNarrowingSurvivesAsSlotFact();
     addressOfMovesAndAssignRevives();

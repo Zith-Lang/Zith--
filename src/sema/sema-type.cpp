@@ -409,6 +409,14 @@ bool PerModuleSema::checkOwnershipCoercion(
     frontend::TextSpan call_span, bool report_error) {
     if (!arg || !param_type || arg.value > snapshot.expressions().size())
         return true;
+    // A `lend`/`view` annotation is only meaningful on a borrow parameter
+    // (`*lend T`/`*view T`). On a `dyn Trait` parameter the concrete value is
+    // erased to the immutable trait object, and on a by-value parameter it is
+    // copied, so in both cases the annotation is silently dropped (a lost
+    // mutation for `dyn`, an ICE for by-value). Reject it before the
+    // borrow-parameter early return below, which both cases skip.
+    if (!checkAnnotationOnNonBorrowParam(arg, param_type, call_span, report_error))
+        return false;
     if (!isBorrowParamType(param_type))
         return true;
 
@@ -527,6 +535,38 @@ bool PerModuleSema::checkOwnershipCoercion(
     }
     seen_roots.emplace_back(conflict_root, conflict_kind);
     return true;
+}
+bool PerModuleSema::checkAnnotationOnNonBorrowParam(frontend::ExprId arg, TypeId param_type,
+                                                    frontend::TextSpan call_span, bool report_error) {
+    if (!arg || !param_type || arg.value > snapshot.expressions().size())
+        return true;
+    // A borrow parameter accepts the annotation; `checkOwnershipCoercion`
+    // validates the direction (`lend` vs `view`) below. An `Optional` borrow
+    // (`?view T`/`?lend T`, e.g. `get(): ?view T`) is the same borrow with a
+    // null case, so it accepts the annotation too.
+    if (isBorrowParamType(param_type))
+        return true;
+    if (type_table.kindOf(resolve(param_type)) == TypeKind::Optional) {
+        if (const auto *opt = type_table.optional(resolve(param_type)); opt != nullptr) {
+            const auto *inner_qual = type_table.qualified(type_table.canonical(opt->inner));
+            if (inner_qual != nullptr &&
+                (inner_qual->ownership == types::OwnershipKind::Lend ||
+                 inner_qual->ownership == types::OwnershipKind::View))
+                return true;
+        }
+    }
+    const auto &annotated = snapshot.expressions()[arg.value - 1U];
+    if (annotated.kind != frontend::ExprKind::OwnershipCoerce || annotated.operands.empty())
+        return true;
+    if (report_error) {
+        report(annotated.span,
+               "a 'lend'/'view' annotation is only valid on a 'lend'/'view' parameter; this "
+               "parameter is not a borrow, so the annotation is dropped and the mutation is lost "
+               "(pass the value directly)",
+               diagnostics::err::OwnershipCoercionRequired);
+    }
+    (void)call_span;
+    return false;
 }
 TypeId PerModuleSema::lowerForeignType(const cinterop::Type &type) {
     switch (type.kind) {
