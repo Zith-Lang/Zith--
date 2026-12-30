@@ -404,17 +404,19 @@ hir::HirExprId HirLowerModern::lowerWhenCondition(frontend::ExprId condition,
                     return hir::kInvalidHirExpr;
 
                 hir::HirBinary low;
-                low.lhs  = subject;
-                low.rhs  = lower_bound;
-                low.op   = island_node.openAtLo ? hir::HirBinaryOp::Gt : hir::HirBinaryOp::Ge;
-                low.type = types::kBoolType;
+                low.lhs          = subject;
+                low.rhs          = lower_bound;
+                low.op = island_node.openAtLo ? hir::HirBinaryOp::Gt : hir::HirBinaryOp::Ge;
+                low.type         = types::kBoolType;
+                low.operand_type = subject_type;
                 const auto low_id = addExpr(std::move(low));
 
                 hir::HirBinary high;
-                high.lhs  = subject;
-                high.rhs  = upper_bound;
-                high.op   = island_node.openAtHi ? hir::HirBinaryOp::Lt : hir::HirBinaryOp::Le;
-                high.type = types::kBoolType;
+                high.lhs          = subject;
+                high.rhs          = upper_bound;
+                high.op = island_node.openAtHi ? hir::HirBinaryOp::Lt : hir::HirBinaryOp::Le;
+                high.type         = types::kBoolType;
+                high.operand_type = subject_type;
                 const auto high_id = addExpr(std::move(high));
 
                 hir::HirBinary conjunction;
@@ -504,17 +506,19 @@ hir::HirExprId HirLowerModern::lowerWhenCondition(frontend::ExprId condition,
             return hir::kInvalidHirExpr;
 
         hir::HirBinary low;
-        low.lhs           = subject;
-        low.rhs           = lower_bound;
-        low.op            = node.openAtLo ? hir::HirBinaryOp::Gt : hir::HirBinaryOp::Ge;
-        low.type          = types::kBoolType;
+        low.lhs          = subject;
+        low.rhs          = lower_bound;
+        low.op           = node.openAtLo ? hir::HirBinaryOp::Gt : hir::HirBinaryOp::Ge;
+        low.type         = types::kBoolType;
+        low.operand_type = subject_type;
         const auto low_id = addExpr(std::move(low));
 
         hir::HirBinary high;
-        high.lhs           = subject;
-        high.rhs           = upper_bound;
-        high.op            = node.openAtHi ? hir::HirBinaryOp::Lt : hir::HirBinaryOp::Le;
-        high.type          = types::kBoolType;
+        high.lhs          = subject;
+        high.rhs          = upper_bound;
+        high.op           = node.openAtHi ? hir::HirBinaryOp::Lt : hir::HirBinaryOp::Le;
+        high.type         = types::kBoolType;
+        high.operand_type = subject_type;
         const auto high_id = addExpr(std::move(high));
 
         hir::HirBinary conjunction;
@@ -681,16 +685,18 @@ hir::HirExprId HirLowerModern::lowerForIn(const frontend::Expression &expr) {
         beginBlock(header_block);
         const auto counter = emitSlotLoad(counter_slot, loop_type);
         hir::HirBinary low;
-        low.lhs           = counter;
-        low.rhs           = emitSlotLoad(bound_lo_slot, loop_type);
-        low.op            = range.openAtLo ? hir::HirBinaryOp::Gt : hir::HirBinaryOp::Ge;
-        low.type          = types::kBoolType;
+        low.lhs          = counter;
+        low.rhs          = emitSlotLoad(bound_lo_slot, loop_type);
+        low.op           = range.openAtLo ? hir::HirBinaryOp::Gt : hir::HirBinaryOp::Ge;
+        low.type         = types::kBoolType;
+        low.operand_type = loop_type;
         const auto low_id = addExpr(std::move(low));
         hir::HirBinary high;
-        high.lhs           = counter;
-        high.rhs           = emitSlotLoad(bound_hi_slot, loop_type);
-        high.op            = range.openAtHi ? hir::HirBinaryOp::Lt : hir::HirBinaryOp::Le;
-        high.type          = types::kBoolType;
+        high.lhs          = counter;
+        high.rhs          = emitSlotLoad(bound_hi_slot, loop_type);
+        high.op           = range.openAtHi ? hir::HirBinaryOp::Lt : hir::HirBinaryOp::Le;
+        high.type         = types::kBoolType;
+        high.operand_type = loop_type;
         const auto high_id = addExpr(std::move(high));
         hir::HirBinary cond;
         cond.lhs           = low_id;

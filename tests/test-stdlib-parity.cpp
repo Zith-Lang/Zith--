@@ -694,6 +694,26 @@ constexpr ParityCase kCases[] = {
      "    return 0;\n"
      "}\n",
      nullptr},
+    // A range guard on an unsigned value at or above 2^63 used to compare
+    // signed on both backends (the synthesized `<`/`<=` nodes carried no
+    // operand type), so `x in 1u64..hi` answered wrongly. Native and VM must
+    // agree with the explicit `>=`/`<=` form.
+    {"unsigned_range_guard_above_i64_max",
+     "fn main(): i32 {\n"
+     "    let x: u64 = 9223372036854775808u64;\n"
+     "    let hi: u64 = 9223372036854775908u64;\n"
+     "    if (not (x in 1u64..hi)) { return 1; }\n"
+     "    when (x) {\n"
+     "        (1u64..hi) { },\n"
+     "        (_) { return 2; },\n"
+     "    }\n"
+     "    var n: i32 = 0;\n"
+     "    for (i in 9223372036854775808u64..9223372036854775810u64) {\n"
+     "        n = n + 1;\n"
+     "    }\n"
+     "    return n;\n"
+     "}\n",
+     nullptr},
 };
 
 std::string readFile(const fs::path &path) {

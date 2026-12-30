@@ -303,6 +303,48 @@ static void test_unsigned_comparison() {
     CHECK_EQ(r.exitCode, 1, "4294967295u32 > 1u32 (unsigned comparison must use UGT not SGT)");
 }
 
+// The comparisons synthesized for a range guard (`x in lo..hi`, a `when` range
+// arm, and a `for` range bound) used to leave `operand_type` unset, so both
+// backends fell back to the boolean result type and compared the unsigned
+// operands *signed*. A `u64` value at or above 2^63 then tested as less than a
+// small positive bound. Each form must agree with the explicit `>=`/`<=`.
+static void test_unsigned_range_guard_comparison() {
+    CodegenTest t;
+    auto r = t.run("codegen-unsigned-range-guard.zithm",
+                   "fn main(): i32 {\n"
+                   "    let x: u64 = 9223372036854775808u64;\n"
+                   "    let hi: u64 = 9223372036854775908u64;\n"
+                   "    if (x in 1u64..hi) { return 1; }\n"
+                   "    return 0;\n"
+                   "}\n");
+    CHECK(r.ok, "unsigned `in` range guard compiles and runs");
+    CHECK_EQ(r.exitCode, 1, "u64 value >= 2^63 is inside 1u64..hi (unsigned range guard)");
+
+    auto w = t.run("codegen-unsigned-when-range.zithm",
+                   "fn main(): i32 {\n"
+                   "    let x: u64 = 9223372036854775808u64;\n"
+                   "    let hi: u64 = 9223372036854775908u64;\n"
+                   "    when (x) {\n"
+                   "        (1u64..hi) { return 1; },\n"
+                   "        (_) { return 0; },\n"
+                   "    }\n"
+                   "    return 0;\n"
+                   "}\n");
+    CHECK(w.ok, "unsigned `when` range guard compiles and runs");
+    CHECK_EQ(w.exitCode, 1, "u64 value >= 2^63 matches the when range arm (unsigned)");
+
+    auto f = t.run("codegen-unsigned-for-range.zithm",
+                   "fn main(): i32 {\n"
+                   "    var n: i32 = 0;\n"
+                   "    for (i in 9223372036854775808u64..9223372036854775810u64) {\n"
+                   "        n = n + 1;\n"
+                   "    }\n"
+                   "    return n;\n"
+                   "}\n");
+    CHECK(f.ok, "unsigned `for` range compiles and runs");
+    CHECK_EQ(f.exitCode, 3, "u64 for-range over [2^63, 2^63+2] runs three times (unsigned)");
+}
+
 static void test_forward_reference() {
     CodegenTest t;
     auto r = t.run("codegen-forward-ref.zithm", "fn main(): i32 {\n"
@@ -6407,6 +6449,8 @@ static void test_codegen() {
     test_deref_ref_expression_chain();
     printf("Running test_unsigned_comparison\n");
     test_unsigned_comparison();
+    printf("Running test_unsigned_range_guard_comparison\n");
+    test_unsigned_range_guard_comparison();
     printf("Running test_forward_reference\n");
     test_forward_reference();
     printf("Running test_pointer_index\n");

@@ -422,17 +422,22 @@ hir::HirExprId HirLowerModern::lowerBinary(const frontend::Expression &expr,
             return hir::kInvalidHirExpr;
         const auto lower_op = rhs_node.openAtLo ? hir::HirBinaryOp::Gt : hir::HirBinaryOp::Ge;
         const auto upper_op = rhs_node.openAtHi ? hir::HirBinaryOp::Lt : hir::HirBinaryOp::Le;
+        // Signedness must come from the tested value, not the boolean result,
+        // or an unsigned `x in lo..hi` compares signed and answers wrongly.
+        const auto operand_type = typeOfExpr(expr.operands[0]);
         hir::HirBinary low;
-        low.lhs           = value;
-        low.rhs           = lower;
-        low.op            = lower_op;
-        low.type          = types::kBoolType;
+        low.lhs          = value;
+        low.rhs          = lower;
+        low.op           = lower_op;
+        low.type         = types::kBoolType;
+        low.operand_type = operand_type;
         const auto low_id = addExpr(std::move(low));
         hir::HirBinary high;
-        high.lhs           = value;
-        high.rhs           = upper;
-        high.op            = upper_op;
-        high.type          = types::kBoolType;
+        high.lhs          = value;
+        high.rhs          = upper;
+        high.op           = upper_op;
+        high.type         = types::kBoolType;
+        high.operand_type = operand_type;
         const auto high_id = addExpr(std::move(high));
         hir::HirBinary conjunction;
         conjunction.lhs  = low_id;
