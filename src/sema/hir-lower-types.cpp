@@ -418,10 +418,71 @@ sema::modern::TypeId HirLowerModern::lowerTypeExprConcrete(frontend::TypeExprId 
         return sema::modern::kInvalidTypeId;
     sema::modern::TypeId lowered = sema::modern::kInvalidTypeId;
     // Qualified names (`mod.Type`) resolve through import bindings, which the
-    // raw TypeTable lowering cannot see; defer to the module sema for those.
+    // raw TypeTable lowering cannot see, and a concrete generic application
+    // (`Box<i32>`) must be monomorphized rather than lowered to its template.
+    // The raw `TypeTable::lowerTypeExprBare` does neither (it ignores
+    // `.arguments` and returns the registered template), so a layout intrinsic
+    // or cast over a generic instance would query the template's layout. Defer
+    // both to the module sema, which instantiates the template.
+    //
+    // A generic application whose arguments still mention a type parameter
+    // (`Slot<T>` inside `fn f<T>`) must NOT be routed through the module sema:
+    // instantiating the template with an unresolved `GenericParam` argument
+    // makes codegen loop. For that case fall through to the raw lowering, which
+    // returns the template; `substituteCurrentInstance` below then reifies the
+    // concrete instance from the enclosing body's arguments.
     if (id.value <= current_module_->frontend->typeExpressions().size()) {
         const auto &type_expr = current_module_->frontend->typeExpressions()[id.value - 1U];
-        if (type_expr.kind == frontend::TypeExprKind::Name && !type_expr.segments.empty()) {
+        // A generic application is concrete when none of its (nested) argument
+        // leaves names a type parameter that is in scope for the function being
+        // lowered. `Box<i32>` is concrete and must be monomorphized; `Slot<T>`
+        // inside `fn f<T>` is not, and instantiating it with the unresolved
+        // parameter makes codegen loop. In that case fall through to the raw
+        // lowering (which returns the template) and let
+        // `substituteCurrentInstance` below reify the enclosing instance.
+        const auto &snapshot = *current_module_->frontend;
+        const auto mentions_generic_param = [&](const auto &self,
+                                                const frontend::TypeExpression &expr) -> bool {
+            if (expr.kind == frontend::TypeExprKind::Name && expr.segments.empty() &&
+                expr.arguments.empty()) {
+                if (current_fn_decl_ != nullptr) {
+                    for (const auto &param : current_fn_decl_->genericParams) {
+                        if (param.name == expr.name)
+                            return true;
+                    }
+                }
+                if (current_fn_decl_ != nullptr && !current_fn_decl_->ownerName.empty()) {
+                    for (const auto &decl : snapshot.declarations()) {
+                        if (decl.name != current_fn_decl_->ownerName ||
+                            decl.id.value == current_fn_decl_->id.value)
+                            continue;
+                        for (const auto &param : decl.genericParams) {
+                            if (param.name == expr.name)
+                                return true;
+                        }
+                        break;
+                    }
+                }
+                return false;
+            }
+            for (const auto argument : expr.arguments) {
+                if (argument && argument.value <= snapshot.typeExpressions().size() &&
+                    self(self, snapshot.typeExpressions()[argument.value - 1U]))
+                    return true;
+            }
+            return false;
+        };
+        // Qualified names always go through the module sema (import bindings),
+        // as before. Only an unqualified generic application is gated on the
+        // concrete-argument check above.
+        const bool is_concrete_generic_app =
+            type_expr.kind == frontend::TypeExprKind::Name && type_expr.segments.empty() &&
+            !type_expr.arguments.empty() &&
+            !mentions_generic_param(mentions_generic_param, type_expr);
+        const bool needs_module_sema =
+            type_expr.kind == frontend::TypeExprKind::Name &&
+            (!type_expr.segments.empty() || is_concrete_generic_app);
+        if (needs_module_sema) {
             if (PerModuleSema *module_sema = sema_.findModuleSema(current_module_->key))
                 lowered = module_sema->lowerTypeExpr(id);
         }

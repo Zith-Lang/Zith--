@@ -4066,6 +4066,39 @@ static void test_emit_hir_static_method_dump() {
           "dumper prints the resolved static method call");
 }
 
+// `@sizeOf`/`@offsetOf` over a generic instance must query the monomorphized
+// layout, not the template's. A generic application lowers through the module
+// sema, which instantiates the template; before that, `@sizeOf(Box<i32>)`
+// returned the template's size (a pointer-width 8) instead of 4, and
+// `@sizeOf(Box<[100]i32>)` silently under-sized a 400-byte array. The same
+// intrinsic inside a generic function (`@sizeOf(Slot<T>)`) must still lower to
+// the enclosing instance's layout rather than instantiating with an unresolved
+// parameter, which used to make codegen loop at 100% CPU.
+static void test_generic_instance_layout_intrinsics() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm",
+            "struct Box<t> { v: t }\n"
+            "struct Pair<a, b> { x: a, y: b }\n"
+            "struct Slot<t> { v: t }\n"
+            "fn slotSize<T>(x: T): u64 { return @sizeOf(Slot<T>); }\n"
+            "fn main(): i32 {\n"
+            "    if (@sizeOf(Box<i32>) != 4u64) { return 1; }\n"
+            "    if (@sizeOf(Pair<i32, i32>) != 8u64) { return 2; }\n"
+            "    if (@sizeOf(Pair<u8, u8>) != 2u64) { return 3; }\n"
+            "    if (@sizeOf(Box<[100]i32>) != 400u64) { return 4; }\n"
+            "    if (@offsetOf(Pair<i32, i64>, y) != 8) { return 5; }\n"
+            "    if (slotSize(5) != 4u64) { return 6; }\n"
+            "    return 0;\n"
+            "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "generic layout intrinsics use the modern codegen pipeline");
+    CHECK(r.ok, "generic-instance layout intrinsics compile, link and run");
+    CHECK_EQ(r.errorCount, 0u, "the module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 0,
+             "@sizeOf/@offsetOf over generic instances use the monomorphized layout");
+}
+
 static void test_layout_api_matches_llvm() {
     memory::Arena arena;
     memory::StringInterner interner(arena);
@@ -6888,6 +6921,8 @@ static void test_codegen() {
     test_invalid_ir_refuses_object_emission();
     printf("Running test_failed_let_initializer_reports_emission_error\n");
     test_failed_let_initializer_reports_emission_error();
+    printf("Running test_generic_instance_layout_intrinsics\n");
+    test_generic_instance_layout_intrinsics();
     printf("Running test_layout_api_matches_llvm\n");
     test_layout_api_matches_llvm();
     printf("Running test_raw_union_runtime_reinterpret\n");
