@@ -27,6 +27,20 @@ path, package-relative normalized module root, manifest fingerprint, and
 dependency names. Relative paths keep the committed lockfile portable across
 checkout locations.
 
+The project-local package artifact cache defaults to `.zith-cache/packages/`;
+a shared cache may be selected as an alternative, but is not required for the
+first functional path. Artifacts explicitly produced by `publish` go under
+`publish/`, separate from the disposable cache. Remote publication remains out
+of scope for the MVP.
+
+ZIRL compatibility is validated from versioned artifact metadata even though
+the format is intended to remain stable across compiler versions. The metadata
+must identify the ZIRL format and intermediate instruction-set version; ABI,
+target, and build options participate where they affect the artifact or its
+use. The exact metadata schema and compatibility rules remain to be specified.
+When an artifact is incompatible, included source permits recompilation; without
+source, consumption fails with an explicit diagnostic.
+
 The frontend consumes this selection without changing import semantics. For a
 project with a package manifest and a valid `Zith.lock`, the compilation session
 adds each locked package's module root, and the module roots of that package's

@@ -150,7 +150,7 @@ atributos conhecidos em local ilegal emitem `W2029 AttributeNotApplicable`.
 lowering regista `HirFnAttrs.discardable`. Sema omite `E2026 DiscardedResult`
 quando o callee resolvido tem o atributo, inclusive cross-module.
 
-`volatile` assinala slots como `HirSlotAttrs.volatileSlot`. NRA não acumula
+`volatile` assinala slots como `HirSlotAttrs.volatileSlot`. SRA não acumula
 factos de ownership/narrowing para esses locais; codegen emite loads e stores
 LLVM volatile para o slot. O cache serializa `discardable` e `volatileSlot` no
 Code/attrs sections e a ABI hash inclui `SymbolData.discardable`. O formatter

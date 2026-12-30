@@ -41,7 +41,7 @@ callables with the separate `safe`, `trust`, and `hazard` levels in
 | Kind | Description |
 |---|---|
 | `fn` | Standard runtime function. |
-| `const fn` | Compile-time function; parsing is in progress, evaluation is not implemented yet. |
+| `const fn` | Unsupported in Zith--; parsing rejects it and compile-time evaluation is unavailable. |
 | `state` | A state in a machine with one return type and possibly diverging parameters; `dock State(args)` starts the machine and `jump Next(args)` terminates a state with a direct LLVM `tailcc`/`musttail` transition ([§9.4](09-control-flow.md#94-state-functions-and-state-machines)). |
 | `raw fn` | Zith-- only: calls require an explicit `raw` call-site marker. The function body remains checked. |
 | `extern fn` | Fixed C ABI linkage; never name-qualified and never overloaded. |

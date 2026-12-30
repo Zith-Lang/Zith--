@@ -30,10 +30,11 @@ Requires **CMake 3.20+**, a **C++23** compiler, and LLVM 18+ for native codegen.
 
 ## Compilation Pipeline
 
-The compiler moves source through these stages:
+This table inventories the compiler stages and subsystems tracked in
+`docs/impl-status.md`. Its order is not a strict execution trace.
 
 ```text
-Lexer -> Parser -> Formatter -> Import resolution -> Name resolution -> Type checking -> Generic instantiation -> Comptime / Solve -> SRA / Reference Analysis -> HIR lowering -> LLVM codegen -> Cache
+Lexer -> Parser -> Formatter -> Import resolution -> Name resolution -> Type checking -> Generic instantiation -> Comptime/Solve -> SRA/Reference Analysis -> HIR lowering -> LLVM codegen -> Cache
 ```
 
 | Stage | Purpose |
@@ -44,12 +45,16 @@ Lexer -> Parser -> Formatter -> Import resolution -> Name resolution -> Type che
 | Import resolution | Loads imported modules |
 | Name resolution | Resolves symbols and scopes |
 | Type checking | Validates expression and declaration types |
-| Generic instantiation | Monomorphizes generic declarations |
-| Comptime / Solve | Runs compile-time work |
-| SRA / Reference Analysis | Tracks the implemented ownership facts |
+| Generic instantiation | Monomorphizes generic declarations during Sema |
+| Comptime/Solve | Reserved for future Zith-- compile-time evaluation; the current stage is a compatibility stub |
+| SRA/Reference Analysis | Tracks the implemented ownership facts |
 | HIR lowering | Lowers checked programs into HIR |
 | LLVM codegen | Emits native or WebAssembly code |
 | Cache | Persists and reuses compiled artifacts |
+
+The execution path runs generic instantiation during Sema, then Solve and SRA
+before HIR lowering. `zithc fmt` is a separate source-formatting command, not
+a build stage. The HIR-based compatibility solver runs after HIR lowering.
 
 ## Documentation
 

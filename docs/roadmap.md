@@ -175,7 +175,7 @@ its rich formatting and accumulating-check fixtures on native and VM v2. The
 HIR interpreter has check, portable assertion, and log coverage, while the
 rich formatting fixture remains an open backend gap.
 
-Infrastructure: ZIRL sections, cache hydration, CLI commands (`test`, `deps`, `docs`), diagnostics quality, roadmap, and infra tests.  See [impl-status.md](impl-status.md), [docs/plans/0.7.0/README.md](0.7.0/README.md), and [docs/plans/monolith-splits.md](plans/monolith-splits.md).
+Infrastructure: ZIRL sections, cache hydration, CLI commands (`test`, `deps`, `docs`), diagnostics quality, roadmap, and infra tests.  See [impl-status.md](impl-status.md), [docs/plans/0.7.0/README.md](plans/0.7.0/README.md), and [docs/plans/monolith-splits.md](plans/monolith-splits.md).
 
 ## Notes
 

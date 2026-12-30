@@ -1,23 +1,22 @@
 ## 10. Concurrency & Runtime APIs
 
-> **Status:** see [impl-status.md](impl-status.md) for the current status of concurrency. The
-> compiler does not model `async fn`, `yield`, `spawn`, or `await` as language constructs. Any
-> concurrency support arrives through `stdlib` and runtime APIs built from ordinary functions,
-> types, and NRA-checked resource rules.
+> **Zith-- status:** see [impl-status.md](impl-status.md) for the current compiler status. Zith--
+> does not model `async fn`, `yield`, `spawn`, or `await` as language constructs. Its concurrency
+> surface is limited to ordinary `stdlib` and runtime APIs; ownership uses the implemented SRA
+> subset described by the Zith-- specification.
 >
-> **Scope:** `async`/`await` is out of scope for the current design. The project position is that a
-> normal `async`/`await` model will probably stay banned, because suspension points would spread
-> hidden ownership and lifetime effects through the NRA. The intended alternative is `state`, which
-> is explicit about where execution pauses and resumes, and can reproduce the same behaviour as an
-> `async` when the program uses it that way. If asynchronous execution is needed, it belongs in a
+> **Full-Zith design:** the full-Zith design keeps `async`/`await` out of scope and expects a
+> conventional model to remain banned because suspension points would spread hidden ownership
+> and lifetime effects through the NRA. Its intended alternative is `state`, which is explicit
+> about where execution pauses and resumes. If asynchronous execution is needed, it belongs in a
 > runtime API or a `context` whose contract NRA can validate.
 
 > **Full-Zith draft:** the branch protocol below is a design draft, not implemented syntax. It is
 > tracked in [docs/plans/branch-protocol.md](plans/branch-protocol.md).
 
-### 10.1 Core-Language Position
+### 10.1 Full-Zith Core-Language Position
 
-Zith's core language defines `fork`/`merge` as explicit thread statements, but
+The full-Zith design defines `fork`/`merge` as explicit thread statements, but
 does not define `async`, coroutines, schedulers, or a concurrency function kind.
 `async`/`await` is deliberately out of scope. A conventional `async`/`await`
 model is expected to remain banned, because an implicit suspension point hides

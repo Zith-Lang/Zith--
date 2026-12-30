@@ -106,7 +106,7 @@ The adapter:
 
 ## Environment Variables
 
-See [scripts/memsearch-mcp.env.example](/home/diogo/Zith/scripts/memsearch-mcp.env.example) for a documented template.
+The table below is the reference. No `.env` template ships with the scripts.
 
 | Variable | Default | Purpose |
 |---|---|---|

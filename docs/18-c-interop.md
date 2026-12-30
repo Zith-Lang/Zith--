@@ -2,11 +2,12 @@
 
 > **Status:** see [impl-status.md](impl-status.md) for the current status of C interop. Native
 > libclang import covers common libc-style declarations (including variadic functions,
-> array-decayed parameters, `va_list`, and function-pointer parameters). Object-like macros that
-> expand to an exact scalar literal are imported as constants. Supported external scalar and
-> pointer globals, plus typedefs needed by their types, are imported from headers. Simple records
-> passed/returned by value are imported only after libclang verifies their layout for the configured
-> target triple.
+> array-decayed parameters, and `va_list`). Declarations with function-pointer parameters or results,
+> including callbacks, are skipped because the imported type model does not preserve callable
+> signatures. Object-like macros that expand to an exact scalar literal are imported as constants.
+> Supported external scalar and pointer globals, plus typedefs needed by their types, are imported
+> from headers. Simple records passed/returned by value are imported only after libclang verifies
+> their layout for the configured target triple.
 
 Zith supports manual `extern fn` bindings on every target. Native builds which find libclang also
 support a restricted, automatic C-header import path.
@@ -196,7 +197,7 @@ Plain C `char` parameters and results import as Zith `char`.
 | `T*`, `const T*` | Nullable pointer `?*T`, preserving pointee constness |
 | `T[N]`, `char[20]` (parameters) | Pointer to `T` / opaque pointer after C array decay |
 | `va_list` | The decayed `struct __va_list_tag *` pointer carried by the function type |
-| `int (*)(...)` (parameters) | Opaque pointer; callable through an existing C pointer value |
+| `int (*)(...)` (parameters or results) | The containing header declaration is skipped; use a manual `extern fn` binding when needed |
 | simple records and enums | Named foreign type; simple records additionally carry verified layout and fields |
 
 Because a C pointer imports as `?*T` (see

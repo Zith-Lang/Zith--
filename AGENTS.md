@@ -153,15 +153,17 @@ Common language/codebase organization:
 The current documented pipeline is:
 
 ```
-Source → Lex → Scan → Import → Resolve → Sema → Comptime/Solve → SRA → HIR → Codegen → Cache
+Source → Lex → Scan → Import → Resolve → Sema (generic instantiation) → Comptime/Solve → SRA → HIR → Codegen → Cache
 ```
 
 `CompilationSession` in `src/session/compilation-session.*` orchestrates these
 stages. `src/session/frontend-context.*` prepares parser/frontend state, and
 `src/session/pipeline-plan.*` records the planned stages for a session.
-`GenericInstantiationPass` in `src/comptime/generic-instantiate.*` runs between
-`semaStage()` and `sraStage()`, monomorphizing generic functions, structs,
-aliases, methods, and `implement` blocks.
+`GenericInstantiationPass` in `src/comptime/generic-instantiate.*` is attached
+to modern Sema and runs inside `semaStage()`, before `solveStage()` and
+`sraStage()`. It monomorphizes generic functions, structs, aliases, methods,
+and `implement` blocks. The Zith-- Solve stage remains a compatibility stub.
+The HIR-based compatibility solver runs after HIR lowering.
 
 When reading or modifying a compiler subsystem, start with the corresponding
 `memory/<area>-*.md` file when one exists, then `CompilationSession` to see how

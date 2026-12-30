@@ -111,6 +111,16 @@ fn main(): i32 {
 
 O `=` interno à lista de parâmetros pertence ao default do parâmetro. Um alias `fn f(...): T = extern name` continua a ser parseado depois do retorno e não colide com a sintaxe de defaults.
 
+## Inferência de Retorno
+
+Uma função `fn` sem tipo de retorno explícito infere o retorno a partir do corpo. Se o corpo
+produzir um valor, o tipo da expressão final é unificado com os tipos dos `return` com valor.
+Um corpo sem valor tem retorno `void`.
+
+Uma função com retorno inferido não pode participar numa recursão direta ou indireta. Os ciclos
+são rejeitados com `E3002` e exigem uma anotação explícita. Uma função com retorno anotado pode
+ser recursiva. Os tipos de retorno `union` e `dyn` também exigem uma anotação explícita.
+
 ## Superfície C e Biblioteca
 
 O namespace raiz `c` contém a superfície C/runtime suportada pelo compilador:
@@ -1554,6 +1564,12 @@ Zith--. A limpeza continua explícita. O ADR-0070 regista a decisão aceite de
 permitir `if`, `when`/`match` e `for` como estágios de pipeline. Essa extensão
 foi implementada e verificada, e faz parte do contrato operacional descrito
 neste documento e em [impl-status.md](impl-status.md).
+
+O ADR-0054 aceita literais de state sem captures
+(`state(params): R { body }`) e `jump` por valor. Esta extensão permanece
+registada como design aceite: as fontes de implementação e verificação
+consultadas não estabelecem suporte implementado, por isso ela não é afirmada
+pela superfície operacional acima.
 
 ### Fora do núcleo até prova em contrário
 
