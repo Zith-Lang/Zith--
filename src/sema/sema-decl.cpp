@@ -297,6 +297,21 @@ void PerModuleSema::lowerDeclarationTypes() {
                 TypeId ftype = lowerTypeExpr(param.type);
                 if (!ftype)
                     ftype = error_type;
+                // A `void` (or `never`) field gives the struct no layout: LLVM
+                // has no size or alignment for `void`, so laying the aggregate
+                // out loops forever in `getTypeAllocSize`. Reject it here like a
+                // `void` union member instead of reaching codegen.
+                if (ftype != error_type) {
+                    const TypeKind field_kind = type_table.kindOf(resolve(ftype));
+                    if (field_kind == TypeKind::Void || field_kind == TypeKind::Never) {
+                        report(param.span,
+                               "struct field cannot be '" +
+                                   std::string(field_kind == TypeKind::Void ? "void" : "never") +
+                                   "'",
+                               diagnostics::err::TypeMismatch);
+                        ftype = error_type;
+                    }
+                }
                 fields.push(ftype);
                 field_meta.push(FieldMeta{param.visibility, param.modDepth, module});
                 // Store name in a stable arena allocation

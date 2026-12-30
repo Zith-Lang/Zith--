@@ -279,6 +279,44 @@ void test_generic_union_void_member_rejected() {
           "the void union member reports E3001");
 }
 
+void test_void_struct_field_rejected() {
+    GenericEnumUnionTest t;
+    // A `void` field gives the struct no layout; LLVM has no size or alignment
+    // for `void`, so laying the aggregate out loops forever in
+    // `getTypeAllocSize`. It must be rejected during sema, like a `void` union
+    // member, instead of reaching codegen.
+    auto r = t.run("struct S { x: void }\n"
+                   "fn main(): i32 { return 0; }\n");
+    CHECK(!r.ok, "a struct field of type void is rejected");
+    CHECK(r.hasErrorCode(diagnostics::err::TypeMismatch),
+          "the void struct field reports E3001");
+}
+
+void test_void_array_element_rejected() {
+    GenericEnumUnionTest t;
+    // An array's size is `count * element_size`; with a `void` element LLVM has
+    // no element size and the aggregate layout loops. Reject it during sema.
+    auto r = t.run("struct S { x: [4]void }\n"
+                   "fn main(): i32 { return 0; }\n");
+    CHECK(!r.ok, "an array element of type void is rejected");
+    CHECK(r.hasErrorCode(diagnostics::err::TypeMismatch),
+          "the void array element reports E3001");
+}
+
+void test_generic_struct_void_field_rejected() {
+    GenericEnumUnionTest t;
+    // Instantiating a generic struct with `void` substitutes a `void` field;
+    // the instantiation path must reject it like the declaration path.
+    auto r = t.run("struct Box<T> { value: T }\n"
+                   "fn main(): i32 {\n"
+                   "    var b: Box<void> = Box<void>{ 0 };\n"
+                   "    return 0;\n"
+                   "}\n");
+    CHECK(!r.ok, "a generic struct instantiated with void is rejected");
+    CHECK(r.hasErrorCode(diagnostics::err::TypeMismatch),
+          "the substituted void struct field reports E3001");
+}
+
 } // namespace
 
 int main() {
@@ -299,6 +337,9 @@ int main() {
     test_strong_argument_overrides_weak_literal();
     test_method_result_only_generic_infers_from_context();
     test_generic_union_void_member_rejected();
+    test_void_struct_field_rejected();
+    test_void_array_element_rejected();
+    test_generic_struct_void_field_rejected();
     std::printf("\nResults: %d passed, %d failed\n", g_test_passed, g_test_failed);
     return g_test_failed > 0 ? 1 : 0;
 }

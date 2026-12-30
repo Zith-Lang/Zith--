@@ -664,6 +664,36 @@ TypeId PerModuleSema::instantiateTemplateFromArgs(frontend::TextSpan span,
         // return-inference probe). Field defaults whose declared type is a
         // generic parameter are validated against the concrete field types
         // here, so a cache hit still checks `Box<bool>{ value: t = 0 }`.
+        //
+        // The `void`/`never` field rejection below runs on the first
+        // instantiation, which is usually the suppressed probe, so a cached
+        // instance never re-ran it. Re-check the cached fields here so the
+        // definitive pass reports `Box<void>` instead of silently caching an
+        // aggregate with no layout.
+        if (template_decl.kind == frontend::DeclKind::Struct) {
+            const auto *instance_struct = type_table.struct_type(existing);
+            if (instance_struct != nullptr) {
+                const size_t count =
+                    std::min(template_decl.parameters.size(), instance_struct->fields.size());
+                for (size_t index = 0; index < count; ++index) {
+                    const TypeId field_type = instance_struct->fields[index];
+                    if (!field_type || field_type == error_type)
+                        continue;
+                    const TypeKind field_kind = type_table.kindOf(resolve(field_type));
+                    if (field_kind != TypeKind::Void && field_kind != TypeKind::Never)
+                        continue;
+                    report(template_decl.parameters[index].span,
+                           "struct field cannot be '" +
+                               std::string(field_kind == TypeKind::Void ? "void" : "never") + "'",
+                           diagnostics::err::TypeMismatch);
+                    reportNote(template_decl.span,
+                               "this generic field resolves to '" +
+                                   std::string(field_kind == TypeKind::Void ? "void" : "never") +
+                                   "' for these type arguments");
+                    break;
+                }
+            }
+        }
         validateGenericFieldDefaults(template_decl, existing);
         return existing;
     }
@@ -700,7 +730,31 @@ TypeId PerModuleSema::instantiateTemplateFromArgs(frontend::TextSpan span,
         auto &field_meta  = type_table.makeFieldMetaStorage();
         for (const auto &param : template_decl.parameters) {
             const TypeId field_type = lower_body_type(param.type);
-            fields.push(field_type ? field_type : error_type);
+            TypeId resolved_field   = field_type ? field_type : error_type;
+            // A substituted `void`/`never` field has no layout and would make
+            // LLVM loop in `getTypeAllocSize`; reject it like a `void` union
+            // member, mirroring the non-generic struct declaration path.
+            //
+            // The field keeps the offending type instead of collapsing to
+            // `error_type`: the first instantiation is usually the suppressed
+            // inference probe, so the cached instance must still carry the
+            // `void` field for the definitive pass to detect on the cache-hit
+            // path. A reported error stops the pipeline before codegen, so the
+            // `void` field never reaches LLVM.
+            if (resolved_field != error_type) {
+                const TypeKind field_kind = type_table.kindOf(resolve(resolved_field));
+                if (field_kind == TypeKind::Void || field_kind == TypeKind::Never) {
+                    report(param.span,
+                           "struct field cannot be '" +
+                               std::string(field_kind == TypeKind::Void ? "void" : "never") + "'",
+                           diagnostics::err::TypeMismatch);
+                    reportNote(template_decl.span,
+                               "this generic field resolves to '" +
+                                   std::string(field_kind == TypeKind::Void ? "void" : "never") +
+                                   "' for these type arguments");
+                }
+            }
+            fields.push(resolved_field);
             field_meta.push(FieldMeta{param.visibility, param.modDepth, field_sema->module});
             char *buf = static_cast<char *>(field_sema->arena.alloc(param.name.size(), 1));
             std::memcpy(buf, param.name.data(), param.name.size());
@@ -1113,9 +1167,25 @@ TypeId PerModuleSema::lowerBareTypeExpr(const frontend::TypeExpression &type) {
                                                             : type_table.internOptional(inner);
     }
     case frontend::TypeExprKind::Array:
-        return type_table.internArray(type.arguments.empty() ? kInvalidTypeId
-                                                             : lowerTypeExpr(type.arguments[0]),
-                                      type.arrayLength);
+        {
+            const TypeId element =
+                type.arguments.empty() ? kInvalidTypeId : lowerTypeExpr(type.arguments[0]);
+            // An array element of `void`/`never` has no layout: the array's
+            // size is `count * element_size` and LLVM has no element size for
+            // `void`, so the aggregate layout loops. Reject it like a `void`
+            // union member.
+            if (element && element != error_type) {
+                const TypeKind element_kind = type_table.kindOf(resolve(element));
+                if (element_kind == TypeKind::Void || element_kind == TypeKind::Never) {
+                    report(type.span,
+                           "array element cannot be '" +
+                               std::string(element_kind == TypeKind::Void ? "void" : "never") + "'",
+                           diagnostics::err::TypeMismatch);
+                    return error_type;
+                }
+            }
+            return type_table.internArray(element, type.arrayLength);
+        }
     case frontend::TypeExprKind::Slice:
         // `[...]T` and `[]T` share the same runtime slice type. The parser
         // records `isVariadicSlice` on the declaration so call resolution can
