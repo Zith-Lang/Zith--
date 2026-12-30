@@ -32,3 +32,20 @@ pub fn println(stream: dyn ConsoleStream, bytes: []char): IoError {
     }
     return writeAll(stream, "\n");
 }
+
+/// Buffered counterparts to `print`/`println` for `BufferedConsoleStream`.
+///
+/// They append to the stream's fixed inline buffer and return immediately
+/// without flushing, so a scope can build one stream with `consoleStream()` and
+/// reuse it for every call instead of recreating a stream per `print`. Pair the
+/// scope with `defer stream.flush();` so the buffered bytes reach the console
+/// when the enclosing function ends.
+pub fn bufferedPrint(stream: lend BufferedConsoleStream, bytes: []char): IoError {
+    stream.print(bytes);
+    return IoError.Ok;
+}
+
+pub fn bufferedPrintln(stream: lend BufferedConsoleStream, bytes: []char): IoError {
+    stream.println(bytes);
+    return IoError.Ok;
+}

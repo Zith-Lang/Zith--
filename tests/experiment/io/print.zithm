@@ -72,3 +72,34 @@ fn printlnWritesMessageAndNewlineToTheSameStream() {
     @assert(stream.bytesWritten == 4u64);
     @assert(stream.lastByte == '\n');
 }
+
+#[test]
+fn bufferedPrintWritesToTheReusableStream() {
+    var stream = consoleStream();
+    let first = bufferedPrint(lend stream, "abc");
+    let second = bufferedPrintln(lend stream, "de");
+    @assert(first == IoError.Ok);
+    @assert(second == IoError.Ok);
+    @assert(stream.buffered() == 6u64);
+    let text = stream.text();
+    @assert(raw text[0] == 'a');
+    @assert(raw text[5] == '\n');
+}
+
+#[test]
+fn bufferedPrintlnBuffersUntilFlush() {
+    var stream = consoleStream();
+    defer stream.flush();
+    _ = bufferedPrint(lend stream, "first");
+    _ = bufferedPrintln(lend stream, " line");
+    @assert(stream.buffered() == 11u64);
+}
+
+#[test]
+fn bufferedStreamReachesDynWriteAll() {
+    var stream = consoleStream();
+    let streamRef: dyn ConsoleStream = stream;
+    let status = writeAll(streamRef, "abc");
+    @assert(status == IoError.Ok);
+    @assert(stream.buffered() == 3u64);
+}

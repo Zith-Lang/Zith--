@@ -26,8 +26,14 @@
    use: experiment-stdlib::comparisonTrait
    depends_on: experiment-stdlib::comparisonTrait
 
+9. bufferedConsoleStream(text: []char) -> IoError
+   use: experiment-stdlib::consoleStream
+   depends_on: experiment-stdlib::consoleStream
+
 # Acceptance: every .zithm under stdlib/experiment type-checks via test-stdlib-modules.
 # Acceptance: a dedicated tests/experiment corpus exercises every public behavior through zithc test.
 # Acceptance: the corpus runs through CTest without editing existing tests.
 # Acceptance: io/print has no allocator, global stream, or hidden stdout overload.
 # Acceptance: only io/print depends on console-stream, and scalar-math depends on cmp.
+# Acceptance: the buffered console stream owns a fixed inline buffer, flushes once at scope exit
+#             through the raw `write` syscall, and never reads C's global `stdout`.

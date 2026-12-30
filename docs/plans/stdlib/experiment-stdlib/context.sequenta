@@ -122,3 +122,22 @@ tests:
   | MA-2 | limites invertidos | chamar clamp | trata o intervalo como ordenado |
   | MA-3 | i32 negativo representável | chamar absI32 | retorna magnitude positiva |
   | MA-4 | mínimo i32 | chamar absI32 | retorna null sem overflow |
+
+[9]
+task: experiment-stdlib::bufferedConsoleStream
+status: done
+desc: Reutilizar um único console stream com buffer fixo e flush no fim do escopo, sem depender do stdout global.
+impl:
+  - Extend stdlib/experiment/io/console-stream.zithm with BufferedConsoleStream and consoleStream().
+  - Hold a fixed inline [4096]char buffer plus a length; never allocate and never grow.
+  - Flush with the raw c/posix write syscall on file descriptor 1; never touch C's stdout.
+  - Add print/println, buffered(), and text() methods; implement ConsoleStream.write for the dyn path.
+  - Add bufferedPrint/bufferedPrintln to stdlib/experiment/io/print.zithm.
+  - Reach the dyn path through a `let stream: dyn ConsoleStream = stream;` binding, because passing a concrete value by lend to a dyn parameter currently loses the mutation.
+tests:
+  | id | dado | quando | então |
+  | BC-1 | stream novo | ler buffered e text | zero bytes em buffer |
+  | BC-2 | chamadas print/println repetidas | ler buffered | acumula sem recriar o stream |
+  | BC-3 | buffer cheio | escrever mais um byte | faz flush e continua a progressar |
+  | BC-4 | fim do escopo | correr o defer flush | os bytes saem uma vez e o buffer esvazia |
+  | BC-5 | binding `dyn ConsoleStream` | chamar writeAll | os bytes chegam ao stream concreto |
