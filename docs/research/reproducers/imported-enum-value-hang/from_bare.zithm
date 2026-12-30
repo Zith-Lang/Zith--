@@ -1,0 +1,2 @@
+from lib
+fn main(): i32 { var c = Color.Red; return 0; }

@@ -94,6 +94,27 @@ These two are text rewrites, not owner decisions: the code is the source.
 - [Opaque tag derivation](opaque-tag-derivation-in-the-implementation-document.md): rewrite the implementation document to the code.
 - [ZIRL format version reference](zirl-format-version-reference.md): rewrite the stale constant to match `src/zirl/zirl-header.hpp`.
 
+## Confirmed Defects
+
+Found while running the ABI/identity acceptance track (worktree
+`abi-acceptance`); both reproduce on the main checkout binary (`16557267`), so
+they are pre-existing. Each still needs an owner decision on the resolution
+rule, but the defect is established.
+
+- [Homonym type identity](homonym-type-identity.md): two same-named types from
+  two modules share one canonical id, so a generic call through the shadowed
+  owner runs the wrong implementation. The stdlib repeats type names across
+  modules (latent hazard).
+- [Imported enum value hang](imported-enum-value-hang.md): a qualified imported
+  enum variant read into an unannotated local hangs codegen at ~99% CPU.
+
+## Needs Triage (contract and scope)
+
+- [Generic overloads by arity](generic-arity-overload.md): same-name generic
+  functions differing only in parameter count fail with `E2007`; decide whether
+  they belong to the contract (the roadmap Step 2 lists "generic argument
+  arity" as a coverage case).
+
 ## Resolved Locally
 
 - [Reconcile plain named-block exits](named-block-break-contract.md):

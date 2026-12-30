@@ -807,8 +807,12 @@ private:
 [[nodiscard]] std::string canonicalTypeString(const FrontendSnapshot &snapshot, TypeExprId id);
 
 /// Parenthesised parameter-type list of a function declaration, e.g. `(i32,i32)`.
-/// A method's implicit `self` is written as `*Owner`.
+/// A method's implicit `self` is written as `*Owner`.  Pass
+/// `includeImplicitSelf = false` for linkage-name mangling, where the implicit
+/// `self` is not part of the symbol identity (ADR-0066 D1); the LSP and
+/// overload duplicate detection keep the default `true`.
 [[nodiscard]] std::string functionSignature(const FrontendSnapshot &snapshot,
-                                            const Declaration &decl);
+                                            const Declaration &decl,
+                                            bool includeImplicitSelf = true);
 
 } // namespace zith::frontend
