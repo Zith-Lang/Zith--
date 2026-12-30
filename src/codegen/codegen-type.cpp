@@ -293,13 +293,23 @@ llvm::Value *CodeGenType::abiRestoreResult(llvm::IRBuilderBase &builder, llvm::V
 uint64_t CodeGenType::sizeOf(types::TypeId id) const {
     if (!layout_)
         return 0;
-    return layout_->getTypeAllocSize(const_cast<CodeGenType *>(this)->lower(id)).getFixedValue();
+    auto *lowered = const_cast<CodeGenType *>(this)->lower(id);
+    // A type that lowers to `void` (`void`, `never`, `error`, `invalid`) has no
+    // size. LLVM's DataLayout has no entry for `void` and querying it loops
+    // forever, so guard here instead of asking the layout.
+    if (lowered->isVoidTy())
+        return 0;
+    return layout_->getTypeAllocSize(lowered).getFixedValue();
 }
 
 uint64_t CodeGenType::alignOf(types::TypeId id) const {
     if (!layout_)
         return 0;
-    return layout_->getABITypeAlign(const_cast<CodeGenType *>(this)->lower(id)).value();
+    auto *lowered = const_cast<CodeGenType *>(this)->lower(id);
+    // See `sizeOf`: `DataLayout::getABITypeAlign(void)` never returns.
+    if (lowered->isVoidTy())
+        return 0;
+    return layout_->getABITypeAlign(lowered).value();
 }
 
 uint64_t CodeGenType::fieldOffset(types::TypeId struct_type, const size_t field_index) const {

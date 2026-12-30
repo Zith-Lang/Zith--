@@ -142,7 +142,16 @@ llvm::Value *CodeGenEmit::emitExpr(hir::HirExprId id, const hir::HirModule &mod)
             [&](const hir::HirSlotAlloca &s) -> llvm::Value * {
                 if (s.slot >= slots_.size())
                     slots_.resize(s.slot + 1);
-                auto *alloc = emitHoistedAlloca(typeGen_.lower(s.type));
+                auto *llvm_type = typeGen_.lower(s.type);
+                // A void-typed slot has no value and therefore no storage. This
+                // arises for the source slot of an `also` whose source pipeline
+                // is void (e.g. `xs |> for (...) also (expr)`): the result is
+                // void, so the reload is a no-op. Materializing an alloca of
+                // `void` is invalid IR and makes LLVM's layout queries loop, so
+                // leave the slot unallocated.
+                if (llvm_type->isVoidTy())
+                    return nullptr;
+                auto *alloc = emitHoistedAlloca(llvm_type);
                 if (s.alignmentBytes != 0U) {
                     auto alignment = typeGen_.alignOf(s.type);
                     if (alignment < s.alignmentBytes)
@@ -168,6 +177,11 @@ llvm::Value *CodeGenEmit::emitExpr(hir::HirExprId id, const hir::HirModule &mod)
                 auto *val = emitExpr(s.value, mod);
                 if (!val)
                     return nullptr;
+                // Storing a `void` value is a no-op. The source slot of an
+                // `also` whose source pipeline is void is never allocated (see
+                // HirSlotAlloca), so there is no address to store into either.
+                if (val->getType()->isVoidTy())
+                    return val;
                 // A member -> union cast writes one member's bytes into union
                 // storage and, for tagged unions, also stores the member tag.
                 // It is represented by a temporary aggregate load, so rebuild
