@@ -474,17 +474,27 @@ sema::modern::TypeId HirLowerModern::lowerTypeExprConcrete(frontend::TypeExprId 
         };
         // Qualified names always go through the module sema (import bindings),
         // as before. Only an unqualified generic application is gated on the
-        // concrete-argument check above.
-        const bool is_concrete_generic_app =
-            type_expr.kind == frontend::TypeExprKind::Name && type_expr.segments.empty() &&
-            !type_expr.arguments.empty() &&
-            !mentions_generic_param(mentions_generic_param, type_expr);
+        // concrete-argument check above. A compound expression that mentions a
+        // type parameter (`[4]T`, `?T`) also defers to the module sema: the raw
+        // table path has no scope for the parameter and would build
+        // `[4]<invalid>`, whose layout loops. The enclosing declaration is set
+        // on the module sema so the parameter resolves, and
+        // `substituteCurrentInstance` reifies the instance afterwards.
+        const bool compound_mentions_param =
+            type_expr.kind != frontend::TypeExprKind::Name &&
+            mentions_generic_param(mentions_generic_param, type_expr);
         const bool needs_module_sema =
-            type_expr.kind == frontend::TypeExprKind::Name &&
-            (!type_expr.segments.empty() || is_concrete_generic_app);
+            type_expr.kind == frontend::TypeExprKind::Name
+                ? (!type_expr.segments.empty() || !type_expr.arguments.empty())
+                : compound_mentions_param;
         if (needs_module_sema) {
-            if (PerModuleSema *module_sema = sema_.findModuleSema(current_module_->key))
+            if (PerModuleSema *module_sema = sema_.findModuleSema(current_module_->key)) {
+                const uint32_t saved_decl = module_sema->currentDeclId_;
+                if (current_fn_decl_ != nullptr)
+                    module_sema->currentDeclId_ = current_fn_decl_->id.value;
                 lowered = module_sema->lowerTypeExpr(id);
+                module_sema->currentDeclId_ = saved_decl;
+            }
         }
     }
     if (!lowered)

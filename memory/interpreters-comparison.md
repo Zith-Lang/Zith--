@@ -991,6 +991,24 @@ Regression: `test_generic_instance_layout_intrinsics` in
 `tests/test-codegen.cpp` covers `Box<i32>`, `Pair<i32,i32>`, `Pair<u8,u8>`,
 `Box<[100]i32>`, `@offsetOf`, and `@sizeOf(Slot<T>)` inside a generic function.
 
+### AY. A layout intrinsic over a compound type parameter hung or mis-sized
+
+Inside `fn f<T>`, `@sizeOf([4]T)` and `@sizeOf(?T)` hung native codegen
+(exit 124) and `@sizeOf(Box<[4]T>)` returned 4 instead of 16. Root cause: the
+same `HirLowerModern::lowerTypeExprConcrete` (`src/sema/hir-lower-types.cpp`)
+only deferred to the module sema for a `Name` expression. A compound
+expression that mentions a type parameter (`[4]T`, `?T`) fell to the raw
+`TypeTable::lowerTypeExprBare`, which has no scope for `T` and built
+`[4]<invalid>`, whose layout looped. A generic application argument
+(`Box<[4]T>`) went through the template path and dropped the array wrapper.
+
+Fix: a non-`Name` expression that mentions an in-scope type parameter also
+defers to the module sema, and the deferral sets the module sema's
+`currentDeclId_` to the enclosing function so the parameter resolves;
+`substituteCurrentInstance` then reifies the instance. Regression:
+`test_generic_param_compound_layout_intrinsics` in `tests/test-codegen.cpp`
+covers `[4]T`, `?T`, and `Box<[4]T>` inside a generic function.
+
 ### Signed division overflow (`INT_MIN / -1`, `INT_MIN % -1`): native traps, VM does not
 
 Native lowers `a / b` to `sdiv`/`srem`, and x86 `idiv` raises SIGFPE on

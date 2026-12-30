@@ -4099,6 +4099,33 @@ static void test_generic_instance_layout_intrinsics() {
              "@sizeOf/@offsetOf over generic instances use the monomorphized layout");
 }
 
+// A layout intrinsic whose operand mentions a type parameter in compound form
+// (`[4]T`, `?T`) or as a generic application's argument (`Box<[4]T>`) must
+// lower through the module sema so the parameter resolves. The raw table path
+// built `[4]<invalid>`, whose layout looped at 100% CPU, and `Box<[4]T>` lost
+// the array wrapper (returning the element size instead of the array size).
+static void test_generic_param_compound_layout_intrinsics() {
+    ModernFileCodegenTest t;
+    t.write("main.zithm",
+            "struct Box<t> { v: t }\n"
+            "fn arrSize<T>(x: T): u64 { return @sizeOf([4]T); }\n"
+            "fn optSize<T>(x: T): u64 { return @sizeOf(?T); }\n"
+            "fn boxArr<T>(x: T): u64 { return @sizeOf(Box<[4]T>); }\n"
+            "fn main(): i32 {\n"
+            "    if (arrSize(5i32) != 16u64) { return 1; }\n"
+            "    if (optSize(5i32) != 8u64) { return 2; }\n"
+            "    if (boxArr(5i32) != 16u64) { return 3; }\n"
+            "    return 0;\n"
+            "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "compound generic-parameter layout intrinsics use the modern pipeline");
+    CHECK(r.ok, "compound generic-parameter layout intrinsics compile, link and run");
+    CHECK_EQ(r.errorCount, 0u, "the module passes LLVM verification");
+    CHECK_EQ(r.exitCode, 0,
+             "@sizeOf resolves a type parameter in compound position to the instance layout");
+}
+
 static void test_layout_api_matches_llvm() {
     memory::Arena arena;
     memory::StringInterner interner(arena);
@@ -6923,6 +6950,8 @@ static void test_codegen() {
     test_failed_let_initializer_reports_emission_error();
     printf("Running test_generic_instance_layout_intrinsics\n");
     test_generic_instance_layout_intrinsics();
+    printf("Running test_generic_param_compound_layout_intrinsics\n");
+    test_generic_param_compound_layout_intrinsics();
     printf("Running test_layout_api_matches_llvm\n");
     test_layout_api_matches_llvm();
     printf("Running test_raw_union_runtime_reinterpret\n");
