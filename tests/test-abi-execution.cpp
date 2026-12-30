@@ -550,6 +550,187 @@ void test_abi_exec_21_defer() {
     CHECK_EQ(result.exitCode, 33, "deferred assignments agree with the native backend");
 }
 
+void test_abi_exec_22_state_tail_call() {
+    // Regression: a `state` transfer (`jump State(args)`) is a
+    // `HirStateTailCall` terminator. The interpreter did not recognise it and
+    // reported an unsupported terminator, while native and the VM ran it.
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-state";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "state Start(): i32 {\n"
+              "    jump Add(19, 23);\n"
+              "}\n"
+              "state Add(left: i32, right: i32): i32 {\n"
+              "    return left + right;\n"
+              "}\n"
+              "fn main(): i32 {\n"
+              "    return dock Start();\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "state source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter runs a state tail call instead of failing the terminator");
+    CHECK_EQ(result.exitCode, 42, "the state transfer result agrees with the native backend");
+}
+
+void test_abi_exec_23_opaque_roundtrip() {
+    // Regression: `HirMakeOpaque`/`HirOpaqueCast`/`HirOpaqueCheck` were
+    // unhandled, so `x as opaque`, `h is T` and `h as T` all failed while
+    // native and the VM ran them.
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-opaque";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "struct Box { value: i32 }\n"
+              "fn main(): i32 {\n"
+              "    var boxed: Box = Box { value: 42 };\n"
+              "    let b: opaque = boxed as opaque;\n"
+              "    if not (b is Box) { return 1; }\n"
+              "    if (b is i32) { return 2; }\n"
+              "    let got: ?Box = b as Box;\n"
+              "    if (got is null) { return 3; }\n"
+              "    return boxed.value;\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "opaque source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter erases to opaque, checks the tag and extracts the payload");
+    CHECK_EQ(result.exitCode, 42, "the opaque round trip agrees with the native backend");
+}
+
+void test_abi_exec_24_raw_index_boundary() {
+    // Regression: `raw s[i]` is the unchecked index. Native and the VM read the
+    // byte at the length boundary (the string NUL terminator) without trapping,
+    // but the interpreter bounds-checked it and errored.
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-raw-index";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "fn main(): i32 {\n"
+              "    let msg: []char = \"abcd\";\n"
+              "    let terminator = raw msg[4];\n"
+              "    return terminator as i32;\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "raw index source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "a raw index past the length does not trap in the interpreter");
+    CHECK_EQ(result.exitCode, 0, "the boundary byte is the terminator, matching native");
+}
+
+void test_abi_exec_25_canonical_type() {
+    // Regression: `@canonicalType(T)` lowers to `HirCanonicalType`, which the
+    // interpreter did not handle, so the intrinsic failed while native ran it.
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-canonical";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "struct P { a: i32, b: i32 }\n"
+              "fn main(): i32 {\n"
+              "    let c: u128 = @canonicalType(P);\n"
+              "    let d: u128 = @canonicalType(P);\n"
+              "    if (c == d) { return 0; }\n"
+              "    return 1;\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "canonical-type source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter evaluates @canonicalType");
+    CHECK_EQ(result.exitCode, 0, "the canonical id is stable for one type");
+}
+
+void test_abi_exec_26_pipe_do() {
+    // Regression: `HirPipe`/`HirPipeCurrent` were unhandled, so any `|>` or
+    // `do` pipeline stage failed with "does not support expression kind 36"
+    // while native ran it.
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-pipe";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "fn double(x: i32): i32 { return x * 2; }\n"
+              "fn main(): i32 {\n"
+              "    var acc: i32 = 0;\n"
+              "    let r = 21 |> double(it) also { acc = acc + it; };\n"
+              "    return r + acc;\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "pipe source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter runs a pipe stage and reloads the source for `also`");
+    CHECK_EQ(result.exitCode, 84, "the pipe value and `also` side effect agree with native");
+}
+
 void test_abi_exec_02_cli_interpreted() {
 #ifdef ZITHC_BINARY
     const fs::path root = fs::temp_directory_path() / "zith-abi-execution-cli";
@@ -600,6 +781,11 @@ void test_abi_execution() {
     test_abi_exec_19_runtime_panic();
     test_abi_exec_20_range_for_in();
     test_abi_exec_21_defer();
+    test_abi_exec_22_state_tail_call();
+    test_abi_exec_23_opaque_roundtrip();
+    test_abi_exec_24_raw_index_boundary();
+    test_abi_exec_25_canonical_type();
+    test_abi_exec_26_pipe_do();
     test_abi_exec_02_cli_interpreted();
 }
 

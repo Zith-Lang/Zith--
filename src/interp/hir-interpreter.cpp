@@ -218,6 +218,56 @@ HirInterpreter::Value HirInterpreter::loadGlobalConst(memory::InternedId name, F
     return value;
 }
 
+HirInterpreter::Value HirInterpreter::runCall(const hir::HirCall &call, Frame &frame,
+                                              HirInterpResult &result) {
+    const hir::HirFunction *callee = nullptr;
+    if (call.resolved_fn != hir::kInvalidHirFunction) {
+        for (size_t index = 0; index < module_.getFnCount(); ++index) {
+            if (static_cast<hir::HirFunctionId>(index) == call.resolved_fn) {
+                callee = &module_.getFn(index);
+                break;
+            }
+        }
+    }
+    if (callee == nullptr && call.callee != hir::kInvalidHirExpr) {
+        if (const auto *var = std::get_if<hir::HirVar>(&module_.getExpr(call.callee))) {
+            const auto name = interner_.lookup(var->name);
+            findFunction(name, callee);
+        }
+    }
+    if (callee == nullptr) {
+        result.status   = HirInterpStatus::MissingExtern;
+        result.exitCode = 1;
+        result.message =
+            "HIR call target " + std::to_string(call.resolved_fn) + " is missing";
+        return {};
+    }
+
+    memory::DynArray<Value> args(frameArena_);
+    for (auto arg_id : call.args) {
+        args.push(eval(arg_id, frame, result));
+        if (result.status != HirInterpStatus::Ok)
+            return {};
+    }
+
+    Value value;
+    if (!callee->hasBody) {
+        if (!runExtern(*callee, args, value)) {
+            result.status   = HirInterpStatus::MissingExtern;
+            result.exitCode = 1;
+            result.message = "HIR interpreter does not support extern '" +
+                             std::string(interner_.lookup(callee->name)) + "'";
+            return {};
+        }
+    } else if (!runFunction(*callee, args, value, result)) {
+        if (result.status == HirInterpStatus::Ok)
+            result.status = HirInterpStatus::InternalError;
+        result.exitCode = 1;
+        return {};
+    }
+    return value;
+}
+
 bool HirInterpreter::readByte(const Value &pointer, size_t index, char &value) const {
     if (pointer.kind == Value::Kind::String) {
         if (index >= pointer.text.size())
@@ -983,7 +1033,13 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                         return fields[itemIndex];
                     }
                 } else if (object.kind == Value::Kind::Slice) {
-                    if (itemIndex >= object.length) {
+                    // A `raw` index (`raw s[i]`) is the unchecked form: the VM
+                    // lowers it with the bounds bit clear and native emits no
+                    // guard, so a read at the length boundary is legal and
+                    // yields the string terminator (0). Only a checked index
+                    // traps here.
+                    const bool raw = node.safety == hir::HirSafetyMode::Raw;
+                    if (!raw && itemIndex >= object.length) {
                         result.status   = HirInterpStatus::UnsupportedExpr;
                         result.exitCode = 1;
                         result.message =
@@ -1036,6 +1092,17 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                                 return invalidElement();
                             return storage.fields[offset];
                         }
+                    }
+                    if (raw) {
+                        // Native reads whatever byte follows the backing store,
+                        // which for a string literal is the NUL terminator. The
+                        // interpreter has no raw memory past the logical
+                        // extent, so model the common boundary read as 0 rather
+                        // than failing a program native and the VM both run.
+                        Value value;
+                        value.kind = Value::Kind::Int;
+                        value.i    = 0;
+                        return value;
                     }
                 } else if (object.kind == Value::Kind::Ptr) {
                     char byte = 0;
@@ -1219,6 +1286,123 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                 matches.kind = Value::Kind::Int;
                 matches.i = tag.i == static_cast<int64_t>(node.member_index);
                 return matches;
+            } else if constexpr (std::is_same_v<T, hir::HirMakeOpaque>) {
+                // Bare `opaque` is a `{ data_ptr, tag }` aggregate. The payload
+                // is erased into a fresh object so the data pointer survives
+                // after the source goes out of scope, mirroring the native
+                // hoisted alloca and the VM's guest allocation.
+                auto source = eval(node.value, frame, result);
+                if (result.status != HirInterpStatus::Ok)
+                    return {};
+                Value data;
+                if (source.kind == Value::Kind::Aggregate) {
+                    source = cloneAggregate(source);
+                    data   = pointerToObject(source.object);
+                } else {
+                    const auto payload_object = addObject(node.source_type);
+                    if (payload_object == kInvalidObject) {
+                        result.status   = HirInterpStatus::InternalError;
+                        result.exitCode = 1;
+                        return {};
+                    }
+                    objects_[payload_object].fields.push(source);
+                    data = pointerToObject(payload_object);
+                }
+                const auto object = addObject(node.opaque_type);
+                if (object == kInvalidObject) {
+                    result.status   = HirInterpStatus::InternalError;
+                    result.exitCode = 1;
+                    return {};
+                }
+                auto &fields = objects_[object].fields;
+                fields.resize(2U);
+                fields[0] = data;
+                fields[1].kind = Value::Kind::Int;
+                fields[1].i    = static_cast<int64_t>(node.type_id);
+                Value value;
+                value.kind   = Value::Kind::Aggregate;
+                value.object = object;
+                return value;
+            } else if constexpr (std::is_same_v<T, hir::HirOpaqueCheck>) {
+                // `opaque is T` compares the stored tag with the requested
+                // concrete type id, matching `emitOpaqueCheck`.
+                const auto opaque = eval(node.value, frame, result);
+                if (result.status != HirInterpStatus::Ok)
+                    return {};
+                if (opaque.kind != Value::Kind::Aggregate ||
+                    opaque.object >= objects_.size()) {
+                    result.status   = HirInterpStatus::UnsupportedExpr;
+                    result.exitCode = 1;
+                    result.message  = "HIR interpreter opaque check has a non-opaque value";
+                    return {};
+                }
+                const auto &fields = objects_[opaque.object].fields;
+                Value matches;
+                matches.kind = Value::Kind::Int;
+                matches.i    = fields.size() >= 2U && fields[1].kind == Value::Kind::Int &&
+                            fields[1].i == static_cast<int64_t>(node.type_id)
+                                ? 1
+                                : 0;
+                return matches;
+            } else if constexpr (std::is_same_v<T, hir::HirOpaqueCast>) {
+                // A checked extraction (`opaque as T`) is lowered as a CFG that
+                // runs the guarded cast only after a passing `HirOpaqueCheck`, so
+                // `RequiredCheck` never reaches evaluation here.
+                if (node.safety == hir::HirSafetyMode::RequiredCheck) {
+                    result.status   = HirInterpStatus::UnsupportedExpr;
+                    result.exitCode = 1;
+                    result.message  = "HIR interpreter evaluated an unchecked opaque cast";
+                    return {};
+                }
+                const auto opaque = eval(node.value, frame, result);
+                if (result.status != HirInterpStatus::Ok)
+                    return {};
+                if (opaque.kind != Value::Kind::Aggregate ||
+                    opaque.object >= objects_.size()) {
+                    result.status   = HirInterpStatus::UnsupportedExpr;
+                    result.exitCode = 1;
+                    result.message  = "HIR interpreter opaque cast has a non-opaque value";
+                    return {};
+                }
+                const auto &fields = objects_[opaque.object].fields;
+                if (fields.empty() || fields[0].kind != Value::Kind::Ptr) {
+                    result.status   = HirInterpStatus::UnsupportedExpr;
+                    result.exitCode = 1;
+                    result.message  = "HIR interpreter opaque cast has no payload pointer";
+                    return {};
+                }
+                // `as raw opaque` reinterprets the payload pointer itself.
+                if (node.returns_ptr)
+                    return fields[0];
+                return readPointer(fields[0], result);
+            } else if constexpr (std::is_same_v<T, hir::HirPipe>) {
+                // The source is already materialized into `source_slot` by a
+                // preceding `slot_store`. Evaluate the stage for its effects,
+                // then either keep the stage value (`|>`) or reload the source
+                // (`do`), matching `emitExpr`'s `HirPipe` branch.
+                const auto stage = eval(node.stage, frame, result);
+                if (result.status != HirInterpStatus::Ok)
+                    return {};
+                if (!node.is_effect)
+                    return stage;
+                if (node.source_slot >= frame.slots.size()) {
+                    result.status   = HirInterpStatus::InternalError;
+                    result.exitCode = 1;
+                    return {};
+                }
+                const auto source = frame.slots[node.source_slot];
+                return source.kind == Value::Kind::Aggregate ? cloneAggregate(source) : source;
+            } else if constexpr (std::is_same_v<T, hir::HirPipeCurrent>) {
+                // The synthetic `..`/`it` placeholder inside a pipe stage reads
+                // the current pipeline value from its slot.
+                if (node.slot >= frame.slots.size()) {
+                    result.status   = HirInterpStatus::InternalError;
+                    result.exitCode = 1;
+                    return {};
+                }
+                const auto current = frame.slots[node.slot];
+                return current.kind == Value::Kind::Aggregate ? cloneAggregate(current)
+                                                              : current;
             } else if constexpr (std::is_same_v<T, hir::HirMakeSlice>) {
                 const auto source = eval(node.object, frame, result);
                 if (result.status != HirInterpStatus::Ok)
@@ -1308,6 +1492,15 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                     return addressOf(node.operand, frame, result);
                 }
                 return {};
+            } else if constexpr (std::is_same_v<T, hir::HirCanonicalType>) {
+                // `@canonicalType(T)` yields the 128-bit canonical type id. The
+                // interpreter models integers in a single 64-bit register, so
+                // it keeps the low word, matching how it already truncates any
+                // other `u128` value it evaluates.
+                Value value;
+                value.kind = Value::Kind::Int;
+                value.i    = static_cast<int64_t>(node.canonical_id.lo);
+                return value;
             } else if constexpr (std::is_same_v<T, hir::HirMakeDyn>) {
                 Value data;
                 if (types_.kindOf(node.source_type) == types::TypeKind::Ptr) {
@@ -1477,53 +1670,7 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                 result.exitCode = 1;
                 return {};
             } else if constexpr (std::is_same_v<T, hir::HirCall>) {
-                const hir::HirFunction *callee = nullptr;
-                if (node.resolved_fn != hir::kInvalidHirFunction) {
-                    for (size_t index = 0; index < module_.getFnCount(); ++index) {
-                        if (static_cast<hir::HirFunctionId>(index) == node.resolved_fn) {
-                            callee = &module_.getFn(index);
-                            break;
-                        }
-                    }
-                }
-                if (callee == nullptr) {
-                    if (const auto *var = std::get_if<hir::HirVar>(&module_.getExpr(node.callee))) {
-                        const auto name = interner_.lookup(var->name);
-                        findFunction(name, callee);
-                    }
-                }
-                if (callee == nullptr) {
-                    result.status   = HirInterpStatus::MissingExtern;
-                    result.exitCode = 1;
-                    result.message = "HIR call target " + std::to_string(node.resolved_fn) +
-                                     " is missing";
-                    return {};
-                }
-
-                memory::DynArray<Value> args(frameArena_);
-                for (auto arg_id : node.args) {
-                    args.push(eval(arg_id, frame, result));
-                    if (result.status != HirInterpStatus::Ok)
-                        return {};
-                }
-
-                Value value;
-                if (!callee->hasBody) {
-                    if (!runExtern(*callee, args, value)) {
-                        result.status   = HirInterpStatus::MissingExtern;
-                        result.exitCode = 1;
-                        result.message =
-                            "HIR interpreter does not support extern '" +
-                            std::string(interner_.lookup(callee->name)) + "'";
-                        return {};
-                    }
-                } else if (!runFunction(*callee, args, value, result)) {
-                    if (result.status == HirInterpStatus::Ok)
-                        result.status = HirInterpStatus::InternalError;
-                    result.exitCode = 1;
-                    return {};
-                }
-                return value;
+                return runCall(node, frame, result);
             } else if constexpr (std::is_same_v<T, hir::HirRet>) {
                 return node.value == hir::kInvalidHirExpr ? Value{}
                                                           : eval(node.value, frame, result);
@@ -1635,6 +1782,22 @@ bool HirInterpreter::runFunction(const hir::HirFunction &fn, memory::DynArray<Va
         if (const auto *jump = std::get_if<hir::HirJump>(&terminator)) {
             block = jump->target;
             continue;
+        }
+        if (const auto *tail = std::get_if<hir::HirStateTailCall>(&terminator)) {
+            // A `state` transfer (`jump State(args)` / `dock`) is lowered to a
+            // musttail call terminator. Evaluate it like an ordinary call and
+            // return its value, matching native (a `musttail` call plus `ret`)
+            // and the VM (which lowers it to a tail call instruction).
+            Value tail_value = runCall(tail->call, frame, result);
+            if (result.status != HirInterpStatus::Ok) {
+                if (result.message.empty())
+                    result.message = "HIR interpreter failed in state transfer in function '" +
+                                     std::string(interner_.lookup(fn.name)) + "'";
+                return false;
+            }
+            returnValue = tail_value;
+            stopped     = true;
+            break;
         }
         if (std::get_if<hir::HirBranch>(&terminator) != nullptr) {
             // A branch terminator must be evaluated: `eval` writes the chosen

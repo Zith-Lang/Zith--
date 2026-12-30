@@ -113,6 +113,10 @@ private:
     /// Evaluates a module-scoped `const` initializer, returning a fresh clone
     /// for aggregates so a caller cannot mutate the shared constant.
     Value loadGlobalConst(memory::InternedId name, Frame &frame, HirInterpResult &result);
+    /// Evaluates a lowered call (a `HirCall` or the `HirStateTailCall` payload)
+    /// and returns its result. Shared by ordinary calls and state transfers so
+    /// `--interpreted` agrees with native and the VM on both.
+    Value runCall(const hir::HirCall &call, Frame &frame, HirInterpResult &result);
     Value eval(hir::HirExprId id, Frame &frame, HirInterpResult &result);
     bool runFunction(const hir::HirFunction &fn, memory::DynArray<Value> &args,
                      Value &returnValue, HirInterpResult &result);

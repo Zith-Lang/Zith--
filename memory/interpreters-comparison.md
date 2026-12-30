@@ -1477,3 +1477,57 @@ for its side effects and returns the last value, matching `emitCleanup`.
 Regression: `test_abi_exec_21_defer` in `tests/test-abi-execution.cpp`
 (returns 33). Verified against native on single, multiple, block-scoped and
 loop-body deferrals.
+
+### BS. HIR interpreter did not run `state` transfers, `opaque`, `|>` and `@canonicalType`
+
+Four more HIR kinds the interpreter's `eval` never handled, each of which
+native and (for three of them) the VM already executed. Every one was a
+"does not support expression kind N" failure on a program the native backend
+ran:
+
+- `HirStateTailCall` (a `jump State(args)` / `dock` terminator). The
+  interpreter's terminator dispatch only knew `HirRet`, `HirJump`, `HirBranch`
+  and `HirRuntimePanic`, so any `state` transfer failed with "unsupported
+  terminator". Fix: evaluate the tail call's `HirCall` payload and return its
+  value, matching native's `musttail` call plus `ret` and the VM's tail-call
+  instruction. The shared `runCall` helper now backs both `HirCall` and the
+  state transfer.
+- `HirMakeOpaque`, `HirOpaqueCheck`, `HirOpaqueCast`. Bare `opaque` is a
+  `{ data_ptr, tag }` aggregate: `T as opaque` erases the payload into a fresh
+  object and stores the type id, `h is T` compares the tag, `h as T` (guarded)
+  reloads the payload, and `as raw opaque` returns the pointer. The interpreter
+  now models all four, matching `emitMakeOpaque`/`emitOpaqueCheck`/
+  `emitOpaqueCast` and the VM's `lowerMakeOpaque`/`lowerOpaqueCheck`/
+  `lowerOpaqueCast`.
+- `HirPipe`/`HirPipeCurrent` (the `|>` and `do` stages). The source is already
+  materialized into a slot, so the interpreter evaluates the stage for its
+  effects and either keeps the stage value (`|>`) or reloads the source slot
+  (`do`/`also`), matching `emitExpr`'s `HirPipe` branch.
+- `HirCanonicalType` (`@canonicalType(T)`). The interpreter keeps the low word
+  of the 128-bit canonical id, consistent with how it already truncates any
+  other `u128` value to its single 64-bit register.
+
+Regressions: `test_abi_exec_22_state_tail_call`, `test_abi_exec_23_opaque_roundtrip`,
+`test_abi_exec_25_canonical_type` and `test_abi_exec_26_pipe_do` in
+`tests/test-abi-execution.cpp`. Verified against native on the `examples/`
+state, opaque and pipeline programs. The VM still lacks the global-const store
+(BP) and the `u128`/variadic-print subsets, so `@canonicalType` and formatted
+`println` remain interpreter-only among the two non-native engines.
+
+### BT. HIR interpreter bounds-checked `raw` indexes that native and the VM do not
+
+`raw s[i]` is the unchecked index form: the VM lowers it with the bounds bit
+clear (`IndexLoad` bit 2) and native emits no guard. The interpreter still
+tested `itemIndex >= object.length` for every slice index, so a `raw` read at
+the length boundary (the string NUL terminator) failed with "slice index is out
+of bounds" on programs native and the VM ran. This surfaced through the stdlib
+`println(msg, values)` path, whose `writeBuffer` reads `raw msg[index + 1]`
+behind an `index + 1 < length` guard, so `println("abcd#", 42)` failed under
+`--interpreted` only.
+
+Fix: a `HirIndex` with `HirSafetyMode::Raw` skips the length check, and an
+out-of-range raw read of a string/slice backing store returns the byte past the
+logical extent, which the interpreter models as the terminator `0` (it has no
+raw memory there). Regression: `test_abi_exec_24_raw_index_boundary` in
+`tests/test-abi-execution.cpp`. Verified against native and the VM on
+`println` with a placeholder value.
