@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <limits>
 #include <type_traits>
@@ -550,6 +551,71 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                 const auto rhs = eval(node.rhs, frame, result);
                 if (result.status != HirInterpStatus::Ok)
                     return {};
+                // Floating-point arithmetic and comparisons run in the double
+                // register. Without this branch every float add/sub/mul/div and
+                // ordered comparison fell through to the integer path and was
+                // rejected ("cannot evaluate binary expression ... kinds 1 and
+                // 1"), so any program doing real math failed under the
+                // interpreter while the native backend ran it.
+                if (lhs.kind == Value::Kind::Float || rhs.kind == Value::Kind::Float) {
+                    const double l = lhs.kind == Value::Kind::Float ? lhs.f
+                                                                    : static_cast<double>(lhs.i);
+                    const double r = rhs.kind == Value::Kind::Float ? rhs.f
+                                                                    : static_cast<double>(rhs.i);
+                    Value value;
+                    switch (node.op) {
+                    case hir::HirBinaryOp::Add:
+                        value.kind = Value::Kind::Float;
+                        value.f    = l + r;
+                        break;
+                    case hir::HirBinaryOp::Sub:
+                        value.kind = Value::Kind::Float;
+                        value.f    = l - r;
+                        break;
+                    case hir::HirBinaryOp::Mul:
+                        value.kind = Value::Kind::Float;
+                        value.f    = l * r;
+                        break;
+                    case hir::HirBinaryOp::Div:
+                        value.kind = Value::Kind::Float;
+                        value.f    = l / r;
+                        break;
+                    case hir::HirBinaryOp::Rem:
+                        value.kind = Value::Kind::Float;
+                        value.f    = l - r * static_cast<double>(static_cast<int64_t>(l / r));
+                        break;
+                    case hir::HirBinaryOp::Eq:
+                        value.kind = Value::Kind::Int;
+                        value.i    = std::fabs(l - r) == 0.0;
+                        break;
+                    case hir::HirBinaryOp::Ne:
+                        value.kind = Value::Kind::Int;
+                        value.i    = std::fabs(l - r) != 0.0;
+                        break;
+                    case hir::HirBinaryOp::Lt:
+                        value.kind = Value::Kind::Int;
+                        value.i    = l < r;
+                        break;
+                    case hir::HirBinaryOp::Le:
+                        value.kind = Value::Kind::Int;
+                        value.i    = l <= r;
+                        break;
+                    case hir::HirBinaryOp::Gt:
+                        value.kind = Value::Kind::Int;
+                        value.i    = l > r;
+                        break;
+                    case hir::HirBinaryOp::Ge:
+                        value.kind = Value::Kind::Int;
+                        value.i    = l >= r;
+                        break;
+                    default:
+                        result.status   = HirInterpStatus::UnsupportedExpr;
+                        result.exitCode = 1;
+                        value.kind      = Value::Kind::Invalid;
+                        break;
+                    }
+                    return value;
+                }
                 Value value;
                 value.kind = Value::Kind::Int;
                 if ((node.op == hir::HirBinaryOp::Eq || node.op == hir::HirBinaryOp::Ne) &&
@@ -667,6 +733,14 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                 return value;
             } else if constexpr (std::is_same_v<T, hir::HirUnary>) {
                 const auto operand = eval(node.operand, frame, result);
+                // Negation of a float is a plain sign flip; the integer width
+                // wrap below must not touch the double register.
+                if (node.op == hir::HirUnaryOp::Neg && operand.kind == Value::Kind::Float) {
+                    Value value;
+                    value.kind = Value::Kind::Float;
+                    value.f    = -operand.f;
+                    return value;
+                }
                 unsigned width = 64U;
                 bool is_signed = true;
                 (void)intWidthOf(node.type, width, is_signed);
@@ -920,7 +994,36 @@ HirInterpreter::Value HirInterpreter::eval(hir::HirExprId id, Frame &frame,
                 value.object = object;
                 return value;
             } else if constexpr (std::is_same_v<T, hir::HirCast>) {
-                return eval(node.value, frame, result);
+                auto value = eval(node.value, frame, result);
+                if (result.status != HirInterpStatus::Ok)
+                    return {};
+                const auto from_kind = types_.kindOf(node.from);
+                const auto to_kind   = types_.kindOf(node.to);
+                const bool from_float = from_kind == types::TypeKind::Float;
+                const bool to_float   = to_kind == types::TypeKind::Float;
+                if (!from_float && !to_float)
+                    return value;
+                // int -> float widens, float -> int truncates toward zero, and
+                // float -> float keeps the double register (both F32 and F64 are
+                // stored as double). Round-trip through the correct register so
+                // `(x as f64) as i32` behaves like the native `sitofp`/`fptosi`
+                // pair instead of reinterpreting the bits.
+                const double d =
+                    value.kind == Value::Kind::Float ? value.f : static_cast<double>(value.i);
+                Value cast_value;
+                if (to_float) {
+                    cast_value.kind = Value::Kind::Float;
+                    cast_value.f    = d;
+                    return cast_value;
+                }
+                unsigned to_width = 0;
+                bool to_signed    = true;
+                (void)intWidthOf(node.to, to_width, to_signed);
+                const auto truncated = static_cast<std::int64_t>(d);
+                cast_value.kind      = Value::Kind::Int;
+                cast_value.i         = normalizeIntBits(static_cast<std::uint64_t>(truncated),
+                                                        to_width, to_signed);
+                return cast_value;
             } else if constexpr (std::is_same_v<T, hir::HirUnionCast>) {
                 auto value = eval(node.value, frame, result);
                 if (result.status != HirInterpStatus::Ok)

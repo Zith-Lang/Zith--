@@ -239,6 +239,56 @@ void test_abi_exec_13_optional_representation() {
     CHECK_EQ(result.exitCode, 26, "must, is null and optional fields all round-trip");
 }
 
+// Floating-point arithmetic and int<->float casts had no interpreter path:
+// every float add/sub/mul/div and ordered comparison fell through to the
+// integer branch and was rejected ("cannot evaluate binary expression"), and
+// `HirCast` returned its operand unchanged so an `f64 -> i32` kept the float
+// register. The native backend runs both. Cover each float op, an ordered
+// comparison, a negative negation, and both cast directions.
+void test_abi_exec_14_float_arithmetic_and_casts() {
+    const fs::path root = fs::temp_directory_path() / "zith-abi-execution-float";
+    fs::remove_all(root);
+    fs::create_directories(root);
+
+    const fs::path source = root / "main.zithm";
+    std::ofstream output(source, std::ios::binary | std::ios::trunc);
+    output << "fn main(): i32 {\n"
+              "    var a: f64 = 3.5;\n"
+              "    var b: f64 = 2.0;\n"
+              "    var add: i32 = (a + b) as i32;\n"
+              "    var sub: i32 = (a - b) as i32;\n"
+              "    var mul: i32 = (a * b) as i32;\n"
+              "    var div: i32 = (a / b) as i32;\n"
+              "    var neg: i32 = (-a) as i32;\n"
+              "    var wider: i32 = 0;\n"
+              "    if (a > b) { wider = 1; }\n"
+              "    var n: i32 = 9;\n"
+              "    var f: f64 = n as f64;\n"
+              "    var half: i32 = (f / 2.0) as i32;\n"
+              "    return add * 100000 + sub * 10000 + mul * 1000 + div * 100 + neg + wider + "
+              "half;\n"
+              "}\n";
+    output.close();
+
+    memory::Arena arena;
+    Options options(arena);
+    options.targetStage = session::Stage::HirLowered;
+
+    session::CompilationSession session(options, source.string());
+    session.setBuffered(true);
+    CHECK(session.runTo(session::Stage::HirLowered),
+          "float source lowers through the modern pipeline");
+
+    interp::HirInterpreter interpreter(session.hirModule(), session.interner(), session.types());
+    const auto result = interpreter.runMain();
+
+    CHECK(result.status == interp::HirInterpStatus::Ok,
+          "the interpreter runs float arithmetic and casts");
+    // add=5 sub=1 mul=7 div=1 neg=-3 wider=1 half=4 -> 500000 + 10000 + 7000 + 100 - 3 + 1 + 4
+    CHECK_EQ(result.exitCode, 517102,
+             "float add/sub/mul/div, negation, comparison and int/float casts match native");
+}
+
 void test_abi_exec_02_cli_interpreted() {
 #ifdef ZITHC_BINARY
     const fs::path root = fs::temp_directory_path() / "zith-abi-execution-cli";
@@ -281,6 +331,7 @@ void test_abi_execution() {
     test_abi_exec_11_broadcast_initialization();
     test_abi_exec_12_integer_width_and_signedness();
     test_abi_exec_13_optional_representation();
+    test_abi_exec_14_float_arithmetic_and_casts();
     test_abi_exec_02_cli_interpreted();
 }
 

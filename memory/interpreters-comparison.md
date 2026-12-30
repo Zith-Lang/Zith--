@@ -1348,3 +1348,22 @@ tag `1`/`0`, matching the native `CreateInsertValue` layout. Regression:
 `test_abi_exec_13_optional_representation` in `tests/test-abi-execution.cpp`
 (returns 26; covers `must`, `is null` on both states, an optional field and an
 optional function return). Verified against the native backend.
+
+### BK. HIR interpreter had no floating-point arithmetic or casts
+
+`HirBinary` rejected any operand whose kind was not `Int` (the error names
+"operand kinds 1 and 1"), so every float `+`/`-`/`*`/`/` and ordered
+comparison failed under the interpreter while the native backend ran them:
+`(3.5 + 2.0) as i32` returned 1 with "cannot evaluate binary expression".
+`HirCast` also returned its operand unchanged, so `f64 -> i32` kept the double
+register instead of truncating, and `int -> float` never widened. A unary
+`-` on a float was likewise routed through the integer negation path.
+
+Fix: a float branch in `HirBinary` computes in the double register for
+`Add`/`Sub`/`Mul`/`Div`/`Rem` and compares with the ordered operators
+(`std::fabs(l - r) == 0.0` for `==`/`!=`, matching native's ordered `fcmp`),
+`HirCast` converts between the int64 and double registers (truncating toward
+zero and re-narrowing the integer target), and a float `Neg` flips the sign
+directly. Regression: `test_abi_exec_14_float_arithmetic_and_casts` in
+`tests/test-abi-execution.cpp` (returns 517102). Verified against the native
+backend on ten float probes.
