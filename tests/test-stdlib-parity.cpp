@@ -737,6 +737,28 @@ constexpr ParityCase kCases[] = {
      "    return 0;\n"
      "}\n",
      nullptr},
+    // An implicit array-to-slice coercion at a call argument used to copy only
+    // the pointer half in the VM: the register width was derived from the
+    // source (array) type in `argument_types`, not the callee's `[]T`
+    // parameter, so the length half was never written and the callee read a
+    // zero-length slice. Native and VM must agree on the length and the sum.
+    {"array_to_slice_call_argument",
+     "extern fn printf(fmt: *char, ...): i32\n"
+     "fn sum(a: []i32): i32 {\n"
+     "    var t: i32 = 0;\n"
+     "    for (x in a) { t = t + x; }\n"
+     "    return t;\n"
+     "}\n"
+     "fn getlen(a: []i32): u64 { return @lengthOf(a); }\n"
+     "fn main(): i32 {\n"
+     "    var arr: [5]i32 = [10, 20, 30, 40, 50];\n"
+     "    _ = printf(\"sum=%d\\n\", sum(arr));\n"
+     "    _ = printf(\"len=%llu\\n\", getlen(arr));\n"
+     "    var s: []i32 = raw arr[0..5];\n"
+     "    _ = printf(\"sum2=%d\\n\", sum(s));\n"
+     "    return 0;\n"
+     "}\n",
+     nullptr},
 };
 
 std::string readFile(const fs::path &path) {

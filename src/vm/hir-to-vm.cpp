@@ -1275,8 +1275,17 @@ auto lowerCall(LowerState &state, const hir::HirCall &call, bool tailTransfer = 
                 for (std::size_t i = 0; i < call.args.size(); ++i) {
                     const bool isPlannedSlice =
                         call.isVariadicSlice && i == call.variadicSliceParam;
+                    // The register width of an argument is fixed by the callee's
+                    // declared parameter type, not by the source expression: an
+                    // implicit array-to-slice coercion passes an array-typed
+                    // argument to a `[]T` parameter. `argument_types` still holds
+                    // the source (array) type, so deciding from it copied only the
+                    // pointer half and left the length register uninitialized.
+                    const bool paramIsSlice =
+                        i < hirFn.params.size() &&
+                        state.types.kindOf(hirFn.params[i]) == types::TypeKind::Slice;
                     const bool isSlice =
-                        isPlannedSlice ||
+                        isPlannedSlice || paramIsSlice ||
                         (i < call.argument_types.size() &&
                          state.types.kindOf(call.argument_types[i]) == types::TypeKind::Slice);
                     const std::size_t width = isSlice ? 2U : 1U;
