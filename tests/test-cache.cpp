@@ -747,6 +747,37 @@ static void test_canonical_field_order_is_shared_and_detected() {
 // is layout and therefore identity. Two components with the same fields in
 // different declaration orders must hash to different canonical ids, unlike an
 // ordinary struct, whose canonical order is declaration-order-insensitive.
+// A module-qualified registry keys a named type to its defining module, so two
+// modules that declare the same name get distinct ids and canonical ids. The
+// regression is the bare-name registry collapsing them onto one entry.
+static void test_homonym_types_keep_distinct_identities() {
+    memory::Arena arena;
+    memory::StringInterner interner(arena);
+    types::TypeIntern types(arena, interner);
+    const auto resolve_namespace = [](std::string_view module_key) {
+        return std::string(module_key);
+    };
+
+    const auto i32 = types.internInt(types::IntWidth::I32);
+    const auto a   = types.defineStruct("S", "mod.a");
+    types.addField(a, "x", i32);
+    const auto b = types.defineStruct("S", "mod.b");
+    types.addField(b, "x", i32);
+
+    CHECK(a != b, "same-named types from two modules get distinct HIR ids");
+    CHECK(types.lookupNamedType("S", "mod.a") == a,
+          "a module-qualified lookup returns that module's type");
+    CHECK(types.lookupNamedType("S", "mod.b") == b,
+          "the second module's type is not the bare-name winner");
+    CHECK(types::canonicalTypeId(types, a, resolve_namespace) !=
+              types::canonicalTypeId(types, b, resolve_namespace),
+          "same-named types from two modules get distinct canonical ids");
+
+    // Idempotence: re-registering the same (module, name) reuses the id.
+    CHECK(types.defineStruct("S", "mod.a") == a,
+          "re-registering a (module, name) pair reuses the existing id");
+}
+
 static void test_component_identity_uses_declaration_order() {
     memory::Arena arena;
     memory::StringInterner interner(arena);
@@ -1099,7 +1130,7 @@ static void test_format_version_bump() {
 
     std::string bytes(reinterpret_cast<const char *>(writer.ptr()), writer.size());
     CHECK_EQ(kContainerVersion, 25u, "container version rejects legacy layouts");
-    CHECK_EQ(kHirSchemaVersion, 3u, "HIR schema has its own independent version");
+    CHECK_EQ(kHirSchemaVersion, 4u, "HIR schema has its own independent version");
     CHECK_EQ(kCompilerAbiVersion, 1u, "compiler ABI revision is tracked independently");
 
     // Simulate an old reader by treating the container version as v3.
@@ -2375,6 +2406,7 @@ static void test_cache() {
     test_canonical_registry_reports_actionable_divergence();
     test_bare_opaque_canonical_divergence_rejects_hydration();
     test_canonical_field_order_is_shared_and_detected();
+    test_homonym_types_keep_distinct_identities();
     test_component_identity_uses_declaration_order();
     test_canonical_fingerprint_is_order_independent();
     test_registry_fingerprint_persists_and_is_verified();

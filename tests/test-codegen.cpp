@@ -3054,6 +3054,64 @@ static void test_homonym_type_method_dispatch_is_module_scoped() {
              "each homonym receiver dispatches to its own module's implementation (11 + 22)");
 }
 
+// The two same-named structs must also have distinct canonical identities: a
+// bare-name keyed registry collapsed them, so `@canonicalType(liba.S)` equalled
+// `@canonicalType(libb.S)`. The program exits 0 only when they differ, which is
+// what ADR-0066 D6 requires for two types declared in two modules.
+static void test_homonym_types_have_distinct_canonical_ids() {
+    ModernFileCodegenTest t;
+    t.write("liba.zithm", "pub struct S { pub x: i32 }\n");
+    t.write("libb.zithm", "pub struct S { pub x: i32 }\n");
+    t.write("main.zithm", "import liba\n"
+                          "import libb\n"
+                          "fn main(): i32 {\n"
+                          "    if (@canonicalType(liba.S) == @canonicalType(libb.S)) { return 1; }\n"
+                          "    return 0;\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "homonym canonical identity uses the modern codegen pipeline");
+    CHECK(r.ok, "two modules declaring the same struct compile together");
+    CHECK_EQ(r.exitCode, 0,
+             "same-named types from two modules have distinct canonical ids");
+}
+
+// A generic union `Result<T, E>` declared in an imported module must match its
+// error member `E` against the same enum id the imported module used. When the
+// enum declaration lowering did not stamp the defining module on the fresh id,
+// a `Result<Chunk, MemoryError>` reified in the importing module resolved `E`
+// to a module-less id and `r is E` fell through to an invalid check, so the
+// program returned 1 instead of 0.
+static void test_imported_enum_member_matches_reified_union() {
+    ModernFileCodegenTest t;
+    t.write("lib.zithm", "pub union Result<T, E> { T, E }\n"
+                         "pub fn Err<T, E>(value: E): Result<T, E> {\n"
+                         "    var r: Result<T, E> = Result<T, E>{ value };\n"
+                         "    return r;\n"
+                         "}\n"
+                         "pub fn isErr<T, E>(r: Result<T, E>): bool {\n"
+                         "    if (r is E) { return true; }\n"
+                         "    return false;\n"
+                         "}\n"
+                         "pub enum MemoryError { InvalidRequest, OutOfMemory }\n"
+                         "pub struct Chunk { pub length: u64 }\n"
+                         "pub fn get(): Result<Chunk, MemoryError> {\n"
+                         "    return Err<Chunk, MemoryError>(MemoryError.OutOfMemory);\n"
+                         "}\n");
+    t.write("main.zithm", "import lib\n"
+                          "fn main(): i32 {\n"
+                          "    let result = lib.get();\n"
+                          "    if (lib.isErr(result)) { return 0; }\n"
+                          "    return 1;\n"
+                          "}\n");
+
+    auto r = t.run();
+    CHECK(r.usedModern, "the reified-union member check uses the modern pipeline");
+    CHECK(r.ok, "an imported enum member of a generic union compiles");
+    CHECK_EQ(r.exitCode, 0,
+             "a reified union matches its imported enum member by identity");
+}
+
 static void test_f32_literal_stores_in_32_width() {
     ModernFileCodegenTest t;
     t.opts.flags.emitIr(true);
@@ -7149,6 +7207,10 @@ static void test_codegen() {
     test_duplicate_struct_field_names_do_not_collide_globally();
     printf("Running test_homonym_type_method_dispatch_is_module_scoped\n");
     test_homonym_type_method_dispatch_is_module_scoped();
+    printf("Running test_homonym_types_have_distinct_canonical_ids\n");
+    test_homonym_types_have_distinct_canonical_ids();
+    printf("Running test_imported_enum_member_matches_reified_union\n");
+    test_imported_enum_member_matches_reified_union();
     printf("Running test_f32_literal_stores_in_32_width\n");
     test_f32_literal_stores_in_32_width();
     printf("Running test_float_literal_suffix_and_exponent\n");
