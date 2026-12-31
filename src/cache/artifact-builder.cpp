@@ -903,6 +903,7 @@ Artifact ArtifactBuilder::build(std::string_view canonical_path, std::string_vie
         const auto name            = interner_.lookup(sd->name);
         cdef.name                  = std::string(name);
         cdef.name_id               = internString(name);
+        cdef.defining_module       = std::string(sd->defining_module);
         cdef.is_component           = sd->isComponent;
         cdef.hasForeignLayout       = sd->hasForeignLayout;
         cdef.foreignAbiIsSingleI64  = sd->foreignAbiIsSingleI64;
@@ -926,6 +927,7 @@ Artifact ArtifactBuilder::build(std::string_view canonical_path, std::string_vie
         const auto name = interner_.lookup(ed->name);
         cdef.name       = std::string(name);
         cdef.name_id    = internString(name);
+        cdef.defining_module = std::string(ed->defining_module);
         cdef.underlying_id =
             ed->underlying != types::kErrorType ? internType(ed->underlying) : ~uint32_t{0};
         for (const auto &variant : ed->variants) {
@@ -946,6 +948,7 @@ Artifact ArtifactBuilder::build(std::string_view canonical_path, std::string_vie
         const auto name = interner_.lookup(ud->name);
         cdef.name       = std::string(name);
         cdef.name_id    = internString(name);
+        cdef.defining_module = std::string(ud->defining_module);
         cdef.is_raw     = !ud->is_tagged;
         for (const auto member : ud->members)
             cdef.member_type_ids.push_back(internType(member));

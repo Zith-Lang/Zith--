@@ -64,6 +64,10 @@ struct CompactType {
 struct CompactStructDef {
     std::string name;
     uint32_t name_id = 0;
+    // Canonical key of the module that declares this type. Restored on hydrate
+    // so two same-named types from two modules keep distinct identities
+    // (ADR-0066 D1/D6).
+    std::string defining_module;
     std::vector<uint32_t> field_name_ids;
     std::vector<uint32_t> field_type_ids;
     std::vector<uint64_t> foreign_field_offsets;
@@ -87,6 +91,7 @@ struct CompactEnumVariant {
 struct CompactEnumDef {
     std::string name;
     uint32_t name_id       = 0;
+    std::string defining_module;
     uint32_t underlying_id = ~uint32_t{0};
     std::vector<CompactEnumVariant> variants;
 };
@@ -94,6 +99,7 @@ struct CompactEnumDef {
 struct CompactUnionDef {
     std::string name;
     uint32_t name_id = 0;
+    std::string defining_module;
     std::vector<uint32_t> member_type_ids;
     bool is_raw = false;
 };

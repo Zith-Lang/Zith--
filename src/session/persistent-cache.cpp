@@ -312,11 +312,14 @@ void CompilationSession::hydrateFromArtifact(const cache::Artifact &art) {
     // compact type table, so private/internal types referenced by HIR are
     // recreated with the same names, fields, variants, and discriminants.
     for (size_t si = 0; si < art.struct_defs.size(); ++si)
-        struct_tids[si] = mTypes.defineStruct(art.struct_defs[si].name);
+        struct_tids[si] =
+            mTypes.defineStruct(art.struct_defs[si].name, art.struct_defs[si].defining_module);
     for (size_t ei = 0; ei < art.enum_defs.size(); ++ei)
-        enum_tids[ei] = mTypes.defineEnum(art.enum_defs[ei].name, types::kErrorType);
+        enum_tids[ei] = mTypes.defineEnum(art.enum_defs[ei].name, types::kErrorType,
+                                          art.enum_defs[ei].defining_module);
     for (size_t ui = 0; ui < art.union_defs.size(); ++ui)
-        union_tids[ui] = mTypes.defineUnion(art.union_defs[ui].name, !art.union_defs[ui].is_raw);
+        union_tids[ui] = mTypes.defineUnion(art.union_defs[ui].name, !art.union_defs[ui].is_raw,
+                                            art.union_defs[ui].defining_module);
 
     for (size_t i = 0; i < art.types.size(); ++i) {
         const auto &ct = art.types[i];

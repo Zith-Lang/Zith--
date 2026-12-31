@@ -71,6 +71,7 @@ bool encodeTypes(const cache::Artifact &artifact, ByteWriter &w) {
     for (const auto &s : artifact.struct_defs) {
         w.writeBlob(s.name);
         w.writeU32(s.name_id);
+        w.writeBlob(s.defining_module);
         w.writeU8(s.is_component ? 1 : 0);
         w.writeU8(s.hasForeignLayout ? 1 : 0);
         w.writeU8(s.foreignAbiIsSingleI64 ? 1 : 0);
@@ -95,6 +96,7 @@ bool encodeTypes(const cache::Artifact &artifact, ByteWriter &w) {
     for (const auto &e : artifact.enum_defs) {
         w.writeBlob(e.name);
         w.writeU32(e.name_id);
+        w.writeBlob(e.defining_module);
         w.writeU32(e.underlying_id);
         w.writeU32(static_cast<uint32_t>(e.variants.size()));
         for (const auto &v : e.variants) {
@@ -108,6 +110,7 @@ bool encodeTypes(const cache::Artifact &artifact, ByteWriter &w) {
     for (const auto &u : artifact.union_defs) {
         w.writeBlob(u.name);
         w.writeU32(u.name_id);
+        w.writeBlob(u.defining_module);
         w.writeU8(u.is_raw ? 1 : 0);
         w.writeU32(static_cast<uint32_t>(u.member_type_ids.size()));
         for (auto id : u.member_type_ids)
@@ -156,7 +159,8 @@ bool decodeTypes(ByteReader &r, cache::Artifact &out) {
         uint8_t component = 0;
         uint8_t foreign = 0;
         uint8_t single  = 0;
-        if (!r.readU32(s.name_id) || !r.readU8(component) || !r.readU8(foreign) || !r.readU8(single) ||
+        if (!r.readU32(s.name_id) || !r.readBlob(s.defining_module) || !r.readU8(component) ||
+            !r.readU8(foreign) || !r.readU8(single) ||
             !r.readU64(s.foreignSizeBytes) || !r.readU64(s.foreignAlignBytes) ||
             !r.readU32(s.explicitAlignmentBytes) || !r.readU32(k))
             return false;
@@ -200,7 +204,7 @@ bool decodeTypes(ByteReader &r, cache::Artifact &out) {
             return false;
     for (auto &e : out.enum_defs) {
         uint32_t k = 0;
-        if (!r.readU32(e.name_id) || !r.readU32(e.underlying_id))
+        if (!r.readU32(e.name_id) || !r.readBlob(e.defining_module) || !r.readU32(e.underlying_id))
             return false;
         if (!r.readU32(k))
             return false;
@@ -223,7 +227,8 @@ bool decodeTypes(ByteReader &r, cache::Artifact &out) {
     for (auto &u : out.union_defs) {
         uint8_t flags = 0;
         uint32_t k    = 0;
-        if (!r.readU32(u.name_id) || !r.readU8(flags) || !r.readU32(k))
+        if (!r.readU32(u.name_id) || !r.readBlob(u.defining_module) || !r.readU8(flags) ||
+            !r.readU32(k))
             return false;
         if (!r.canReadU32Count(k))
             return false;
