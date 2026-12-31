@@ -611,6 +611,13 @@ void PerModuleSema::lowerDeclarationTypes() {
             }
             TypeId et = type_table.internEnum(decl.name, underlying, variant_names, discriminants);
             setDeclType(decl.id, et);
+            // `internEnum` mints a fresh id; the placeholder that
+            // `registerNamedTypes` created carries this module, but the fresh id
+            // does not. Stamp it before it overwrites the registry entry, or an
+            // imported enum is left module-less and a `Result<T, E>` reified in
+            // the importing module resolves `E` to a different id than the
+            // member the union was built from (ADR-0066 D6).
+            type_table.setDefiningModule(et, module);
             type_table.registerNamed(decl.name, et);
             break;
         }
@@ -638,6 +645,11 @@ void PerModuleSema::lowerDeclarationTypes() {
             }
             TypeId ut = type_table.internUnion(decl.name, members, !decl.isRawUnion);
             setDeclType(decl.id, ut);
+            // Same as the enum case: stamp the fresh union id with its module
+            // before it overwrites the registry entry, so a homonym union from
+            // another module keeps a distinct identity and an imported union is
+            // not left module-less (ADR-0066 D6).
+            type_table.setDefiningModule(ut, module);
             type_table.registerNamed(decl.name, ut);
             break;
         }
