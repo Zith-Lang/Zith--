@@ -8,13 +8,14 @@ compiler probes cited by the dossiers used a dirty worktree and do not
 establish behavior on an approved beta candidate. No entry by itself
 authorizes a contract change or compiler implementation.
 
-Two entries below are **confirmed defects**, not open contract questions:
+Two entries below were **confirmed defects**, not open contract questions:
 [homonym type identity](#homonym-type-identity) and
 [imported enum value hang](#imported-enum-value-hang). They were found while
 running the ABI/identity acceptance track on the `abi-acceptance` worktree and
-are reproduced on the main checkout binary (revision `16557267`), so they are
-pre-existing. Each still needs an owner decision on the resolution rule, but
-its defect status is already established.
+were reproduced on the main checkout binary (revision `16557267`), so they are
+pre-existing. Homonym type identity is now resolved; the imported enum value
+hang still needs an owner decision on the resolution rule, but its defect
+status is already established.
 
 ## Alias-Qualified Trait Bounds
 
@@ -142,11 +143,14 @@ checkout binary (`16557267`); the stdlib repeats type names across modules
 (`HashMap`/`Entry`, `IoError`, `Result`), so it is a latent hazard for any
 consumer that loads both members of a pair.
 
-**Decision:** Choose the resolution rule for a same-named type from two
-modules. The compiler already refuses the analogous value case with `E2002:
-duplicate binding`; the type case must refuse or stay module-qualified, never
-silently pick one. Then add regression coverage that two same-named types get
-distinct canonical ids.
+**Decision:** Keep names module-qualified, never collapse. The HIR type
+registry now keys a named type by (defining module, name) in addition to the
+bare name, and the enum and union declaration arms stamp the defining module on
+the fresh id the way the struct arm already did. Two same-named types from two
+modules get distinct ids and distinct canonical ids, so a generic call through
+each owner runs its own implementation. Regression coverage in
+`tests/test-cache.cpp` and `tests/test-codegen.cpp` asserts the distinct
+canonical ids, the module-scoped dispatch, and the reified-union member match.
 
 **Dossier:** [Homonym type identity](homonym-type-identity.md).
 

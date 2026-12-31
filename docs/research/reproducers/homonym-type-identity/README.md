@@ -13,18 +13,19 @@ Run from the repository root:
 ./build/zithc build --emit-ir docs/research/reproducers/homonym-type-identity/main.zithm
 ```
 
-Current (defective) behavior on Linux x86-64, reproduced on the main checkout
-binary (revision `16557267`):
+Resolved behavior on Linux x86-64:
 
-- `main.zithm` exits **22** (expected **33**). Both call sites emit the same
-  symbol, `liba.S.Conv.go(U)@…`, so `libb`'s value runs `liba`'s implementation.
-- `canon.zithm` exits **1** (`@canonicalType(liba.S)` equals
-  `@canonicalType(libb.S)`).
+- `main.zithm` exits **33**: each call site resolves to its own module's
+  implementation.
+- `canon.zithm` exits **0**: `@canonicalType(liba.S)` differs from
+  `@canonicalType(libb.S)`.
 
-Expected: the two `S` types have distinct canonical ids (they differ in
-defining module) and each call site resolves to its own implementation, so
-`main.zithm` exits **33** and `canon.zithm` exits **0**. If the intended rule is
-to refuse a same-named type from two modules, both probes should fail with a
-diagnostic instead of silently collapsing.
+The fix keeps names module-qualified and never collapses them: the HIR type
+registry is keyed by (defining module, name) in addition to the bare name, and
+the enum and union declaration arms stamp the defining module on the fresh id
+the way the struct arm already did. Before the fix `main.zithm` exited **22**
+(both call sites emitted `liba.S.Conv.go(U)@…`) and `canon.zithm` exited **1**
+(canonical ids equal), reproduced on the main checkout binary (revision
+`16557267`).
 
 See [`docs/research/local-issues/homonym-type-identity.md`](../../local-issues/homonym-type-identity.md).

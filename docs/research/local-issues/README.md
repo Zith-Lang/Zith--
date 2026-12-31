@@ -101,10 +101,10 @@ Found while running the ABI/identity acceptance track (worktree
 they are pre-existing. Each still needs an owner decision on the resolution
 rule, but the defect is established.
 
-- [Homonym type identity](homonym-type-identity.md): two same-named types from
-  two modules share one canonical id, so a generic call through the shadowed
-  owner runs the wrong implementation. The stdlib repeats type names across
-  modules (latent hazard).
+- [Homonym type identity](homonym-type-identity.md): resolved. Two same-named
+  types from two modules now keep distinct ids and distinct canonical ids, so a
+  generic call through each owner runs its own implementation. The registry is
+  keyed by (defining module, name) in addition to the bare name.
 - [Imported enum value hang](imported-enum-value-hang.md): a qualified imported
   enum variant read into an unannotated local hangs codegen at ~99% CPU.
 - [lend to dyn loses mutability](lend-to-dyn-loses-mutability.md): an explicit

@@ -1,6 +1,11 @@
 # Homonym Types From Different Modules Share One Canonical Identity
 
-Status: needs-triage
+Status: resolved. Decision: keep names module-qualified, never collapse. The
+HIR type registry is now keyed by (defining module, name) in addition to the
+bare name, so two same-named types from two modules keep distinct ids and
+distinct canonical ids. Regression coverage lives in `tests/test-cache.cpp`
+(`test_homonym_types_keep_distinct_identities`) and `tests/test-codegen.cpp`
+(`test_homonym_types_have_distinct_canonical_ids`).
 
 ## Problem Statement
 
@@ -99,8 +104,18 @@ module-qualified and never collapse them. It must not silently pick one.
 - `Result` in the two `result.zithm` files is a `union`, and the enum and union
   arms of `canonicalTypeId` also append the defining module, so the same
   registry fix covers struct, enum, and union.
-- The regression test belongs next to the existing identity coverage in
-  `tests/test-cache.cpp` and `tests/test-codegen.cpp`; it must assert two
+- The regression tests sit next to the existing identity coverage in
+  `tests/test-cache.cpp` and `tests/test-codegen.cpp`; they assert two
   same-named types from two modules get different canonical ids and that a
-  generic call through each owner runs its own implementation. No production
-  change is made here until the owner decides the resolution rule.
+  generic call through each owner runs its own implementation.
+- The `types::TypeIntern` registry gained a module-qualified map alongside the
+  bare-name map. The bare map stays a last-writer fallback for declaration
+  lowering and cache name lookup; the module map is the authority when a
+  defining module is known, so a homonym cannot leak across modules.
+- The same module stamp the struct arm already applied in `63882fad` was
+  missing from the enum and union declaration arms in
+  `src/sema/sema-decl.cpp`. Without it an imported enum or union was left
+  module-less, so a `Result<T, E>` reified in the importing module resolved `E`
+  to a different id than the union member the callee built, and `r is E`
+  lowered to an invalid check. `test_imported_enum_member_matches_reified_union`
+  covers this.
