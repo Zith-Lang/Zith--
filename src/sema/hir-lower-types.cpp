@@ -138,8 +138,10 @@ types::TypeId HirLowerModern::lowerType(sema::modern::TypeId type) {
             if (foreign != nullptr && foreign->enumUnderlying == nullptr) {
                 // An incomplete foreign enum is valid as an opaque pointer
                 // target, but must not be cached as a by-value type.
-                const auto opaque = types_.registerNamedType(name, types::TypeKind::Enum);
-                types_.setDefiningModule(opaque, sema_.typeTable().definingModule(pointee));
+                const std::string_view defining_module = sema_.typeTable().definingModule(pointee);
+                const auto opaque =
+                    types_.registerNamedType(name, types::TypeKind::Enum, defining_module);
+                types_.setDefiningModule(opaque, defining_module);
                 lowered = types_.internPtr(opaque);
                 break;
             }
@@ -192,9 +194,13 @@ types::TypeId HirLowerModern::lowerType(sema::modern::TypeId type) {
     case TypeKind::Struct: {
         const auto *structure = sema_.typeTable().struct_type(type);
         if (structure != nullptr) {
-            // Register the name (done by the named-type not found path).
-            lowered = types_.registerNamedType(structure->name, types::TypeKind::Struct);
-            types_.setDefiningModule(lowered, sema_.typeTable().definingModule(type));
+            // Register the name module-qualified so two same-named structs from
+            // two modules keep distinct ids (ADR-0066 D1/D6). A bare-name
+            // lookup would collapse them onto the last declaration.
+            const std::string_view defining_module = sema_.typeTable().definingModule(type);
+            lowered = types_.registerNamedType(structure->name, types::TypeKind::Struct,
+                                               defining_module);
+            types_.setDefiningModule(lowered, defining_module);
             types_.setExplicitAlignment(lowered, structure->explicit_alignment);
             // Propagate the component/pod kind so canonical identity can hash a
             // component's fields in declaration order and distinguish it from a
@@ -222,8 +228,9 @@ types::TypeId HirLowerModern::lowerType(sema::modern::TypeId type) {
         }
         const std::string_view name = sema_.typeTable().namedTypeName(type);
         if (const auto *foreign = foreignRecordForName(name); foreign != nullptr) {
-            lowered = types_.registerNamedType(name, types::TypeKind::Struct);
-            types_.setDefiningModule(lowered, sema_.typeTable().definingModule(type));
+            const std::string_view defining_module = sema_.typeTable().definingModule(type);
+            lowered = types_.registerNamedType(name, types::TypeKind::Struct, defining_module);
+            types_.setDefiningModule(lowered, defining_module);
             if (types_.fieldCount(lowered) == 0U && foreign->hasVerifiedLayout) {
                 lowered_types_.insert(type.intern_seq, lowered);
                 types_.setForeignLayout(lowered, foreign->sizeBytes, foreign->alignBytes,
@@ -251,8 +258,10 @@ types::TypeId HirLowerModern::lowerType(sema::modern::TypeId type) {
         // Register the named enum with its underlying type and variants so codegen can
         // lower it to the underlying integer instead of `void` (a plain registerNamedType
         // would leave the underlying as kErrorType).
-        lowered = types_.defineEnum(enumeration->name, lowerType(enumeration->underlying));
-        types_.setDefiningModule(lowered, sema_.typeTable().definingModule(type));
+        const std::string_view defining_module = sema_.typeTable().definingModule(type);
+        lowered = types_.defineEnum(enumeration->name, lowerType(enumeration->underlying),
+                                    defining_module);
+        types_.setDefiningModule(lowered, defining_module);
         for (size_t i = 0; i < enumeration->variant_names.size(); ++i)
             types_.addEnumVariant(lowered, enumeration->variant_names[i],
                                   enumeration->discriminants[i]);
@@ -261,8 +270,9 @@ types::TypeId HirLowerModern::lowerType(sema::modern::TypeId type) {
     case TypeKind::Union: {
         const std::string_view name = sema_.typeTable().namedTypeName(type);
         if (const auto *foreign = foreignUnionForName(name); foreign != nullptr) {
-            lowered = types_.defineUnion(name, /*is_tagged=*/false);
-            types_.setDefiningModule(lowered, sema_.typeTable().definingModule(type));
+            const std::string_view defining_module = sema_.typeTable().definingModule(type);
+            lowered = types_.defineUnion(name, /*is_tagged=*/false, defining_module);
+            types_.setDefiningModule(lowered, defining_module);
             if (types_.getUnionDef(lowered).members.size() == 0U && foreign->hasVerifiedLayout) {
                 lowered_types_.insert(type.intern_seq, lowered);
                 fillForeignUnion(lowered, *foreign);
@@ -274,8 +284,9 @@ types::TypeId HirLowerModern::lowerType(sema::modern::TypeId type) {
             lowered = types::kErrorType;
             break;
         }
-        lowered = types_.defineUnion(union_type->name, union_type->is_tagged);
-        types_.setDefiningModule(lowered, sema_.typeTable().definingModule(type));
+        const std::string_view defining_module = sema_.typeTable().definingModule(type);
+        lowered = types_.defineUnion(union_type->name, union_type->is_tagged, defining_module);
+        types_.setDefiningModule(lowered, defining_module);
         const auto *lowered_union = std::get_if<types::TypeUnion>(&types_.lookup(lowered));
         const auto *def =
             lowered_union != nullptr ? types_.lookupUnionDef(lowered_union->def_id) : nullptr;
@@ -393,8 +404,9 @@ types::TypeId HirLowerModern::lowerType(sema::modern::TypeId type) {
             lowered = types::kErrorType;
             break;
         }
-        lowered = types_.defineStruct(nom->name);
-        types_.setDefiningModule(lowered, sema_.typeTable().definingModule(type));
+        const std::string_view defining_module = sema_.typeTable().definingModule(type);
+        lowered = types_.defineStruct(nom->name, defining_module);
+        types_.setDefiningModule(lowered, defining_module);
         if (types_.fieldCount(lowered) == 0U) {
             lowered_types_.insert(type.intern_seq, lowered);
             types_.addField(lowered, "", lowerType(nom->target));
@@ -556,7 +568,8 @@ types::TypeId HirLowerModern::lowerForeignType(const cinterop::Type &type) {
                                {});
             return types::kErrorType;
         }
-        const types::TypeId lowered = types_.registerNamedType(type.name, types::TypeKind::Struct);
+        const types::TypeId lowered = types_.registerNamedType(
+            type.name, types::TypeKind::Struct, types_.currentModule());
         if (types_.kindOf(lowered) == types::TypeKind::Struct && types_.fieldCount(lowered) == 0U &&
             type.hasVerifiedLayout) {
             types_.setForeignLayout(lowered, type.sizeBytes, type.alignBytes, type.abiIsSingleI64);
@@ -572,7 +585,8 @@ types::TypeId HirLowerModern::lowerForeignType(const cinterop::Type &type) {
                                {});
             return types::kErrorType;
         }
-        const types::TypeId lowered = types_.defineUnion(type.name, /*is_tagged=*/false);
+        const types::TypeId lowered =
+            types_.defineUnion(type.name, /*is_tagged=*/false, types_.currentModule());
         if (types_.getUnionDef(lowered).members.size() == 0U)
             fillForeignUnion(lowered, type);
         return lowered;
@@ -590,7 +604,8 @@ types::TypeId HirLowerModern::lowerForeignType(const cinterop::Type &type) {
             return types::kErrorType;
         }
         const types::TypeId underlying = lowerForeignType(*type.enumUnderlying);
-        const types::TypeId lowered    = types_.defineEnum(type.name, underlying);
+        const types::TypeId lowered =
+            types_.defineEnum(type.name, underlying, types_.currentModule());
         types_.setEnumUnderlying(lowered, underlying);
         return lowered;
     }
@@ -639,16 +654,16 @@ types::TypeId HirLowerModern::lowerForeignPointee(const cinterop::Type &type) {
     if (type.kind == cinterop::TypeKind::Record) {
         // A pointer to a C record has a bare pointer ABI even when the record
         // layout itself is not needed by the caller.
-        return types_.registerNamedType(type.name, types::TypeKind::Struct);
+        return types_.registerNamedType(type.name, types::TypeKind::Struct, types_.currentModule());
     }
     if (type.kind == cinterop::TypeKind::Union) {
         // A pointer to a C union needs nominal identity but not its value layout.
-        return types_.registerNamedType(type.name, types::TypeKind::Union);
+        return types_.registerNamedType(type.name, types::TypeKind::Union, types_.currentModule());
     }
     if (type.kind == cinterop::TypeKind::Enum) {
         // A pointer to a C enum has a bare pointer ABI.  The underlying type is
         // not needed for a pointer, so a forward-declared enum stays usable here.
-        return types_.registerNamedType(type.name, types::TypeKind::Enum);
+        return types_.registerNamedType(type.name, types::TypeKind::Enum, types_.currentModule());
     }
     return lowerForeignType(type);
 }

@@ -7,6 +7,17 @@ namespace zith::types {
 
 namespace {
 
+// Composite key for the module-qualified named-type registry. A length prefix
+// keeps `("a.b", "c")` distinct from `("a", "b.c")`.
+std::string moduleKey(std::string_view name, std::string_view module) {
+    std::string key;
+    key.reserve(name.size() + module.size() + 1U);
+    key += module;
+    key.push_back('\x1f');
+    key += name;
+    return key;
+}
+
 TypeKind kindFromIndex(size_t idx) {
     static constexpr TypeKind map[] = {
         TypeKind::Error,        // TypeError → 0
@@ -339,6 +350,68 @@ void TypeIntern::registerTypeAlias(std::string_view name, TypeId target) {
         named_types_.insert(id, target);
 }
 
+TypeId TypeIntern::lookupNamedIn(std::string_view name, std::string_view module) const {
+    if (module.empty())
+        return lookupNamedType(name);
+    if (const auto *existing = named_types_by_module_.get(moduleKey(name, module));
+        existing != nullptr)
+        return *existing;
+    // Adopt a bare-name entry that already carries this module (a Nominal or a
+    // cache-restored def), so one type keeps one id even when the bare path
+    // created it first.
+    const TypeId bare = lookupNamedType(name);
+    return bare != kErrorType && definingModuleOf(bare) == module ? bare : kErrorType;
+}
+
+void TypeIntern::insertNamedIn(std::string_view name, std::string_view module, TypeId id) {
+    // The bare map stays a last-writer fallback for declaration lowering and
+    // the cache's name lookup; the module-qualified map is the authority that
+    // keeps homonyms distinct.
+    named_types_.insert(interner_.intern(name), id);
+    if (!module.empty())
+        named_types_by_module_.insert(moduleKey(name, module), id);
+}
+
+TypeId TypeIntern::defineNamed(std::string_view name, TypeKind kind, std::string_view module) {
+    TypeId tid = kErrorType;
+    switch (kind) {
+    case TypeKind::Struct:
+        tid = createStruct(name);
+        break;
+    case TypeKind::Enum:
+        tid = createEnum(name, kErrorType);
+        break;
+    case TypeKind::Union:
+        tid = createUnion(name, true);
+        break;
+    default:
+        return kErrorType;
+    }
+    insertNamedIn(name, module, tid);
+    return tid;
+}
+
+TypeId TypeIntern::registerNamedType(std::string_view name, TypeKind kind,
+                                     std::string_view module) {
+    if (module.empty())
+        return registerNamedType(name, kind);
+    const auto *existing = named_types_by_module_.get(moduleKey(name, module));
+    if (existing != nullptr)
+        return *existing;
+    return defineNamed(name, kind, module);
+}
+
+TypeId TypeIntern::lookupNamedType(std::string_view name, std::string_view module) const {
+    return lookupNamedIn(name, module);
+}
+
+void TypeIntern::registerTypeAlias(std::string_view name, TypeId target,
+                                   std::string_view module) {
+    const TypeId existing = lookupNamedIn(name, module);
+    if (existing == kErrorType || existing != target)
+        insertNamedIn(name, module, target);
+}
+
 TypeId TypeIntern::internSlice(TypeId elem) {
     return intern(TypeSlice{elem});
 }
@@ -416,12 +489,31 @@ TypeId TypeIntern::defineStruct(std::string_view name) {
     if (const auto *existing = named_types_.get(id); existing != nullptr)
         return *existing;
 
+    auto type = createStruct(name);
+    named_types_.insert(id, type);
+    return type;
+}
+
+TypeId TypeIntern::defineStruct(std::string_view name, std::string_view module) {
+    if (module.empty())
+        return defineStruct(name);
+    if (const auto *existing = named_types_by_module_.get(moduleKey(name, module));
+        existing != nullptr) {
+        setDefiningModule(*existing, module);
+        return *existing;
+    }
+    auto type = createStruct(name);
+    setDefiningModule(type, module);
+    insertNamedIn(name, module, type);
+    return type;
+}
+
+TypeId TypeIntern::createStruct(std::string_view name) {
+    const auto id = interner_.intern(name);
     TypeId def_id = static_cast<TypeId>(struct_defs_.size());
     struct_defs_.push(
         StructDef{id, memory::DynArray<StructField>(arena_), memory::DynArray<TypeId>(arena_), {}});
-    auto type = intern(TypeStruct{def_id});
-    named_types_.insert(id, type);
-    return type;
+    return intern(TypeStruct{def_id});
 }
 
 void TypeIntern::addField(TypeId struct_type, std::string_view field_name, TypeId field_type,
@@ -613,11 +705,32 @@ TypeId TypeIntern::defineEnum(std::string_view name, TypeId underlying) {
     if (const auto *existing = named_types_.get(id); existing != nullptr)
         return *existing;
 
-    TypeId def_id = static_cast<TypeId>(enum_defs_.size());
-    enum_defs_.push(EnumDef{id, underlying, memory::DynArray<EnumVariantDef>(arena_), {}});
-    auto type = intern(TypeEnum{def_id});
+    auto type = createEnum(name, underlying);
     named_types_.insert(id, type);
     return type;
+}
+
+TypeId TypeIntern::defineEnum(std::string_view name, TypeId underlying, std::string_view module) {
+    if (module.empty())
+        return defineEnum(name, underlying);
+    if (const auto *existing = named_types_by_module_.get(moduleKey(name, module));
+        existing != nullptr) {
+        // Honor a later raw/tagged or underlying update on the existing def.
+        setEnumUnderlying(*existing, underlying);
+        setDefiningModule(*existing, module);
+        return *existing;
+    }
+    auto type = createEnum(name, underlying);
+    setDefiningModule(type, module);
+    insertNamedIn(name, module, type);
+    return type;
+}
+
+TypeId TypeIntern::createEnum(std::string_view name, TypeId underlying) {
+    const auto id = interner_.intern(name);
+    TypeId def_id = static_cast<TypeId>(enum_defs_.size());
+    enum_defs_.push(EnumDef{id, underlying, memory::DynArray<EnumVariantDef>(arena_), {}});
+    return intern(TypeEnum{def_id});
 }
 
 void TypeIntern::addEnumVariant(TypeId enum_type, std::string_view name, int64_t discriminant) {
@@ -668,11 +781,34 @@ TypeId TypeIntern::defineUnion(std::string_view name, bool is_tagged) {
         return *existing;
     }
 
-    TypeId def_id = static_cast<TypeId>(union_defs_.size());
-    union_defs_.push(UnionDef{id, is_tagged, memory::DynArray<TypeId>(arena_), {}});
-    auto type = intern(TypeUnion{def_id});
+    auto type = createUnion(name, is_tagged);
     named_types_.insert(id, type);
     return type;
+}
+
+TypeId TypeIntern::defineUnion(std::string_view name, bool is_tagged, std::string_view module) {
+    if (module.empty())
+        return defineUnion(name, is_tagged);
+    if (const auto *existing = named_types_by_module_.get(moduleKey(name, module));
+        existing != nullptr) {
+        if (const auto *t = std::get_if<TypeUnion>(&types_[*existing]); t != nullptr) {
+            if (t->def_id < union_defs_.size() && !is_tagged)
+                union_defs_[t->def_id].is_tagged = false;
+        }
+        setDefiningModule(*existing, module);
+        return *existing;
+    }
+    auto type = createUnion(name, is_tagged);
+    setDefiningModule(type, module);
+    insertNamedIn(name, module, type);
+    return type;
+}
+
+TypeId TypeIntern::createUnion(std::string_view name, bool is_tagged) {
+    const auto id = interner_.intern(name);
+    TypeId def_id = static_cast<TypeId>(union_defs_.size());
+    union_defs_.push(UnionDef{id, is_tagged, memory::DynArray<TypeId>(arena_), {}});
+    return intern(TypeUnion{def_id});
 }
 
 void TypeIntern::addUnionMember(TypeId union_type, TypeId member) {

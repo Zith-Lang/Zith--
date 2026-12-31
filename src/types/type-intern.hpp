@@ -72,11 +72,32 @@ class TypeIntern {
     memory::DynArray<StructDef> struct_defs_;
     memory::DynArray<EnumDef> enum_defs_;
     memory::DynArray<UnionDef> union_defs_;
+    /// Bare-name registry for module-scoped lookups (a struct/enum/union
+    /// declared in `current_module_`) and for C-interop types, which have no
+    /// Zith module and keep one global entry per bare name.
     memory::FlatMap<memory::InternedId, TypeId> named_types_;
+    /// Module-qualified registry keyed by the defining module's canonical key.
+    /// Two same-named types from two modules get distinct ids so a generic call
+    /// through one owner cannot collapse onto the other's implementation and
+    /// the canonical-type intrinsic reports them distinct (ADR-0066 D1/D6).
+    memory::FlatMap<std::string, TypeId> named_types_by_module_;
     std::string current_module_;
     std::map<std::pair<uint64_t, uint64_t>, uint32_t> canonical_tags_;
 
     size_t computeHash(const TypeData &data);
+    /// Registry access keyed by (module, name). An empty module uses the
+    /// bare-name map, so C-interop and module-less lookups stay global.
+    TypeId lookupNamedIn(std::string_view name, std::string_view module) const;
+    void insertNamedIn(std::string_view name, std::string_view module, TypeId id);
+    /// One definition routine shared by the bare and module-qualified
+    /// registration paths so the two registries never diverge.
+    TypeId defineNamed(std::string_view name, TypeKind kind, std::string_view module);
+    /// Create a fresh composite definition without consulting any registry.
+    /// The caller owns insertion, so the bare and module-qualified paths can
+    /// mint a distinct id for a homonym.
+    TypeId createStruct(std::string_view name);
+    TypeId createEnum(std::string_view name, TypeId underlying);
+    TypeId createUnion(std::string_view name, bool is_tagged);
 
 public:
     explicit TypeIntern(memory::Arena &arena, memory::StringInterner &interner);
@@ -108,6 +129,14 @@ public:
     TypeId registerNamedType(std::string_view name, TypeKind kind);
     void registerTypeAlias(std::string_view name, TypeId target);
     TypeId lookupNamedType(std::string_view name) const;
+    /// Module-aware named-type registry. The module-qualified entry is the
+    /// authority when a module is supplied: it keys a type to its defining
+    /// module so homonyms stay distinct. The bare-name map keeps one entry for
+    /// the no-module (C-interop) case and is only consulted when no module is
+    /// given, so a homonym can never leak across modules.
+    TypeId registerNamedType(std::string_view name, TypeKind kind, std::string_view module);
+    TypeId lookupNamedType(std::string_view name, std::string_view module) const;
+    void registerTypeAlias(std::string_view name, TypeId target, std::string_view module);
     TypeId internSlice(TypeId elem);
     TypeId internEnum(TypeId def_id);
     TypeId internUnion(TypeId def_id);
@@ -132,6 +161,9 @@ public:
 
     // ── Struct definition helpers ─────────────────────────────────
     TypeId defineStruct(std::string_view name);
+    /// Module-qualified variant. A homonym declared in another module gets a
+    /// distinct id; the bare-name map is still updated as a fallback.
+    TypeId defineStruct(std::string_view name, std::string_view module);
     void addField(TypeId struct_type, std::string_view field_name, TypeId field_type,
                   uint64_t foreign_offset_bytes = 0);
     /// Records the concrete generic arguments carried by a reified struct.
@@ -172,6 +204,7 @@ public:
     int memberIndex(TypeId type, std::string_view name) const;
 
     TypeId defineEnum(std::string_view name, TypeId underlying);
+    TypeId defineEnum(std::string_view name, TypeId underlying, std::string_view module);
     void setEnumUnderlying(TypeId enum_type, TypeId underlying);
     void addEnumVariant(TypeId enum_type, std::string_view name, int64_t discriminant);
     const EnumDef &getEnumDef(TypeId enum_type) const;
@@ -183,6 +216,7 @@ public:
     bool enumValue(TypeId enum_type, std::string_view name, int64_t &value) const;
 
     TypeId defineUnion(std::string_view name, bool is_tagged);
+    TypeId defineUnion(std::string_view name, bool is_tagged, std::string_view module);
     void addUnionMember(TypeId union_type, TypeId member);
     const UnionDef &getUnionDef(TypeId union_type) const;
     UnionDef &getUnionDef(TypeId union_type);

@@ -165,7 +165,14 @@ void HirLowerModern::populateHirDeclarations() {
             if (target.kind == symbols::SymKind::Variable)
                 type_name = target.name;
         }
-        const auto type_id = types_.lookupNamedType(interner_.lookup(type_name));
+        // Resolve the symbol's own module so a homonym declaration is not
+        // stamped with the bare-name winner from another module.
+        const std::string_view symbol_module =
+            symbol.source_module_id != memory::kInvalidInternedId
+                ? interner_.lookup(symbol.source_module_id)
+                : std::string_view{};
+        const auto type_id =
+            types_.lookupNamedType(interner_.lookup(type_name), symbol_module);
         if (type_id != types::kErrorType)
             declaration.type = type_id;
 
