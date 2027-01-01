@@ -595,3 +595,42 @@ VS Code extension checkouts.
 - The latest package and host smoke remain temporary audit artifacts. Neither
   sibling checkout nor the normal VS Code profile was changed, and no release
   was published.
+
+## Current Checkout Verification: 2027-01-01
+
+- The LSP checkout now contains the merged project auto-import implementation
+  and commit `5f65a32`, which adds project completion regressions for struct,
+  enum, and type-alias kinds, overloaded functions, and same-name functions in
+  multiple `src_dir` roots. The extension checkout is at merge commit
+  `391daf4`. Both sibling checkouts were clean after the test commit.
+- Against build `cb726146`, the focused LSP module-root, project auto-import,
+  diagnostics, and code-action suites pass 21 tests. A 100-file project
+  measured 21.8 ms warm completion p50 and 22.8 ms p95.
+- The current extension source passes `npm test` in the isolated checkout:
+  all unit checks and all 119 harness tests pass against build `cb726146`.
+  Runtime probes confirm project auto-import preserves struct, enum, and
+  alias completion kinds, distinct overload signatures, and import routes
+  from multiple source roots.
+- The server bundled in the extension checkout remains a different binary.
+  Its SHA-256 is `55a693aa98f9ac0d95a3c4370c24eb469284840abe4affb7875a4a8a397a8a4d`,
+  versus `cb726146c0715ca2ec8e27842e38854212a2b13e086f369429c8332786c662f4`
+  for the passing build. The extension harness against the bundled binary
+  passes 116 of 119 tests. The failures are project auto-import from custom
+  `src_dir`, direct-dependency symbol completion, and diagnostic suggestion
+  metadata. This confirms that source behavior is verified while the shipped
+  binary is stale.
+- In a disposable checkout where `node_modules` is a symlink, Node keys
+  `require.cache` by the real dependency path. The harness cache-reset prefix
+  must use `fs.realpathSync` there or later test environments retain the first
+  VS Code stub. This was a test-environment workaround only and was not
+  applied to the extension checkout.
+- A temporary VSIX was built with the current extension source and LSP build
+  `cb726146`. `unzip -tqq` passed, and the VSIX Extension Host smoke passed in
+  an isolated `/tmp` profile with marker `ok 2027-01-01T16:05:36.931Z`.
+  The host reported `sentBeforeDiagnostics=false`,
+  `diagnosticsAtResponse=true`, and `hasSymbol=true`. The test records timing
+  but does not assert pre-diagnostic completion. An earlier run observed the
+  opposite order, so only symbol availability is established.
+- The actual extension checkout still bundles the stale LSP binary described
+  above. Replacing it and rebuilding the checkout's package needs explicit
+  authorization. The normal VS Code profile remains untouched.
