@@ -634,3 +634,20 @@ VS Code extension checkouts.
 - The actual extension checkout still bundles the stale LSP binary described
   above. Replacing it and rebuilding the checkout's package needs explicit
   authorization. The normal VS Code profile remains untouched.
+
+## Post-Copy Verification: 2027-01-01
+
+- With explicit authorization, the extension checkout's `vs-code/server/zith-lsp`
+  was replaced by build `cb726146`. Its SHA-256 is now
+  `cb726146c0715ca2ec8e27842e38854212a2b13e086f369429c8332786c662f4`.
+- `npm test` passed in the actual extension checkout with
+  `ZITH_TEST_SERVER_DIR` pointing to its bundled `server` directory: 17
+  downloader checks, 5 project-helper checks, 1 problem-matcher check, 6
+  smoke-runner cleanup checks, and all 119 integration harness tests.
+- The VSIX built from the current extension source and this LSP build passed
+  archive validation and a real Code OSS Extension Host smoke test in an
+  isolated `/tmp` profile. The user's normal VS Code profile was not changed.
+- The previous bundled LSP binary was overwritten without creating the
+  `/tmp` backup that the copy plan had intended.
+- LSP commit `5f65a32` and extension merge commit `391daf4` are present in
+  their respective clean checkouts. No release was published.
