@@ -1,0 +1,68 @@
+[1]
+task: project-symbol-recommendations::project_auto_import_completion
+status: planned
+desc: Recomenda identificadores públicos importáveis dos src_dir do projeto e das dependências diretas, com edits seletivos válidos.
+impl:
+  - Seguir docs/plans/extension-diagnostics-audit/project-symbol-recommendations.md, passo 1, e adicionar primeiro o teste vermelho TestProjectAutoImportCompletion.test_public_symbol_from_nested_src_dir_is_suggested em /home/diogo/zith-lsp/tests/test_lsp.py.
+  - Pedir aprovação de escrita antes de editar /home/diogo/zith-lsp. Não alterar nem substituir os diffs já existentes em completion.cpp, lsp-utils.cpp, lsp-utils.hpp ou tests/test_lsp.py.
+  - Estender o índice atual de símbolos da stdlib para múltiplas raízes de importação, preservando a resolução com todas as raízes transitivas e limitando sugestões a src_dir e dependências diretas.
+  - Emitir additionalTextEdits seletivos usando símbolos públicos resolvidos, preservar overloads e tipos, e manter workspace/symbol separado da completion inline.
+  - Acrescentar regressões para src_dir aninhado, múltiplas raízes, visibilidade privada, dependências transitivas, overloads e tipos exportáveis.
+tests:
+  | id | dado | quando | então |
+  | PS-1 | pub fn ProjectOnlySymbol em src/lib/network.zithm e prefixo em src/main.zithm | pedir textDocument/completion | existe item com import seletivo from lib/network |
+  | PS-2 | src_dir configurado como app e módulo app/net/http.zithm | pedir completion | o edit usa net/http e não usa src como fallback |
+  | PS-3 | src_dir explícito aponta a diretório ausente e src/ contém símbolo legado | pedir completion | o símbolo legado não aparece |
+  | PS-4 | símbolo privado ou símbolo de dependência apenas transitiva | pedir completion | nenhum item auto-importável é emitido |
+  | PS-5 | funções overload e declaração pública de tipo em roots diretas | pedir completion | cada item mantém assinatura, kind e edit seletivo corretos |
+
+[2]
+task: project-symbol-recommendations::project_index_overlay_freshness
+status: planned
+desc: Mantém o índice de recomendações sincronizado com overlays abertos e alterações de ficheiros, manifesto e lockfile, sem reconstrução integral por tecla.
+impl:
+  - Seguir docs/plans/extension-diagnostics-audit/project-symbol-recommendations.md, passo 3.
+  - Adicionar regressões JSON-RPC para didOpen, didChange e didClose, verificando substituição do símbolo de disco pelo overlay e restauração do símbolo de disco ao fechar.
+  - Invalidar ou atualizar entradas por módulo quando mudarem fontes, ZithProject.toml ou Zith.lock.
+  - Reutilizar a FrontendContext partilhada para que overlays substituam o conteúdo em disco.
+  - Publicar snapshots imutáveis do índice e evitar varredura e parsing recursivos completos após cada didChange.
+  - Medir build frio e completion aquecida num projeto determinístico com pelo menos 100 ficheiros de origem. Registar a medição sem criar um limite temporal frágil nos testes.
+tests:
+  | id | dado | quando | então |
+  | PS-6 | símbolo em disco e overlay aberto com outro símbolo público | completar prefixo do overlay | aparece o símbolo do overlay e desaparece o símbolo de disco |
+  | PS-7 | overlay alterado por didChange e depois fechado por didClose | pedir completion após cada evento | o resultado muda para a versão aberta e volta à versão de disco ao fechar |
+  | PS-8 | criar ou remover módulo de origem | notificar alteração de ficheiro e completar | o índice reflete a alteração |
+  | PS-9 | alterar src_dir ou dependências diretas em ZithProject.toml/Zith.lock | pedir completion | somente módulos alcançáveis pela configuração atual aparecem |
+  | PS-10 | projeto com pelo menos 100 ficheiros de origem e índice aquecido | repetir completion sem alterações | o índice é reutilizado sem varredura integral por requisição |
+
+[3]
+task: project-symbol-recommendations::extension_completion_contract
+status: planned
+desc: Verifica a recomendação de símbolos de projeto através do provider de completion da extensão real no harness.
+impl:
+  - Seguir docs/plans/extension-diagnostics-audit/project-symbol-recommendations.md, passo 4.
+  - Pedir aprovação antes de escrever no checkout /home/diogo/zith-extension.
+  - Adicionar um projeto descartável ao features-full.test.js e apontar o harness explicitamente ao diretório do LSP validado.
+  - Verificar label, additionalTextEdits, módulo aninhado e ausência de símbolos privados e transitivos.
+  - Não instalar nem atualizar qualquer perfil normal do VS Code.
+tests:
+  | id | dado | quando | então |
+  | PS-11 | provider ativo e projeto com símbolo público sob src_dir personalizado | pedir completion pelo harness | o provider retorna label e import edit corretos |
+  | PS-12 | o mesmo projeto inclui símbolo privado e dependência transitiva | pedir completion pelo harness | nenhum desses símbolos aparece |
+
+[4]
+task: project-symbol-recommendations::accurate_command_feedback
+status: planned
+desc: Remove avisos duplicados ou contraditórios de codegen e apresenta a razão de falha de zith.new.
+impl:
+  - Seguir docs/plans/extension-diagnostics-audit/project-symbol-recommendations.md, passo 5.
+  - Fazer o handler zith/codegenStatus registar informação no canal Zith LSP sem gerar uma segunda popup além do window/showMessage padrão.
+  - Não mostrar “Zith build succeeded” quando success é true e codegenAvailable é false.
+  - Fazer o LSP incluir um campo error estável quando zith.new falhar por destino existente ou erro de escrita.
+  - Fazer a extensão exibir a razão recebida e manter fallback genérico para servidores antigos.
+  - Testar o fluxo combinado de notificações e resposta do comando, não apenas cada handler isolado.
+tests:
+  | id | dado | quando | então |
+  | PS-13 | window/showMessage padrão e zith/codegenStatus para codegen indisponível | inicializar extensão e executar build | o utilizador recebe um único aviso e nenhuma mensagem falsa de sucesso |
+  | PS-14 | zith.new retorna success false e error explícito | executar comando | a extensão exibe a razão específica |
+  | PS-15 | zith.new falha sem campo error num servidor antigo | executar comando | a extensão exibe a mensagem genérica compatível |

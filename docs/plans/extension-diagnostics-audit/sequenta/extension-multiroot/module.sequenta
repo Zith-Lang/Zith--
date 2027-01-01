@@ -1,0 +1,6 @@
+# module: extension-multiroot
+
+1. workspace_folder_selection() -> SelectedWorkspaceFolder
+
+2. new_project_target() -> ValidatedCreationRoot
+   depends_on: extension-multiroot::workspace_folder_selection

@@ -1,0 +1,9 @@
+# module: extension-diagnostics
+
+1. structured_suggestions() -> DiagnosticSuggestions
+
+2. suppress_error_type_call_cascade() -> SinglePrimaryDiagnostic
+   depends_on: extension-diagnostics::structured_suggestions
+
+3. diagnostic_ranges_use_utf16() -> Utf16DiagnosticRange
+   depends_on: extension-diagnostics::suppress_error_type_call_cascade

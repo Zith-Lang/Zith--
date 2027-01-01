@@ -1,0 +1,12 @@
+# module: project-symbol-recommendations
+
+1. project_auto_import_completion() -> ProjectSymbolRecommendations
+
+2. project_index_overlay_freshness() -> FreshProjectSymbolIndex
+   depends_on: project-symbol-recommendations::project_auto_import_completion
+
+3. extension_completion_contract() -> VerifiedProjectCompletion
+   depends_on: project-symbol-recommendations::project_index_overlay_freshness
+
+4. accurate_command_feedback() -> AccurateCommandFeedback
+   depends_on: project-symbol-recommendations::extension_completion_contract

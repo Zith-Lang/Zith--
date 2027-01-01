@@ -1,0 +1,33 @@
+[1]
+task: extension-multiroot::workspace_folder_selection
+status: done
+desc: Let commands without an active Zith editor target the workspace folder chosen by the user in multi-root workspaces.
+impl:
+  - Work only in /tmp/zith-project-error.vRL7nx/multi-root-vs-code, a disposable copy of the current extension checkout.
+  - Preserve the active Zith editor as the implicit target; do not show a picker when it is active.
+  - Return the only workspace folder directly; show Quick Pick only when multiple folders exist.
+  - Treat Quick Pick cancellation as a no-op with no server request and no misleading warning.
+  - Use the selected folder URI as the command target for build, check, and run.
+tests:
+  | id | given | when | then |
+  | MR-1 | two workspace folders and no active Zith editor | run zith.build and choose the second folder | the executeCommand request contains the second folder URI |
+  | MR-2 | two workspace folders and no active Zith editor | cancel Quick Pick during zith.build | no executeCommand request is sent |
+  | MR-3 | a Zith editor is active in the second folder | run zith.build | the active document URI is used without Quick Pick |
+  | MR-4 | exactly one workspace folder and no active Zith editor | run zith.build | the sole folder URI is used without Quick Pick |
+
+[2]
+task: extension-multiroot::new_project_target
+status: done
+desc: Create a new Zith project under the explicitly selected workspace folder while preserving the old one-argument LSP command contract.
+impl:
+  - Continue only after extension-multiroot::workspace_folder_selection is done.
+  - Work in /tmp/zith-project-error.vRL7nx/multi-root-vs-code and /tmp/zith-project-error.vRL7nx/lsp-full; do not modify /home/diogo/zith-extension or /home/diogo/zith-lsp.
+  - Send zith.new arguments as [projectName, selectedWorkspaceFolderUri] from the extension.
+  - In LspServer::onExecuteCommand, accept the optional second argument only when it exactly matches rootUri_ or a URI in workspaceFolders_; reject any other URI before filesystem writes.
+  - Preserve the legacy one-argument behavior by falling back to rootUri_ or the current directory.
+  - Add an LSP regression that initializes with two workspace folders, requests creation in the second folder, and verifies that the project exists only under that folder.
+tests:
+  | id | given | when | then |
+  | MR-5 | two initialized workspace folders | call zith.new with the second folder URI | the generated project and files are under the second folder |
+  | MR-6 | two initialized workspace folders | call zith.new with a URI outside the workspace | the server returns Invalid params and writes no files |
+  | MR-7 | legacy client sends only the project name | call zith.new | creation remains under rootUri_ |

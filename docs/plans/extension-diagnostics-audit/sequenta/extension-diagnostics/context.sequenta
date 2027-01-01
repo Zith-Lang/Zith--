@@ -1,0 +1,51 @@
+[1]
+task: extension-diagnostics::structured_suggestions
+status: done
+desc: Disponibiliza sugestões heurísticas nos diagnósticos estruturados após falha de sema.
+impl:
+  - Adicionar uma regressão em tests/test-frontend-modern-pipeline.cpp para UndefinedIdent com sugestão de nome.
+  - Aplicar HeuristicEngine após SemaPipeline::run(), incluindo o caminho de erro, antes de consumidores lerem diags().all().
+  - Manter o enriquecimento idempotente quando emitDiagnostics() for chamado depois.
+  - Registar em memory/session-diagnostics.md o seam entre sema, DiagnosticEngine e consumidores LSP.
+tests:
+  | id | dado | quando | então |
+  | T-1 | helper declarado e chamada hepler() | executar CompilationSession::runTo(TypeChecked) | UndefinedIdent contém did you mean 'helper'? |
+  | T-2 | diagnóstico já enriquecido | chamar emitDiagnostics() após runTo(TypeChecked) | a sugestão não aparece duplicada |
+
+[2]
+task: extension-diagnostics::suppress_error_type_call_cascade
+status: done
+desc: Evita diagnóstico secundário de chamada quando o tipo do callee já é error_type, sem ocultar chamadas a valores conhecidos não chamáveis.
+impl:
+  - Alterar somente após um teste vermelho no seam público CompilationSession::runTo(TypeChecked), em tests/test-frontend-modern-pipeline.cpp.
+  - Cobrir o código-fonte com fn helper() {} e hepler(); exigir exatamente um erro UndefinedIdent, sem a mensagem callee is not a function.
+  - Cobrir let value: i32 = 1; value(); exigir que o erro callee is not a function continue presente.
+  - Inspecionar usages do ponto de decisão em src/sema/sema-call.cpp; no ramo !fn, retornar error_type sem reportar NoMatchingFn somente quando callee_type == error_type.
+  - Construir o alvo test-frontend-modern-pipeline no build existente e executar o teste CTest correspondente, sempre via agent-run -t 900 -c 0 e no máximo -j4.
+  - Executar clang-format nos trechos C++ alterados, fmt-check, cppcheck/clang-tidy aplicáveis e cpp_finish_check; registrar falhas preexistentes separadamente.
+  - Não alterar os checkouts irmãos /home/diogo/zith-lsp e /home/diogo/zith-extension, nem reinstalar VS Code sem autorização e acesso gravável.
+tests:
+  | id | dado | quando | então |
+| T-3 | helper declarado e chamada hepler() | executar CompilationSession::runTo(TypeChecked) | existe UndefinedIdent e não existe callee is not a function |
+| T-4 | let value: i32 = 1; value() | executar CompilationSession::runTo(TypeChecked) | permanece NoMatchingFn com callee is not a function |
+
+[3]
+task: extension-diagnostics::diagnostic_ranges_use_utf16
+status: done
+desc: Verifica com regressão se os ranges publicados pelo servidor LSP usam unidades UTF-16 após texto Unicode.
+impl:
+  - Trabalhar apenas em /tmp/zith-project-error.vRL7nx/lsp-full e nesta ficha Sequenta. Não editar /home/diogo/zith-lsp, não reinstalar VS Code e não alterar os arquivos de compilador do workspace.
+  - Adicionar em /tmp/zith-project-error.vRL7nx/lsp-full/tests/test_lsp.py, dentro de TestDiagnostics, um teste que abra `fn helper() {}\nfn main() { /* 😀 */ hepler(); }\n`, espere o diagnóstico cuja mensagem contém `hepler`, e compare start.character e end.character com as colunas UTF-16 calculadas pelo prefixo e pelo prefixo mais `hepler`.
+  - O diretório `/tmp/zith-project-error.vRL7nx/lsp-utf16-build` estava ausente antes da tarefa e foi criado por esta tarefa; pode ser reconfigurado incrementalmente, mas não apagado. Não tocar em outras árvores de build.
+  - O build Clang 23 inicial falhou porque src/cc/driver.cpp acionou -Werror=lifetime-safety-invalidation. A árvore temporária foi configurada com -Wno-error para lifetime-safety-intra-tu-suggestions, lifetime-safety-cross-tu-suggestions e lifetime-safety-invalidation; a árvore compilou sem alterar fonte ou flags persistentes do projeto.
+  - A árvore compilou lsp-diagnostics.cpp, mas publishDiagnostics nesse arquivo não tem call sites em src/. O publisher ativo é LspServer::publishDiagnosticsFromSession em src/lsp/lsp-server.cpp.
+  - No publisher ativo, spans do SourceCatalog passam por spanToPos/spanToEndPos e textSpanToLineCol, que usa LineIndex::positionAtByteOffset; diagnósticos de frontend também usam textSpanToLineCol. Não alterar o helper C API não utilizado nem aplicar conversão redundante.
+  - A regressão passou contra o binário recém-construído; o compile database confirmou que o fonte C++ da árvore compilada era o do espelho temporário. Probes runtime adicionais com 😀, é e 漢字 antes de hepler() também produziram as colunas UTF-16 esperadas (21, 20 e 21).
+  - Construir apenas o alvo `zith-lsp` sem alterar o fonte C++ usando `agent-run -t 900 -c 0 -- cmake --build /tmp/zith-project-error.vRL7nx/lsp-utf16-build --target zith-lsp -j4`.
+  - Com o binário sem instrumentação temporária, executar o teste focado e `python3 -m unittest test_lsp.TestDiagnostics -v`, ambos com ZITH_LSP_BIN=/tmp/zith-project-error.vRL7nx/lsp-utf16-build/zith-lsp e cwd na pasta tests; ambos passaram, incluindo o teste focado.
+  - Nenhum código C++ foi alterado nesta fatia; cppcheck e clang-tidy não são necessários para validar uma mudança inexistente.
+  - Executar `git diff --check -- docs/plans/extension-diagnostics-audit/sequenta/extension-diagnostics/module.sequenta docs/plans/extension-diagnostics-audit/sequenta/extension-diagnostics/context.sequenta` em `/home/diogo/Zith--`. A cópia LSP em `/tmp` não é checkout Git; revisar manualmente os trechos editados de `tests/test_lsp.py` e `src/lsp/lsp-diagnostics.cpp`.
+  - Nunca reconfigurar `/tmp/zith-project-error.vRL7nx/lsp-full/build`, modificar `/home/diogo/zith-lsp` ou `/home/diogo/zith-extension`, reinstalar a extensão ou apagar qualquer árvore.
+tests:
+  | id | dado | quando | então |
+  | T-5 | emoji antes de hepler() na mesma linha | publicar textDocument/publishDiagnostics | início e fim do range correspondem às colunas UTF-16 do identificador |
